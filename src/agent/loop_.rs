@@ -1,5 +1,6 @@
 use crate::approval::{ApprovalManager, ApprovalRequest, ApprovalResponse};
 use crate::config::Config;
+use crate::hooks::HookResult;
 use crate::cost::types::BudgetCheck;
 use crate::i18n::ToolDescriptions;
 use crate::memory::{self, Memory, MemoryCategory, decay};
@@ -11,7 +12,7 @@ use crate::providers::{
 };
 use crate::runtime;
 use crate::security::{AutonomyLevel, SecurityPolicy};
-use crate::tools::{self, Tool};
+use crate::tools::{self, map_tool_name_alias, Tool};
 use crate::util::truncate_with_ellipsis;
 use anyhow::Result;
 use futures_util::StreamExt;
@@ -1073,29 +1074,6 @@ fn parse_function_call_tool_calls(response: &str) -> Vec<ParsedToolCall> {
 }
 
 /// Parse GLM-style tool calls from response text.
-/// Map tool name aliases from various LLM providers to ZeroClaw tool names.
-/// This handles variations like "fileread" -> "file_read", "bash" -> "shell", etc.
-fn map_tool_name_alias(tool_name: &str) -> &str {
-    match tool_name {
-        // Shell variations (including GLM aliases that map to shell)
-        "shell" | "bash" | "sh" | "exec" | "command" | "cmd" | "browser_open" | "browser"
-        | "web_search" => "shell",
-        // Messaging variations
-        "send_message" | "sendmessage" => "message_send",
-        // File tool variations
-        "fileread" | "file_read" | "readfile" | "read_file" | "file" => "file_read",
-        "filewrite" | "file_write" | "writefile" | "write_file" => "file_write",
-        "filelist" | "file_list" | "listfiles" | "list_files" => "file_list",
-        // Memory variations
-        "memoryrecall" | "memory_recall" | "recall" | "memrecall" => "memory_recall",
-        "memorystore" | "memory_store" | "store" | "memstore" => "memory_store",
-        "memoryforget" | "memory_forget" | "forget" | "memforget" => "memory_forget",
-        // HTTP variations
-        "http_request" | "http" | "fetch" | "curl" | "wget" => "http_request",
-        _ => tool_name,
-    }
-}
-
 fn build_curl_command(url: &str) -> Option<String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return None;
@@ -2465,9 +2443,6 @@ pub(crate) async fn run_tool_call_loop(
                 (provider, provider_name, model)
             };
 
-        let prepared_messages =
-            multimodal::prepare_messages_for_provider(history, multimodal_config).await?;
-
         // ── Progress: LLM thinking ────────────────────────────
         if let Some(ref tx) = on_delta {
             let phase = if iteration == 0 {
@@ -2499,10 +2474,44 @@ pub(crate) async fn run_tool_call_loop(
 
         let llm_started_at = Instant::now();
 
-        // Fire void hook before LLM call
+        // Fire void hook before LLM call (e.g. Honcho user-message ingest).
         if let Some(hooks) = hooks {
             hooks.fire_llm_input(history, model).await;
         }
+
+        // Integrations (Honcho): cognitive context is appended via `before_prompt_build`
+        // after ingest so the session context can reflect the current turn.
+        if let Some(hooks) = hooks {
+            if let Some(idx) = history.iter().position(|m| m.role == "system") {
+                let original = history[idx].content.clone();
+                match hooks.run_before_prompt_build(original).await {
+                    HookResult::Continue(s) => {
+                        history[idx].content = s;
+                    }
+                    HookResult::Cancel(reason) => {
+                        return Err(anyhow::anyhow!(
+                            "before_prompt_build cancelled by hook: {reason}"
+                        ));
+                    }
+                }
+            } else {
+                match hooks.run_before_prompt_build(String::new()).await {
+                    HookResult::Continue(s) => {
+                        if !s.is_empty() {
+                            history.insert(0, ChatMessage::system(s));
+                        }
+                    }
+                    HookResult::Cancel(reason) => {
+                        return Err(anyhow::anyhow!(
+                            "before_prompt_build cancelled by hook: {reason}"
+                        ));
+                    }
+                }
+            }
+        }
+
+        let prepared_messages =
+            multimodal::prepare_messages_for_provider(history, multimodal_config).await?;
 
         // Budget enforcement — block if limit exceeded (no-op when not scoped)
         if let Some(BudgetCheck::Exceeded {
@@ -2878,6 +2887,15 @@ pub(crate) async fn run_tool_call_loop(
                     !response_streamed_live || display_text != response_text;
                 if !should_emit_post_hoc_chunks {
                     history.push(ChatMessage::assistant(response_text.clone()));
+                    if let Some(hooks) = hooks {
+                        hooks
+                            .fire_message_sent(
+                                channel_name,
+                                channel_reply_target.unwrap_or(""),
+                                &display_text,
+                            )
+                            .await;
+                    }
                     return Ok(display_text);
                 }
                 // Clear accumulated progress lines before streaming the final answer.
@@ -2907,6 +2925,15 @@ pub(crate) async fn run_tool_call_loop(
                 }
             }
             history.push(ChatMessage::assistant(response_text.clone()));
+            if let Some(hooks) = hooks {
+                hooks
+                    .fire_message_sent(
+                        channel_name,
+                        channel_reply_target.unwrap_or(""),
+                        &display_text,
+                    )
+                    .await;
+            }
             return Ok(display_text);
         }
 
@@ -2943,7 +2970,7 @@ pub(crate) async fn run_tool_call_loop(
 
         for (idx, call) in tool_calls.iter().enumerate() {
             // ── Hook: before_tool_call (modifying) ──────────
-            let mut tool_name = call.name.clone();
+            let mut tool_name = map_tool_name_alias(call.name.as_str()).to_string();
             let mut tool_args = call.arguments.clone();
             if let Some(hooks) = hooks {
                 match hooks
@@ -3409,6 +3436,11 @@ pub(crate) async fn run_tool_call_loop(
             if text.is_empty() {
                 anyhow::bail!("Agent exceeded maximum tool iterations ({max_iterations})")
             }
+            if let Some(hooks) = hooks {
+                hooks
+                    .fire_message_sent(channel_name, channel_reply_target.unwrap_or(""), &text)
+                    .await;
+            }
             Ok(text)
         }
         Err(e) => {
@@ -3481,6 +3513,21 @@ pub async fn run(
         &config.autonomy,
         &config.workspace_dir,
     ));
+
+    // ── Hooks (integration plugins like Honcho) ────────────────────
+    let hooks: Option<crate::hooks::HookRunner> = if config.hooks.enabled {
+        let mut runner = crate::hooks::HookRunner::new();
+        for hook in crate::integrations::create_integration_hooks(&config) {
+            runner.register(hook);
+        }
+        if runner.is_empty() {
+            None
+        } else {
+            Some(runner)
+        }
+    } else {
+        None
+    };
 
     // ── Memory (the brain) ────────────────────────────────────────
     let mem: Arc<dyn Memory> = Arc::from(memory::create_memory_with_storage_and_routes(
@@ -3971,7 +4018,7 @@ pub async fn run(
                 config.agent.max_tool_iterations,
                 None,
                 None,
-                None,
+                hooks.as_ref(),
                 &excluded_tools,
                 &config.agent.tool_call_dedup_exempt,
                 activated_handle.as_ref(),
@@ -4277,7 +4324,7 @@ pub async fn run(
                     config.agent.max_tool_iterations,
                     Some(cancel_token.clone()),
                     Some(delta_tx.clone()),
-                    None,
+                    hooks.as_ref(),
                     &excluded_tools,
                     &config.agent.tool_call_dedup_exempt,
                     activated_handle.as_ref(),

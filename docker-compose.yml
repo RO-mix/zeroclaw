@@ -1,71 +1,80 @@
-# ZeroClaw Docker Compose Example
-# 
-# Quick start:
-#   1. Copy this file and set your API key
-#   2. Run: docker compose up -d
-#   3. Access gateway at http://localhost:42617
-#
-# For more info: https://github.com/zeroclaw-labs/zeroclaw
+version: '3.8'
 
 services:
   zeroclaw:
-    image: ghcr.io/zeroclaw-labs/zeroclaw:latest
-    # For ARM64 environments where the distroless image exits immediately,
-    # switch to the Debian compatibility image instead:
-    # image: ghcr.io/zeroclaw-labs/zeroclaw:debian
-    # Or build locally (distroless, no shell):
-    # build: .
-    # Or build the Debian variant (includes bash, git, curl):
-    # build:
-    #   context: .
-    #   dockerfile: Dockerfile.debian
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        ZEROCLAW_CARGO_FEATURES: "channel-lark,whatsapp-web"
     container_name: zeroclaw
     restart: unless-stopped
-    
     environment:
-      # Required: Your LLM provider API key
-      - API_KEY=${API_KEY:-}
-      # Or use the prefixed version:
-      # - ZEROCLAW_API_KEY=${ZEROCLAW_API_KEY:-}
-      
-      # Optional: LLM provider (default: openrouter)
-      # Options: openrouter, openai, anthropic, ollama
-      - PROVIDER=${PROVIDER:-openrouter}
-      
-      # Allow public bind inside Docker (required for container networking)
+      - API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:-}
+      - QWEN_API_KEY=${QWEN_API_KEY:-}
+      - TAVILY_API_KEY=${TAVILY_API_KEY:-}
+      - EXA_API_KEY=${EXA_API_KEY:-}
+      - HUGGINGFACE_API_KEY=${HUGGINGFACE_API_KEY:-}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - ZEROCLAW_WORKSPACE=/zeroclaw-data/workspace
+      - ZEROCLAW_GATEWAY_PORT=42617
       - ZEROCLAW_ALLOW_PUBLIC_BIND=true
-      # Default gateway port inside container
-      - ZEROCLAW_GATEWAY_PORT=${ZEROCLAW_GATEWAY_PORT:-42617}
-      
-      # Optional: Model override
-      # - ZEROCLAW_MODEL=anthropic/claude-sonnet-4-20250514
-      
+      - RUST_LOG=info
     volumes:
-      # Persist workspace and config (must match WORKDIR/HOME in Dockerfile)
-      - zeroclaw-data:/zeroclaw-data
-      
+      - zeroclaw_data:/zeroclaw-data
     ports:
-      # Gateway API port (override HOST_PORT if 42617 is taken)
-      - "${HOST_PORT:-42617}:${ZEROCLAW_GATEWAY_PORT:-42617}"
-    
-    # Resource limits
-    deploy:
-      resources:
-        limits:
-          cpus: '2'
-          memory: 512M
-        reservations:
-          cpus: '0.5'
-          memory: 32M
-
-    # Health check — uses lightweight status instead of full diagnostics.
-    # For images with curl, prefer: curl -f http://localhost:42617/health
+      - "42617:42617"
+      - "8080:8080"
+    networks:
+      - zeroclaw_net
     healthcheck:
       test: ["CMD", "zeroclaw", "status", "--format=exit-code"]
       interval: 60s
       timeout: 10s
       retries: 3
-      start_period: 10s
+      start_period: 30s
+
+  qdrant_zero:
+    image: qdrant/qdrant:v1.17.1
+    container_name: qdrant_zero
+    ports:
+      - "6444:6333"
+      - "6443:6334"
+    environment:
+      - TZ=Etc/UTC
+      - RUN_MODE=production
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - zeroclaw_net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  grafeo:
+    image: grafeo/grafeo-server:latest
+    container_name: zeroclaw_grafeo
+    ports:
+      - "7474:7474"
+    command: --data-dir /data
+    volumes:
+      - ./grafeo/data:/data
+    networks:
+      - zeroclaw_net
+    restart: unless-stopped
 
 volumes:
-  zeroclaw-data:
+  zeroclaw_data:
+    external: true
+    name: zeroclaw_zeroclaw_data
+  qdrant_data:
+
+networks:
+  zeroclaw_net:
+    driver: bridge

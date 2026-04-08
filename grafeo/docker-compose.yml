@@ -1,0 +1,16 @@
+services:
+  grafeo:
+    image: grafeo/grafeo-server:latest
+    container_name: zeroclaw_grafeo
+    ports:
+      - "7474:7474" # HTTP REST API & Web Studio
+    command: --data-dir /data
+    volumes:
+      - ./data/grafeo:/data
+    restart: unless-stopped
+    networks:
+      - zeroclaw_zeroclaw_net
+
+networks:
+  zeroclaw_zeroclaw_net:
+    external: true

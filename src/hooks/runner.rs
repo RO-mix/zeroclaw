@@ -28,6 +28,11 @@ impl HookRunner {
         }
     }
 
+    /// Check if the runner has no handlers registered.
+    pub fn is_empty(&self) -> bool {
+        self.handlers.is_empty()
+    }
+
     /// Register a handler and re-sort by descending priority.
     pub fn register(&mut self, handler: Box<dyn HookHandler>) {
         self.handlers.push(handler);

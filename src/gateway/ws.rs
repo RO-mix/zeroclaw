@@ -188,6 +188,7 @@ async fn handle_socket(
         }
     };
     agent.set_memory_session_id(Some(session_id.clone()));
+    agent.set_integration_hooks(state.hooks.clone());
 
     // Hydrate agent from persisted session (if available)
     let mut resumed = false;

@@ -47,6 +47,8 @@ pub mod gemini_cli;
 pub mod git_operations;
 pub mod glob_search;
 pub mod google_workspace;
+pub mod honcho_tools;
+pub(crate) mod name_aliases;
 #[cfg(feature = "hardware")]
 pub mod hardware_board_info;
 #[cfg(feature = "hardware")]
@@ -148,6 +150,11 @@ pub use gemini_cli::GeminiCliTool;
 pub use git_operations::GitOperationsTool;
 pub use glob_search::GlobSearchTool;
 pub use google_workspace::GoogleWorkspaceTool;
+pub use honcho_tools::{
+    HonchoChatTool, HonchoConclusionsTool, HonchoDreamTool, HonchoPeerCardTool, HonchoRetrieveTool,
+    HonchoSearchTool, HonchoWorkspacesListTool,
+};
+pub(crate) use name_aliases::map_tool_name_alias;
 #[cfg(feature = "hardware")]
 pub use hardware_board_info::HardwareBoardInfoTool;
 #[cfg(feature = "hardware")]
@@ -464,6 +471,19 @@ pub fn all_tools_with_runtime(
                 tracing::warn!("discord_search: failed to open discord.db: {e}");
             }
         }
+    }
+
+    // Honcho v3 cognitive API tools — only when enabled (same gate as Honcho hooks)
+    if root_config.memory.honcho.enabled {
+        let honcho_cfg = root_config.memory.honcho.clone();
+        let honcho_mem = Arc::new(crate::memory::honcho::HonchoMemory::new(honcho_cfg.clone()));
+        tool_arcs.push(Arc::new(HonchoRetrieveTool::new(Arc::clone(&honcho_mem))));
+        tool_arcs.push(Arc::new(HonchoWorkspacesListTool::new(honcho_cfg.clone())));
+        tool_arcs.push(Arc::new(HonchoChatTool::new(honcho_cfg.clone())));
+        tool_arcs.push(Arc::new(HonchoConclusionsTool::new(honcho_cfg.clone())));
+        tool_arcs.push(Arc::new(HonchoSearchTool::new(honcho_cfg.clone())));
+        tool_arcs.push(Arc::new(HonchoPeerCardTool::new(honcho_cfg.clone())));
+        tool_arcs.push(Arc::new(HonchoDreamTool::new(honcho_cfg)));
     }
 
     // LLM task tool — always registered when a provider is configured

@@ -18,6 +18,8 @@ Full pre-PR validation (recommended):
 
 Docs-only changes: run markdown lint and link-integrity checks. If touching bootstrap scripts: `bash -n install.sh`.
 
+Docker stack (`docker-compose.prod.yml`): to **restart or redeploy** after code or image changes, use **`make down`**, then **`make build`** when the image must be rebuilt, then **`make up`**. Prefer this cycle over ad-hoc `cargo run`, `kill-port`, or running the host binary when the intended runtime is the containerized stack. See [`docs/ops/MAKE_USAGE.md`](docs/ops/MAKE_USAGE.md).
+
 ## Project Snapshot
 
 ZeroClaw is a Rust-first autonomous agent runtime optimized for performance, efficiency, stability, extensibility, sustainability, and security.
@@ -84,6 +86,12 @@ Branch/commit/PR rules:
 - Do not bypass failing checks without explicit explanation.
 - Do not hide behavior-changing side effects in refactor commits.
 - Do not include personal identity or sensitive information in test data, examples, docs, or commits.
+
+## SOTA Hybrid Memory Development (MANDATORY)
+
+If you are modifying the memory subsystem, you MUST read `docs/architecture/sota-hybrid-memory.md` first.
+1. **Branch:** All memory development happens on `feature/sota-memory`. Never commit to `main`.
+2. **Minimal Core Touch:** Place heavy logic in isolated files (`src/memory/honcho.rs`, `src/memory/grafeo.rs`, `src/memory/sota_hybrid.rs`) and ONLY touch core files (`src/memory/mod.rs`, `src/config/schema.rs`) for the absolute bare minimum wiring. This ensures safe rebasing when upstream ZeroClaw updates.
 
 ## Linked References
 

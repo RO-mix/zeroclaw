@@ -1,0 +1,108 @@
+version: '3.8'
+
+services:
+  zeroclaw:
+    image: zeroclaw-custom-prod:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+      args:
+        ZEROCLAW_CARGO_FEATURES: "channel-lark,whatsapp-web"
+    container_name: zeroclaw-daemon
+    restart: always
+    environment:
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY}
+      QWEN_API_KEY: ${QWEN_API_KEY}
+      TAVILY_API_KEY: ${TAVILY_API_KEY}
+      EXA_API_KEY: ${EXA_API_KEY}
+      HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      ZEROCLAW_WORKSPACE: /zeroclaw-data/workspace
+      ZEROCLAW_GATEWAY_PORT: 42617
+      ZEROCLAW_GATEWAY_HOST: 0.0.0.0
+      ZEROCLAW_GATEWAY_REQUIRE_PAIRING: "false"
+      ZEROCLAW_GATEWAY_ALLOW_PUBLIC_BIND: "true"
+      ZEROCLAW_HEARTBEAT_ENABLED: "true"
+      ZEROCLAW_HEARTBEAT_INTERVAL_MINUTES: "1"
+      RUST_LOG: info
+    volumes:
+      # ГЛАВНОЕ МОНТИРОВАНИЕ: Весь воркспейс в одной папке
+      - ./.zeroclaw/workspace:/zeroclaw-data/workspace
+      # ШТАТНАЯ ДИРЕКТОРИЯ ДЛЯ OPEN-SKILLS (для соответствия SKILL.toml)
+      - ./.zeroclaw/workspace/open-skills:/zeroclaw-data/open-skills
+      # ПРОБРОС АВТОРИЗАЦИИ GEMINI CLI
+      - C:\Users\Homework\.gemini:/zeroclaw-data/.gemini
+      # КОНФИГ (монтируем для hot-reload без пересборки образа)
+      - ./config.toml:/zeroclaw-data/.zeroclaw/config.toml:ro
+    ports:
+      - "42617:42617"
+      - "8080:8080"
+    expose:
+      - "42617"
+      - "8080"
+    networks:
+      zeroclaw_net:
+        aliases:
+          - zeroclaw
+          - zeroclaw-daemon
+      honcho_net:
+        aliases:
+          - zeroclaw
+    healthcheck:
+      test: ["CMD", "zeroclaw", "status", "--format=exit-code"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  grafeo:
+    image: grafeo/grafeo-server:latest
+    container_name: zeroclaw-grafeo
+    restart: always
+    command: ["--data-dir", "/data"]
+    volumes:
+      - ./grafeo/data:/data
+    ports:
+      - "7474:7474"
+    networks:
+      - zeroclaw_net
+
+  qdrant_zero:
+    image: qdrant/qdrant:v1.17.1
+    container_name: qdrant_zero
+    restart: always
+    environment:
+      - TZ=Etc/UTC
+      - RUN_MODE=production
+    volumes:
+      - ./qdrant_data:/qdrant/storage
+    ports:
+      - "6444:6333" # API / Dashboard
+      - "6443:6334" # gRPC
+    networks:
+      - zeroclaw_net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+
+networks:
+  zeroclaw_net:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-zeroclaw
+    ipam:
+      config:
+        - subnet: 172.26.0.0/16
+  honcho_net:
+    external: true
+    name: honcho_zeroclaw_honcho_shared

@@ -49,6 +49,17 @@ lcov.info
 
 # IDE's stuff
 .idea
+.cursor/
+
+# Local vector DB / runtime data (dev)
+qdrant_data/
+
+# Backup files
+*.bak
+
+# Nested clones under grafeo/ (compose only is tracked)
+grafeo/grafeo/
+grafeo/indradb/
 
 # Wrangler cache
 .wrangler/

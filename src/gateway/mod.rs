@@ -372,6 +372,8 @@ pub struct AppState {
     pub pending_pairings: Option<Arc<api_pairing::PairingStore>>,
     /// Shared canvas store for Live Canvas (A2UI) system
     pub canvas_store: CanvasStore,
+    /// Integration hooks (Honcho, etc.) — same runner as gateway startup, for WebSocket agent parity with channels.
+    pub hooks: Option<std::sync::Arc<crate::hooks::HookRunner>>,
     /// WebAuthn state for hardware key authentication (optional, requires `webauthn` feature)
     #[cfg(feature = "webauthn")]
     pub webauthn: Option<Arc<api_webauthn::WebAuthnState>>,
@@ -399,7 +401,12 @@ pub async fn run_gateway(
 
     // ── Hooks ──────────────────────────────────────────────────────
     let hooks: Option<std::sync::Arc<crate::hooks::HookRunner>> = if config.hooks.enabled {
-        Some(std::sync::Arc::new(crate::hooks::HookRunner::new()))
+        let mut runner = crate::hooks::HookRunner::new();
+        // Register integration hooks (Honcho, etc.)
+        for hook in crate::integrations::create_integration_hooks(&config) {
+            runner.register(hook);
+        }
+        Some(std::sync::Arc::new(runner))
     } else {
         None
     };
@@ -867,6 +874,7 @@ pub async fn run_gateway(
         pending_pairings,
         path_prefix: path_prefix.unwrap_or("").to_string(),
         canvas_store,
+        hooks,
         #[cfg(feature = "webauthn")]
         webauthn: if config.security.webauthn.enabled {
             let secret_store = Arc::new(crate::security::SecretStore::new(
@@ -2360,6 +2368,7 @@ mod tests {
             device_registry: None,
             pending_pairings: None,
             canvas_store: CanvasStore::new(),
+            hooks: None,
             #[cfg(feature = "webauthn")]
             webauthn: None,
         };
@@ -2431,6 +2440,7 @@ mod tests {
             device_registry: None,
             pending_pairings: None,
             canvas_store: CanvasStore::new(),
+            hooks: None,
             #[cfg(feature = "webauthn")]
             webauthn: None,
         };
@@ -2826,6 +2836,7 @@ mod tests {
             device_registry: None,
             pending_pairings: None,
             canvas_store: CanvasStore::new(),
+            hooks: None,
             #[cfg(feature = "webauthn")]
             webauthn: None,
         };
@@ -2905,6 +2916,7 @@ mod tests {
             device_registry: None,
             pending_pairings: None,
             canvas_store: CanvasStore::new(),
+            hooks: None,
             #[cfg(feature = "webauthn")]
             webauthn: None,
         };
@@ -2996,6 +3008,7 @@ mod tests {
             device_registry: None,
             pending_pairings: None,
             canvas_store: CanvasStore::new(),
+            hooks: None,
             #[cfg(feature = "webauthn")]
             webauthn: None,
         };
@@ -3059,6 +3072,7 @@ mod tests {
             device_registry: None,
             pending_pairings: None,
             canvas_store: CanvasStore::new(),
+            hooks: None,
             #[cfg(feature = "webauthn")]
             webauthn: None,
         };
@@ -3127,6 +3141,7 @@ mod tests {
             device_registry: None,
             pending_pairings: None,
             canvas_store: CanvasStore::new(),
+            hooks: None,
             #[cfg(feature = "webauthn")]
             webauthn: None,
         };
@@ -3200,6 +3215,7 @@ mod tests {
             device_registry: None,
             pending_pairings: None,
             canvas_store: CanvasStore::new(),
+            hooks: None,
             #[cfg(feature = "webauthn")]
             webauthn: None,
         };
@@ -3270,6 +3286,7 @@ mod tests {
             device_registry: None,
             pending_pairings: None,
             canvas_store: CanvasStore::new(),
+            hooks: None,
             #[cfg(feature = "webauthn")]
             webauthn: None,
         };

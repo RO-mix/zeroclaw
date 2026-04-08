@@ -2991,6 +2991,14 @@ async fn process_channel_message(
     #[allow(clippy::cast_possible_truncation)]
     let elapsed_before_llm_ms = started_at.elapsed().as_millis() as u64;
     tracing::info!(elapsed_before_llm_ms, "⏱ Starting LLM call");
+
+    // Integration hooks (Honcho): same session id as memory/history (`conversation_history_key`).
+    if let Some(ref hooks) = ctx.hooks {
+        hooks
+            .fire_session_start(&history_key, msg.channel.as_str())
+            .await;
+    }
+
     let (llm_result, fallback_info) = scope_provider_fallback(async {
         let llm_result = loop {
             let loop_result = tokio::select! {
@@ -3088,6 +3096,12 @@ async fn process_channel_message(
         (llm_result, fb)
     })
     .await;
+
+    if let Some(ref hooks) = ctx.hooks {
+        hooks
+            .fire_session_end(&history_key, msg.channel.as_str())
+            .await;
+    }
 
     // Drop all senders so updater tasks can exit (rx.recv() returns None).
     tracing::debug!("Post-loop: dropping delta_tx and awaiting draft updater");
@@ -5568,6 +5582,10 @@ pub async fn start_channels(config: Config) -> Result<()> {
                 runner.register(Box::new(crate::hooks::builtin::WebhookAuditHook::new(
                     config.hooks.builtin.webhook_audit.clone(),
                 )));
+            }
+            // Register integration hooks (Honcho, etc.)
+            for hook in crate::integrations::create_integration_hooks(&config) {
+                runner.register(hook);
             }
             Some(Arc::new(runner))
         } else {
