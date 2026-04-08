@@ -4,6 +4,7 @@ pub enum MemoryBackendKind {
     Lucid,
     Qdrant,
     Markdown,
+    SotaHybrid,
     None,
     Unknown,
 }
@@ -55,6 +56,15 @@ const QDRANT_PROFILE: MemoryBackendProfile = MemoryBackendProfile {
     optional_dependency: false,
 };
 
+const SOTA_HYBRID_PROFILE: MemoryBackendProfile = MemoryBackendProfile {
+    key: "sota_hybrid",
+    label: "SOTA Hybrid — Tri-Brain Multiplexer (SQLite + Honcho + Grafeo)",
+    auto_save_default: true,
+    uses_sqlite_hygiene: true,
+    sqlite_based: true,
+    optional_dependency: false,
+};
+
 const NONE_PROFILE: MemoryBackendProfile = MemoryBackendProfile {
     key: "none",
     label: "None — disable persistent memory",
@@ -94,6 +104,7 @@ pub fn classify_memory_backend(backend: &str) -> MemoryBackendKind {
         "lucid" => MemoryBackendKind::Lucid,
         "qdrant" => MemoryBackendKind::Qdrant,
         "markdown" => MemoryBackendKind::Markdown,
+        "sota_hybrid" | "hybrid" => MemoryBackendKind::SotaHybrid,
         "none" => MemoryBackendKind::None,
         _ => MemoryBackendKind::Unknown,
     }
@@ -105,6 +116,7 @@ pub fn memory_backend_profile(backend: &str) -> MemoryBackendProfile {
         MemoryBackendKind::Lucid => LUCID_PROFILE,
         MemoryBackendKind::Qdrant => QDRANT_PROFILE,
         MemoryBackendKind::Markdown => MARKDOWN_PROFILE,
+        MemoryBackendKind::SotaHybrid => SOTA_HYBRID_PROFILE,
         MemoryBackendKind::None => NONE_PROFILE,
         MemoryBackendKind::Unknown => CUSTOM_PROFILE,
     }

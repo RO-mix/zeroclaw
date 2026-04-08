@@ -6,6 +6,8 @@ pub mod conflict;
 pub mod consolidation;
 pub mod decay;
 pub mod embeddings;
+pub mod grafeo;
+pub mod honcho;
 pub mod hygiene;
 pub mod importance;
 pub mod knowledge_graph;
@@ -66,6 +68,10 @@ where
         MemoryBackendKind::Lucid => {
             let local = sqlite_builder()?;
             Ok(Box::new(LucidMemory::new(workspace_dir, local)))
+        }
+        MemoryBackendKind::SotaHybrid => {
+            // Tri-Brain: SQLite as base layer, Honcho enrichment via HonchoPlugin in agent loop
+            Ok(Box::new(sqlite_builder()?))
         }
         MemoryBackendKind::Qdrant | MemoryBackendKind::Markdown => {
             Ok(Box::new(MarkdownMemory::new(workspace_dir)))

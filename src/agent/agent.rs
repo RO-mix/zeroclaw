@@ -4,6 +4,7 @@ use crate::agent::dispatcher::{
 use crate::agent::memory_loader::{DefaultMemoryLoader, MemoryLoader};
 use crate::agent::prompt::{PromptContext, SystemPromptBuilder};
 use crate::config::Config;
+use crate::hooks::HookResult;
 use crate::i18n::ToolDescriptions;
 use crate::memory::{self, Memory, MemoryCategory};
 use crate::observability::{self, Observer, ObserverEvent};
@@ -71,6 +72,8 @@ pub struct Agent {
     /// When MCP deferred loading is enabled, tools are activated via `tool_search`
     /// and stored here for lookup during tool execution.
     activated_tools: Option<Arc<std::sync::Mutex<crate::tools::ActivatedToolSet>>>,
+    /// Optional integration hooks (Honcho, etc.) for gateway WebSocket parity with channels.
+    hooks: Option<Arc<crate::hooks::HookRunner>>,
 }
 
 pub struct AgentBuilder {
@@ -99,6 +102,7 @@ pub struct AgentBuilder {
     security_summary: Option<String>,
     autonomy_level: Option<crate::security::AutonomyLevel>,
     activated_tools: Option<Arc<std::sync::Mutex<crate::tools::ActivatedToolSet>>>,
+    hooks: Option<Arc<crate::hooks::HookRunner>>,
 }
 
 impl AgentBuilder {
@@ -129,7 +133,13 @@ impl AgentBuilder {
             security_summary: None,
             autonomy_level: None,
             activated_tools: None,
+            hooks: None,
         }
+    }
+
+    pub fn hooks(mut self, hooks: Option<Arc<crate::hooks::HookRunner>>) -> Self {
+        self.hooks = hooks;
+        self
     }
 
     pub fn provider(mut self, provider: Box<dyn Provider>) -> Self {
@@ -325,11 +335,79 @@ impl AgentBuilder {
                 .autonomy_level
                 .unwrap_or(crate::security::AutonomyLevel::Supervised),
             activated_tools: self.activated_tools,
+            hooks: self.hooks,
         })
     }
 }
 
 impl Agent {
+    fn gateway_session_hook_id(&self) -> String {
+        self.memory_session_id
+            .clone()
+            .unwrap_or_else(|| "gateway".to_string())
+    }
+
+    async fn gateway_hooks_start_turn(&self, sid: &str) {
+        if let Some(ref h) = self.hooks {
+            h.fire_session_start(sid, "gateway").await;
+        }
+    }
+
+    async fn gateway_hooks_end_turn(&self, sid: &str, assistant_text: Option<&str>) {
+        if let Some(ref h) = self.hooks {
+            if let Some(t) = assistant_text {
+                if !t.is_empty() {
+                    h.fire_message_sent("gateway", "", t).await;
+                }
+            }
+            h.fire_session_end(sid, "gateway").await;
+        }
+    }
+
+    /// Build provider messages after optional Honcho ingest + prompt enrichment.
+    async fn prepare_messages_with_integration_hooks(
+        &mut self,
+        effective_model: &str,
+    ) -> Result<Vec<ChatMessage>> {
+        let mut messages = self.tool_dispatcher.to_provider_messages(&self.history);
+        if let Some(ref hooks) = self.hooks {
+            hooks.fire_llm_input(&messages, effective_model).await;
+        }
+        if let Some(ref hooks) = self.hooks {
+            if let Some(cm) = self.history.iter_mut().find_map(|m| match m {
+                ConversationMessage::Chat(c) if c.role == "system" => Some(c),
+                _ => None,
+            }) {
+                match hooks.run_before_prompt_build(cm.content.clone()).await {
+                    HookResult::Continue(s) => cm.content = s,
+                    HookResult::Cancel(reason) => {
+                        return Err(anyhow::anyhow!(
+                            "before_prompt_build cancelled by hook: {reason}"
+                        ));
+                    }
+                }
+            } else {
+                match hooks.run_before_prompt_build(String::new()).await {
+                    HookResult::Continue(s) => {
+                        if !s.is_empty() {
+                            self.history.insert(
+                                0,
+                                ConversationMessage::Chat(ChatMessage::system(s)),
+                            );
+                        }
+                    }
+                    HookResult::Cancel(reason) => {
+                        return Err(anyhow::anyhow!(
+                            "before_prompt_build cancelled by hook: {reason}"
+                        ));
+                    }
+                }
+            }
+            messages = self.tool_dispatcher.to_provider_messages(&self.history);
+        }
+        Ok(messages)
+    }
+
     pub fn builder() -> AgentBuilder {
         AgentBuilder::new()
     }
@@ -344,6 +422,11 @@ impl Agent {
 
     pub fn set_memory_session_id(&mut self, session_id: Option<String>) {
         self.memory_session_id = session_id;
+    }
+
+    /// Wire integration hooks (Honcho, etc.) for gateway / WebSocket — mirrors channel `HookRunner`.
+    pub fn set_integration_hooks(&mut self, hooks: Option<Arc<crate::hooks::HookRunner>>) {
+        self.hooks = hooks;
     }
 
     /// Hydrate the agent with prior chat messages (e.g. from a session backend).
@@ -605,9 +688,10 @@ impl Agent {
 
     async fn execute_tool_call(&self, call: &ParsedToolCall) -> ToolExecutionResult {
         let start = Instant::now();
+        let resolved_name = crate::tools::map_tool_name_alias(&call.name);
 
         // First try to find tool in static registry, then in activated MCP tools.
-        let result = if let Some(tool) = self.tools.iter().find(|t| t.name() == call.name) {
+        let result = if let Some(tool) = self.tools.iter().find(|t| t.name() == resolved_name) {
             match tool.execute(call.arguments.clone()).await {
                 Ok(r) => {
                     self.observer.record_event(&ObserverEvent::ToolCall {
@@ -632,7 +716,10 @@ impl Agent {
             }
         } else if let Some(activated_arc) = self.activated_tools.as_ref() {
             // Try to find in activated MCP tools.
-            let activated_opt = activated_arc.lock().unwrap().get_resolved(&call.name);
+            let activated_opt = activated_arc
+                .lock()
+                .unwrap()
+                .get_resolved(resolved_name);
             if let Some(tool) = activated_opt {
                 match tool.execute(call.arguments.clone()).await {
                     Ok(r) => {
@@ -777,9 +864,20 @@ impl Agent {
             .push(ConversationMessage::Chat(ChatMessage::user(enriched)));
 
         let effective_model = self.classify_model(user_message);
+        let hook_sid = self.gateway_session_hook_id();
+        self.gateway_hooks_start_turn(&hook_sid).await;
 
         for _ in 0..self.config.max_tool_iterations {
-            let messages = self.tool_dispatcher.to_provider_messages(&self.history);
+            let messages = match self
+                .prepare_messages_with_integration_hooks(&effective_model)
+                .await
+            {
+                Ok(m) => m,
+                Err(e) => {
+                    self.gateway_hooks_end_turn(&hook_sid, None).await;
+                    return Err(e);
+                }
+            };
 
             // Response cache: check before LLM call (only for deterministic, text-only prompts)
             let cache_key = if self.temperature == 0.0 {
@@ -814,6 +912,8 @@ impl Agent {
                             cached.clone(),
                         )));
                     self.trim_history();
+                    self.gateway_hooks_end_turn(&hook_sid, Some(cached.as_str()))
+                        .await;
                     return Ok(cached);
                 }
                 self.observer.record_event(&ObserverEvent::CacheMiss {
@@ -838,7 +938,10 @@ impl Agent {
                 .await
             {
                 Ok(resp) => resp,
-                Err(err) => return Err(err),
+                Err(err) => {
+                    self.gateway_hooks_end_turn(&hook_sid, None).await;
+                    return Err(err);
+                }
             };
 
             let (text, calls) = self.tool_dispatcher.parse_response(&response);
@@ -864,8 +967,11 @@ impl Agent {
                     .push(ConversationMessage::Chat(ChatMessage::assistant(
                         final_text.clone(),
                     )));
+
                 self.trim_history();
 
+                self.gateway_hooks_end_turn(&hook_sid, Some(final_text.as_str()))
+                    .await;
                 return Ok(final_text);
             }
 
@@ -890,6 +996,7 @@ impl Agent {
             self.trim_history();
         }
 
+        self.gateway_hooks_end_turn(&hook_sid, None).await;
         anyhow::bail!(
             "Agent exceeded maximum tool iterations ({})",
             self.config.max_tool_iterations
@@ -951,10 +1058,21 @@ impl Agent {
             .push(ConversationMessage::Chat(ChatMessage::user(enriched)));
 
         let effective_model = self.classify_model(user_message);
+        let hook_sid = self.gateway_session_hook_id();
+        self.gateway_hooks_start_turn(&hook_sid).await;
 
         // ── Turn loop ──────────────────────────────────────────────────
         for _ in 0..self.config.max_tool_iterations {
-            let messages = self.tool_dispatcher.to_provider_messages(&self.history);
+            let messages = match self
+                .prepare_messages_with_integration_hooks(&effective_model)
+                .await
+            {
+                Ok(m) => m,
+                Err(e) => {
+                    self.gateway_hooks_end_turn(&hook_sid, None).await;
+                    return Err(e);
+                }
+            };
 
             // Response cache check (same as turn)
             let cache_key = if self.temperature == 0.0 {
@@ -989,6 +1107,8 @@ impl Agent {
                             cached.clone(),
                         )));
                     self.trim_history();
+                    self.gateway_hooks_end_turn(&hook_sid, Some(cached.as_str()))
+                        .await;
                     return Ok(cached);
                 }
                 self.observer.record_event(&ObserverEvent::CacheMiss {
@@ -1103,7 +1223,10 @@ impl Agent {
                     .await
                 {
                     Ok(resp) => resp,
-                    Err(err) => return Err(err),
+                    Err(err) => {
+                        self.gateway_hooks_end_turn(&hook_sid, None).await;
+                        return Err(err);
+                    }
                 }
             };
 
@@ -1139,8 +1262,11 @@ impl Agent {
                     .push(ConversationMessage::Chat(ChatMessage::assistant(
                         final_text.clone(),
                     )));
+
                 self.trim_history();
 
+                self.gateway_hooks_end_turn(&hook_sid, Some(final_text.as_str()))
+                    .await;
                 return Ok(final_text);
             }
 
@@ -1185,6 +1311,7 @@ impl Agent {
             self.trim_history();
         }
 
+        self.gateway_hooks_end_turn(&hook_sid, None).await;
         anyhow::bail!(
             "Agent exceeded maximum tool iterations ({})",
             self.config.max_tool_iterations

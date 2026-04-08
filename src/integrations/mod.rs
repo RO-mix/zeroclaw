@@ -1,7 +1,39 @@
+pub mod honcho;
 pub mod registry;
 
+pub use honcho::HonchoPlugin;
+
 use crate::config::Config;
+use crate::hooks::HookHandler;
 use anyhow::Result;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Hook Factory Functions
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Create Honcho hook handler if enabled in config.
+/// Returns None if Honcho is disabled.
+pub fn create_honcho_hook(config: &Config) -> Option<Box<dyn HookHandler>> {
+    if config.memory.honcho.enabled {
+        Some(Box::new(HonchoPlugin::new(config.memory.honcho.clone())))
+    } else {
+        None
+    }
+}
+
+/// Create all enabled integration hooks.
+/// Returns a Vec of hook handlers that should be registered with HookRunner.
+pub fn create_integration_hooks(config: &Config) -> Vec<Box<dyn HookHandler>> {
+    let mut hooks: Vec<Box<dyn HookHandler>> = Vec::new();
+    
+    if let Some(honcho) = create_honcho_hook(config) {
+        hooks.push(honcho);
+    }
+    
+    // Future integrations can be added here
+    
+    hooks
+}
 
 /// Integration status
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]

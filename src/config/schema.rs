@@ -434,6 +434,74 @@ pub struct Config {
     pub shell_tool: ShellToolConfig,
 }
 
+/// Configuration for Honcho cognitive memory backend (`[honcho]`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct HonchoConfig {
+    #[serde(default = "default_honcho_enabled")]
+    pub enabled: bool,
+    #[serde(default = "default_honcho_url")]
+    pub url: String,
+    #[serde(default = "default_honcho_workspace")]
+    pub workspace: String,
+    #[serde(default = "default_honcho_session")]
+    pub session: String,
+    /// Global ID for the master/owner peer.
+    #[serde(default = "default_honcho_master_id")]
+    pub global_master_id: String,
+    /// Global ID for the agent peer.
+    #[serde(default = "default_honcho_agent_id")]
+    pub agent_id: String,
+    /// Mapping of channel names to lists of sender IDs that represent the master peer.
+    /// Example: { "telegram": ["1234567"], "discord": ["8901234"] }
+    #[serde(default)]
+    pub master_aliases: std::collections::HashMap<String, Vec<String>>,
+    /// When using `search_query` on session context, number of semantic-search conclusions (Honcho OpenAPI `search_top_k`). Default: 5.
+    #[serde(default = "default_honcho_search_top_k")]
+    pub search_top_k: u32,
+    /// When using `search_query`, limit representation to the session (Honcho `limit_to_session`). Default: false.
+    #[serde(default)]
+    pub limit_to_session: bool,
+}
+
+fn default_honcho_enabled() -> bool {
+    false
+}
+fn default_honcho_url() -> String {
+    "http://localhost:8000/v3".into()
+}
+fn default_honcho_workspace() -> String {
+    "zeroclaw".into()
+}
+fn default_honcho_session() -> String {
+    "main".into()
+}
+fn default_honcho_master_id() -> String {
+    "user".into()
+}
+fn default_honcho_agent_id() -> String {
+    "zeroclaw".into()
+}
+
+fn default_honcho_search_top_k() -> u32 {
+    5
+}
+
+impl Default for HonchoConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_honcho_enabled(),
+            url: default_honcho_url(),
+            workspace: default_honcho_workspace(),
+            session: default_honcho_session(),
+            global_master_id: default_honcho_master_id(),
+            agent_id: default_honcho_agent_id(),
+            master_aliases: std::collections::HashMap::new(),
+            search_top_k: default_honcho_search_top_k(),
+            limit_to_session: false,
+        }
+    }
+}
+
 /// Multi-client workspace isolation configuration.
 ///
 /// When enabled, each client engagement gets an isolated workspace with
@@ -4970,6 +5038,37 @@ pub struct MemoryConfig {
     /// Only used when `backend = "qdrant"`.
     #[serde(default)]
     pub qdrant: QdrantConfig,
+    /// Configuration for Grafeo graph database backend.
+    #[serde(default)]
+    pub grafeo: GrafeoConfig,
+    /// Configuration for Honcho cognitive memory backend.
+    #[serde(default)]
+    pub honcho: HonchoConfig,
+}
+
+/// Configuration for Grafeo graph database backend (`[memory.grafeo]`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GrafeoConfig {
+    #[serde(default = "default_grafeo_enabled")]
+    pub enabled: bool,
+    #[serde(default = "default_grafeo_url")]
+    pub url: String,
+    #[serde(default = "default_grafeo_namespace")]
+    pub namespace: String,
+}
+
+fn default_grafeo_enabled() -> bool { false }
+fn default_grafeo_url() -> String { "http://localhost:7474".into() }
+fn default_grafeo_namespace() -> String { "default".into() }
+
+impl Default for GrafeoConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_grafeo_enabled(),
+            url: default_grafeo_url(),
+            namespace: default_grafeo_namespace(),
+        }
+    }
 }
 
 /// Memory policy configuration (`[memory.policy]` section).
@@ -5091,6 +5190,8 @@ impl Default for MemoryConfig {
             policy: MemoryPolicyConfig::default(),
             sqlite_open_timeout_secs: None,
             qdrant: QdrantConfig::default(),
+            grafeo: GrafeoConfig::default(),
+            honcho: HonchoConfig::default(),
         }
     }
 }
