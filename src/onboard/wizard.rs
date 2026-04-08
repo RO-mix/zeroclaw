@@ -3866,6 +3866,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
 
                 let existing_tg = config.telegram.as_ref();
                 config.telegram = Some(TelegramConfig {
+                    enabled: true,
                     bot_token: token,
                     allowed_users,
                     stream_mode: existing_tg.map(|t| t.stream_mode).unwrap_or_default(),
@@ -3999,6 +4000,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
 
                 let existing_dc = config.discord.as_ref();
                 config.discord = Some(DiscordConfig {
+                    enabled: true,
                     bot_token: token,
                     guild_id: if guild.is_empty() { None } else { Some(guild) },
                     allowed_users,
@@ -4164,6 +4166,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
 
                 let existing_sl = config.slack.as_ref();
                 config.slack = Some(SlackConfig {
+                    enabled: true,
                     bot_token: token,
                     app_token: if app_token.is_empty() {
                         None
@@ -4232,7 +4235,10 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
                         .collect()
                 };
 
-                config.imessage = Some(IMessageConfig { allowed_contacts });
+                config.imessage = Some(IMessageConfig {
+                    enabled: true,
+                    allowed_contacts,
+                });
                 println!(
                     "  {} iMessage configured (contacts: {})",
                     style("✅").green().bold(),
@@ -4391,6 +4397,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
 
                 let existing_mx = config.matrix.as_ref();
                 config.matrix = Some(MatrixConfig {
+                    enabled: true,
                     homeserver: homeserver.trim_end_matches('/').to_string(),
                     access_token,
                     user_id: detected_user_id,
@@ -4502,6 +4509,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
                     .interact()?;
 
                 config.signal = Some(SignalConfig {
+                    enabled: true,
                     http_url: http_url.trim_end_matches('/').to_string(),
                     account: account.trim().to_string(),
                     group_id,
@@ -4597,6 +4605,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
 
                     let existing_wa = config.whatsapp.as_ref();
                     config.whatsapp = Some(WhatsAppConfig {
+                        enabled: true,
                         access_token: None,
                         phone_number_id: None,
                         verify_token: None,
@@ -4715,6 +4724,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
 
                 let existing_wa = config.whatsapp.as_ref();
                 config.whatsapp = Some(WhatsAppConfig {
+                    enabled: true,
                     access_token: Some(access_token.trim().to_string()),
                     phone_number_id: Some(phone_number_id.trim().to_string()),
                     verify_token: Some(verify_token.trim().to_string()),
@@ -4821,6 +4831,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
                     .interact_text()?;
 
                 config.linq = Some(LinqConfig {
+                    enabled: true,
                     api_token: api_token.trim().to_string(),
                     from_phone: from_phone.trim().to_string(),
                     signing_secret: if signing_secret.trim().is_empty() {
@@ -4946,6 +4957,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
                 );
 
                 config.irc = Some(IrcConfig {
+                    enabled: true,
                     server: server.trim().to_string(),
                     port,
                     nickname: nickname.trim().to_string(),
@@ -4991,6 +5003,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
 
                 let existing_wh = config.webhook.as_ref();
                 config.webhook = Some(WebhookConfig {
+                    enabled: true,
                     port: port.parse().unwrap_or(8080),
                     listen_path: existing_wh.and_then(|w| w.listen_path.clone()),
                     send_url: existing_wh.and_then(|w| w.send_url.clone()),
@@ -5064,6 +5077,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
 
                 let existing_nc = config.nextcloud_talk.as_ref();
                 config.nextcloud_talk = Some(NextcloudTalkConfig {
+                    enabled: true,
                     base_url,
                     app_token: app_token.trim().to_string(),
                     webhook_secret: if webhook_secret.trim().is_empty() {
@@ -5143,6 +5157,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
                     .collect();
 
                 config.dingtalk = Some(DingTalkConfig {
+                    enabled: true,
                     client_id,
                     client_secret,
                     allowed_users,
@@ -5220,6 +5235,7 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
                     .collect();
 
                 config.qq = Some(QQConfig {
+                    enabled: true,
                     app_id,
                     app_secret,
                     allowed_users,
@@ -5354,14 +5370,32 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
                     LarkReceiveMode::Webhook
                 };
 
-                let verification_token = if receive_mode == LarkReceiveMode::Webhook {
-                    let token: String = Input::new()
-                        .with_prompt("  Verification Token (optional, for Webhook mode)")
+                let existing_lk = config.lark.as_ref();
+
+                let encrypt_key = {
+                    let existing_ek = existing_lk.and_then(|l| l.encrypt_key.clone());
+                    let prompt_default = existing_ek.clone().unwrap_or_default();
+                    let ek: String = Input::new()
+                        .with_prompt("  Encrypt Key (optional, from Event Subscriptions page)")
+                        .default(prompt_default)
                         .allow_empty(true)
                         .interact_text()?;
-                    if token.is_empty() { None } else { Some(token) }
-                } else {
-                    None
+                    let ek = ek.trim().to_string();
+                    if ek.is_empty() { existing_ek } else { Some(ek) }
+                };
+
+                let verification_token = {
+                    let existing_vt = existing_lk.and_then(|l| l.verification_token.clone());
+                    let prompt_default = existing_vt.clone().unwrap_or_default();
+                    let vt: String = Input::new()
+                        .with_prompt(
+                            "  Verification Token (optional, from Event Subscriptions page)",
+                        )
+                        .default(prompt_default)
+                        .allow_empty(true)
+                        .interact_text()?;
+                    let vt = vt.trim().to_string();
+                    if vt.is_empty() { existing_vt } else { Some(vt) }
                 };
 
                 if receive_mode == LarkReceiveMode::Webhook && verification_token.is_none() {
@@ -5399,12 +5433,12 @@ fn setup_channels(existing: Option<ChannelsConfig>) -> Result<ChannelsConfig> {
                     );
                 }
 
-                let existing_lk = config.lark.as_ref();
                 config.lark = Some(LarkConfig {
+                    enabled: true,
                     app_id,
                     app_secret,
                     verification_token,
-                    encrypt_key: existing_lk.and_then(|l| l.encrypt_key.clone()),
+                    encrypt_key,
                     allowed_users,
                     mention_only: existing_lk.map(|l| l.mention_only).unwrap_or(false),
                     use_feishu: is_feishu,
@@ -7776,6 +7810,7 @@ mod tests {
         assert!(!has_launchable_channels(&channels));
 
         channels.signal = Some(crate::config::schema::SignalConfig {
+            enabled: true,
             http_url: "http://127.0.0.1:8686".into(),
             account: "+1234567890".into(),
             group_id: None,
@@ -7788,6 +7823,7 @@ mod tests {
 
         channels.signal = None;
         channels.mattermost = Some(crate::config::schema::MattermostConfig {
+            enabled: true,
             url: "https://mattermost.example.com".into(),
             bot_token: "token".into(),
             channel_id: Some("channel".into()),
@@ -7801,6 +7837,7 @@ mod tests {
 
         channels.mattermost = None;
         channels.qq = Some(crate::config::schema::QQConfig {
+            enabled: true,
             app_id: "app-id".into(),
             app_secret: "app-secret".into(),
             allowed_users: vec!["*".into()],
@@ -7810,6 +7847,7 @@ mod tests {
 
         channels.qq = None;
         channels.nextcloud_talk = Some(crate::config::schema::NextcloudTalkConfig {
+            enabled: true,
             base_url: "https://cloud.example.com".into(),
             app_token: "token".into(),
             webhook_secret: Some("secret".into()),
@@ -7821,6 +7859,7 @@ mod tests {
 
         channels.nextcloud_talk = None;
         channels.feishu = Some(crate::config::schema::FeishuConfig {
+            enabled: true,
             app_id: "cli_123".into(),
             app_secret: "secret".into(),
             encrypt_key: None,
@@ -7839,6 +7878,7 @@ mod tests {
 
         let mut existing = ChannelsConfig::default();
         existing.discord = Some(DiscordConfig {
+            enabled: true,
             bot_token: "keep-me".into(),
             guild_id: None,
             allowed_users: vec![],
@@ -7852,6 +7892,7 @@ mod tests {
             stall_timeout_secs: 0,
         });
         existing.matrix = Some(MatrixConfig {
+            enabled: true,
             homeserver: "https://m.org".into(),
             access_token: "old-token".into(),
             user_id: None,
@@ -7884,6 +7925,7 @@ mod tests {
 
         let mut existing = ChannelsConfig::default();
         existing.matrix = Some(MatrixConfig {
+            enabled: true,
             homeserver: "https://m.org".into(),
             access_token: "tok".into(),
             user_id: None,
