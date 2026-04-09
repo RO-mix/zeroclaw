@@ -20,6 +20,7 @@ pub mod qdrant;
 pub mod response_cache;
 pub mod retrieval;
 pub mod snapshot;
+pub mod sota_hybrid;
 pub mod sqlite;
 pub mod traits;
 pub mod vector;
@@ -70,7 +71,9 @@ where
             Ok(Box::new(LucidMemory::new(workspace_dir, local)))
         }
         MemoryBackendKind::SotaHybrid => {
-            // Tri-Brain: SQLite as base layer, Honcho enrichment via HonchoPlugin in agent loop
+            // Handled before this fn via sota_hybrid::build_sota_hybrid in
+            // create_memory_with_storage_and_routes where config is available.
+            // Fallback: plain SQLite (e.g. create_memory_for_migration path).
             Ok(Box::new(sqlite_builder()?))
         }
         MemoryBackendKind::Qdrant | MemoryBackendKind::Markdown => {
@@ -359,6 +362,11 @@ pub fn create_memory_with_storage_and_routes(
             qdrant_api_key,
             embedder,
         )));
+    }
+
+    if matches!(backend_kind, MemoryBackendKind::SotaHybrid) {
+        let sqlite = build_sqlite_memory(config, workspace_dir, &resolved_embedding)?;
+        return sota_hybrid::build_sota_hybrid(sqlite, &config.honcho);
     }
 
     create_memory_with_builders(
