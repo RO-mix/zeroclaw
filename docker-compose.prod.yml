@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   zeroclaw:
     image: zeroclaw-custom-prod:latest
@@ -18,7 +16,7 @@ services:
       EXA_API_KEY: ${EXA_API_KEY}
       HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
-      ZEROCLAW_WORKSPACE: /zeroclaw-data/workspace
+      ZEROCLAW_CONFIG_DIR: /zeroclaw-data
       ZEROCLAW_GATEWAY_PORT: 42617
       ZEROCLAW_GATEWAY_HOST: 0.0.0.0
       ZEROCLAW_GATEWAY_REQUIRE_PAIRING: "false"
@@ -27,14 +25,22 @@ services:
       ZEROCLAW_HEARTBEAT_INTERVAL_MINUTES: "1"
       RUST_LOG: info
     volumes:
-      # ГЛАВНОЕ МОНТИРОВАНИЕ: Весь воркспейс в одной папке
-      - ./.zeroclaw/workspace:/zeroclaw-data/workspace
-      # ШТАТНАЯ ДИРЕКТОРИЯ ДЛЯ OPEN-SKILLS (для соответствия SKILL.toml)
-      - ./.zeroclaw/workspace/open-skills:/zeroclaw-data/open-skills
-      # ПРОБРОС АВТОРИЗАЦИИ GEMINI CLI
-      - C:\Users\Homework\.gemini:/zeroclaw-data/.gemini
-      # КОНФИГ (монтируем для hot-reload без пересборки образа)
-      - ./config.toml:/zeroclaw-data/.zeroclaw/config.toml:ro
+      # Project data root: host .zeroclaw → container /zeroclaw-data (config: .zeroclaw/workspace/config.toml)
+      - ./.zeroclaw:/zeroclaw-data
+      # Gemini CLI credentials (overlays /zeroclaw-data/.gemini).
+      # Default: ${HOME}/.gemini. On Windows PowerShell, set GEMINI_HOST_CREDENTIALS in a .env file, e.g.
+      # GEMINI_HOST_CREDENTIALS=C:/Users/YourName/.gemini
+      - ${GEMINI_HOST_CREDENTIALS:-${HOME}/.gemini}:/zeroclaw-data/.gemini
+      # ── Agent-installed packages persistence ──
+      # These named volumes preserve apt/pip/npm packages installed at runtime.
+      # On first start, entrypoint initializes them from the image snapshot.
+      # To reset to image defaults: docker volume rm zeroclaw_apt_state zeroclaw_pip ...
+      - zeroclaw_apt_state:/var/lib/dpkg
+      - zeroclaw_apt_cache:/var/cache/apt
+      - zeroclaw_apt_lists:/var/lib/apt/lists
+      - zeroclaw_pip:/usr/local/lib/python3.13
+      - zeroclaw_npm:/usr/local/lib/node_modules
+      - zeroclaw_local_bin:/usr/local/bin
     ports:
       - "42617:42617"
       - "8080:8080"
@@ -94,6 +100,15 @@ services:
       retries: 3
       start_period: 30s
 
+
+# Named volumes for agent-installed packages persistence
+volumes:
+  zeroclaw_apt_state:
+  zeroclaw_apt_cache:
+  zeroclaw_apt_lists:
+  zeroclaw_pip:
+  zeroclaw_npm:
+  zeroclaw_local_bin:
 
 networks:
   zeroclaw_net:

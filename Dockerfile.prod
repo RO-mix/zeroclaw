@@ -21,17 +21,13 @@ RUN apt-get update && apt-get install -y \
 
 # Copy and cache dependencies
 COPY Cargo.toml Cargo.lock ./
-COPY crates/robot-kit/ crates/robot-kit/
-COPY crates/aardvark-sys/ crates/aardvark-sys/
-COPY apps/tauri/Cargo.toml apps/tauri/Cargo.toml
+COPY crates/zeroclaw-macros/ crates/zeroclaw-macros/
 
-# Create dummy sources for dependency caching
-RUN mkdir -p src benches apps/tauri/src \
+# Create dummy sources for dependency caching (workspace = root + zeroclaw-macros only)
+RUN mkdir -p src benches \
     && echo "fn main() {}" > src/main.rs \
     && echo "" > src/lib.rs \
-    && echo "fn main() {}" > benches/agent_benchmarks.rs \
-    && echo "fn main() {}" > apps/tauri/src/main.rs \
-    && echo "fn main() {}" > apps/tauri/build.rs
+    && echo "fn main() {}" > benches/agent_benchmarks.rs
 
 RUN --mount=type=cache,id=zeroclaw-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=zeroclaw-cargo-git,target=/usr/local/cargo/git,sharing=locked \
@@ -94,19 +90,26 @@ RUN npm install -g @google/gemini-cli
 # Install python dependencies for skills
 RUN pip3 install --break-system-packages requests toml
 
+# ── Snapshot base state for volume initialization ──
+# These directories will be copied to named volumes on first container start.
+# This allows agent-installed packages to persist across container restarts.
+RUN mkdir -p /image-base && \
+    cp -a /var/lib/dpkg /image-base/ && \
+    cp -a /var/cache/apt /image-base/ && \
+    cp -a /var/lib/apt/lists /image-base/ && \
+    cp -a /usr/local/lib/python3.13 /image-base/ && \
+    cp -a /usr/local/lib/node_modules /image-base/ && \
+    cp -a /usr/local/bin /image-base/
+
 # Copy binary
 COPY --from=builder /app/zeroclaw /usr/local/bin/zeroclaw
 
-# Copy zeroclaw-data directory from builder
+# Copy zeroclaw-data directory from builder (empty layout only; configs/secrets come from volume)
 COPY --from=builder /zeroclaw-data /zeroclaw-data
-
-# Copy your config and secret key
-COPY config.toml /zeroclaw-data/.zeroclaw/config.toml
-COPY .secret_key /zeroclaw-data/.zeroclaw/.secret_key
 
 # Environment
 ENV LANG=C.UTF-8
-ENV ZEROCLAW_WORKSPACE=/zeroclaw-data/workspace
+# ZEROCLAW_CONFIG_DIR is set via docker-compose.prod.yml
 ENV HOME=/zeroclaw-data
 ENV ZEROCLAW_GATEWAY_PORT=42617
 
@@ -118,8 +121,12 @@ WORKDIR /zeroclaw-data
 
 EXPOSE 42617 8080
 
+# Copy entrypoint script for volume initialization
+COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
 HEALTHCHECK --interval=60s --timeout=10s --retries=3 --start-period=10s \
     CMD ["zeroclaw", "status", "--format=exit-code"]
 
-ENTRYPOINT ["zeroclaw"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh", "zeroclaw"]
 CMD ["daemon"]
