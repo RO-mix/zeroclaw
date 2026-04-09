@@ -5,7 +5,7 @@ COMPOSE_FILE = docker-compose.prod.yml
 CONTAINER_NAME = zeroclaw-daemon
 DOCKER_EXEC = docker exec -it $(CONTAINER_NAME) zeroclaw
 
-.PHONY: help build up down restart status logs shell onboard agent paircode doctor \
+.PHONY: help build build-zeroclaw up down restart rebuild-up rebuild-up-nocache status logs shell onboard agent paircode doctor \
         gateway daemon acp service estop cron models providers channel integrations \
         skills migrate auth hardware peripheral memory config update self-test completions clean
 
@@ -25,6 +25,16 @@ down: ## Остановить и удалить контейнер
 
 restart: ## Перезапустить контейнер
 	docker-compose -f $(COMPOSE_FILE) restart
+
+# Явная пересборка образа zeroclaw, затем подъём стека (см. docs/ops/MAKE_USAGE.md)
+rebuild-up: down build-zeroclaw up ## Остановить стек, собрать только zeroclaw, запустить up -d
+
+rebuild-up-nocache: down ## То же, что rebuild-up, но build --no-cache для zeroclaw
+	docker-compose -f $(COMPOSE_FILE) build --no-cache zeroclaw
+	docker-compose -f $(COMPOSE_FILE) up -d
+
+build-zeroclaw: ## Собрать только сервис zeroclaw (без grafeo/qdrant)
+	docker-compose -f $(COMPOSE_FILE) build zeroclaw
 
 logs: ## Показать логи (Ctrl+C для выхода)
 	docker-compose -f $(COMPOSE_FILE) logs -f $(CONTAINER_NAME)

@@ -325,12 +325,14 @@ React 19 + Vite 6 + Tailwind CSS 4 ウェブダッシュボード、Gatewayか�
 
 ## 設定
 
-最小 `~/.zeroclaw/config.toml`：
+最小構成（デフォルトの配置：`~/.zeroclaw/config.toml`）：
 
 ```toml
 default_provider = "anthropic"
 api_key = "sk-ant-..."
 ```
+
+`ZEROCLAW_CONFIG_DIR`、`ZEROCLAW_WORKSPACE` を設定するか、`active_workspace.toml` を使う場合、有効なファイルは **`~/.zeroclaw/config.toml` とは限りません**（例：`<workspace>/config.toml` が存在する場合）。詳しくは [Config path resolution](../../reference/api/config-reference.md#config-path-resolution) を参照。
 
 完全な設定リファレンス：[docs/reference/api/config-reference.md](docs/reference/api/config-reference.md)。
 

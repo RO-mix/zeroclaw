@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/robot-kit", "crates/aardvark-sys", "crates/zeroclaw-macros", "apps/tauri"]
+members = [".", "crates/zeroclaw-macros"]
 resolver = "2"
 
 [package]
@@ -15,14 +15,15 @@ keywords = ["ai", "agent", "cli", "assistant", "chatbot"]
 categories = ["command-line-utilities", "api-bindings"]
 rust-version = "1.87"
 include = [
-  "/src/**/*",
-  "/build.rs",
-  "/Cargo.toml",
-  "/Cargo.lock",
-  "/LICENSE*",
-  "/README.md",
-  "/web/dist/**/*",
-  "/tool_descriptions/**/*",
+    "/src/**/*",
+    "/build.rs",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/LICENSE*",
+    "/README.md",
+    "/web/dist/**/*",
+    "/tool_descriptions/**/*",
+    "/vendor/aardvark/aardvark.h",
 ]
 
 [[bin]]
@@ -103,9 +104,6 @@ zip = { version = "8.1", default-features = false, features = ["deflate-flate2"]
 # Error handling
 anyhow = "1.0"
 thiserror = "2.0"
-
-# Aardvark I2C/SPI/GPIO USB adapter (Total Phase) — stub when SDK absent
-aardvark-sys = { path = "crates/aardvark-sys", version = "0.1.0" }
 
 # UUID generation
 uuid = { version = "1.22", default-features = false, features = ["v4", "std"] }

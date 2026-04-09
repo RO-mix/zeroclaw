@@ -253,6 +253,7 @@ impl BlueskyChannel {
             thread_ts: Some(notif.uri.clone()),
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         })
     }
 

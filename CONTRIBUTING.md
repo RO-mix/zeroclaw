@@ -147,7 +147,7 @@ ZeroClaw supports layered secret management for local development and CI hygiene
     - `.env` files are Git-ignored and should stay local
     - Best for temporary/local API keys
 
-2. **Config file** (`~/.zeroclaw/config.toml`)
+2. **Config file** (default `~/.zeroclaw/config.toml`; other layouts when using `ZEROCLAW_WORKSPACE` / `ZEROCLAW_CONFIG_DIR` — see [docs/reference/api/config-reference.md](docs/reference/api/config-reference.md#config-path-resolution))
     - Persistent setup for long-term use
     - When `secrets.encrypt = true` (default), secret values are encrypted before save
     - Secret key is stored at `~/.zeroclaw/.secret_key` with restricted permissions

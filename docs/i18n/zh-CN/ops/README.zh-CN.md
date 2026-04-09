@@ -8,6 +8,7 @@
 - 发布手册：[../contributing/release-process.zh-CN.md](../contributing/release-process.zh-CN.md)
 - 故障排除矩阵：[./troubleshooting.zh-CN.md](./troubleshooting.zh-CN.md)
 - 安全网络/网关部署：[./network-deployment.zh-CN.md](./network-deployment.zh-CN.md)
+- 用户工作区与源码仓库（嵌套 `git`）：[./user-workspace-git.zh-CN.md](./user-workspace-git.zh-CN.md)
 - Mattermost 安装（特定渠道）：[../setup-guides/mattermost-setup.zh-CN.md](../setup-guides/mattermost-setup.zh-CN.md)
 
 ## 通用流程

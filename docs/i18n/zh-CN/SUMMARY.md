@@ -60,6 +60,7 @@
 - [release-process.md](i18n/zh-CN/contributing/release-process.zh-CN.md)
 - [troubleshooting.md](i18n/zh-CN/ops/troubleshooting.zh-CN.md)
 - [network-deployment.md](i18n/zh-CN/ops/network-deployment.zh-CN.md)
+- [user-workspace-git.md](i18n/zh-CN/ops/user-workspace-git.zh-CN.md)
 - [proxy-agent-playbook.md](i18n/zh-CN/ops/proxy-agent-playbook.zh-CN.md)
 - [resource-limits.md](i18n/zh-CN/ops/resource-limits.zh-CN.md)
 

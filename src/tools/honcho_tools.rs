@@ -65,13 +65,16 @@ impl Tool for HonchoWorkspacesListTool {
             });
         }
 
-        let page = args.get("page").and_then(|v| v.as_u64()).unwrap_or(1).max(1);
+        let page = args
+            .get("page")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(1)
+            .max(1);
         let size = args
             .get("size")
             .and_then(|v| v.as_u64())
             .unwrap_or(50)
-            .min(100)
-            .max(1);
+            .clamp(1, 100);
 
         let url = format!("{}/workspaces/list", self.base_url());
         let body = json!({
@@ -438,8 +441,7 @@ impl Tool for HonchoConclusionsTool {
             .get("limit")
             .and_then(|v| v.as_u64())
             .unwrap_or(10)
-            .min(100)
-            .max(1);
+            .clamp(1, 100);
 
         let url = format!(
             "{}/workspaces/{}/conclusions/query",
@@ -567,8 +569,7 @@ impl Tool for HonchoSearchTool {
             .get("limit")
             .and_then(|v| v.as_u64())
             .unwrap_or(10)
-            .min(100)
-            .max(1);
+            .clamp(1, 100);
 
         let url = format!(
             "{}/workspaces/{}/search",

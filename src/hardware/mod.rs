@@ -32,7 +32,11 @@ pub mod pico_flash;
 #[cfg(feature = "hardware")]
 pub mod pico_code;
 
-/// Aardvark USB adapter transport (I2C / SPI / GPIO via aardvark-sys).
+/// Total Phase Aardvark USB adapter — dynamic `aardvark.so` loading (I2C / SPI / GPIO).
+#[cfg(feature = "hardware")]
+mod aardvark_sys;
+
+/// Aardvark USB adapter transport (I2C / SPI / GPIO via `aardvark_sys`).
 #[cfg(feature = "hardware")]
 pub mod aardvark;
 

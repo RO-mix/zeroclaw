@@ -27,6 +27,9 @@ ZeroClaw использует три уровня памяти:
 Требуется `[hooks] enabled = true` и `[memory.honcho] enabled = true`.
 
 ## 3. Настройка (`config.toml`)
+
+Фактический путь к файлу зависит от разрешения конфигурации (см. [Config path resolution](reference/api/config-reference.md#config-path-resolution) в `docs/reference/api/config-reference.md`); при workspace-root layout это может быть `<ваш_workspace>/config.toml`, а не только `~/.zeroclaw/config.toml`.
+
 ```toml
 [memory.honcho]
 enabled = true

@@ -325,12 +325,14 @@ ls -lh target/release/zeroclaw
 
 ## Конфигурация
 
-Минимальный `~/.zeroclaw/config.toml`:
+Минимальный конфиг (раскладка по умолчанию: `~/.zeroclaw/config.toml`):
 
 ```toml
 default_provider = "anthropic"
 api_key = "sk-ant-..."
 ```
+
+Если заданы `ZEROCLAW_CONFIG_DIR`, `ZEROCLAW_WORKSPACE` или используется `active_workspace.toml`, активный файл **часто не** `~/.zeroclaw/config.toml` (например `<workspace>/config.toml`, если он существует). См. [Config path resolution](../../reference/api/config-reference.md#config-path-resolution).
 
 Полный справочник конфигурации: [docs/reference/api/config-reference.md](docs/reference/api/config-reference.md).
 

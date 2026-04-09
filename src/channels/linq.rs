@@ -269,6 +269,7 @@ impl LinqChannel {
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         });
 
         messages

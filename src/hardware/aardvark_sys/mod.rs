@@ -6,7 +6,7 @@
 //! # Library search order
 //!
 //! 1. `ZEROCLAW_AARDVARK_LIB` environment variable (full path to `aardvark.so`)
-//! 2. `<workspace>/crates/aardvark-sys/vendor/aardvark.so` (development default)
+//! 2. `<repo>/vendor/aardvark/aardvark.so` (development default)
 //! 3. `./aardvark.so` (next to the binary, for deployment)
 //!
 //! If none resolve, every method returns
@@ -14,9 +14,8 @@
 //!
 //! # Safety
 //!
-//! This crate is the **only** place in ZeroClaw where `unsafe` is permitted.
-//! All `unsafe` is confined to `extern "C"` call sites inside this file.
-//! The public API is fully safe Rust.
+//! This module is the **only** place in ZeroClaw where `unsafe` is used for
+//! hardware FFI (`extern "C"` via libloading). The public API is safe Rust.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -50,12 +49,8 @@ fn lib() -> Option<&'static Library> {
                     .ok()
                     .map(PathBuf::from)
                     .unwrap_or_default(),
-                // 2. Vendor directory shipped with this crate (dev default)
-                {
-                    let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-                    p.push("vendor/aardvark.so");
-                    p
-                },
+                // 2. Vendor directory at repo root (dev default)
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/aardvark/aardvark.so"),
                 // 3. Next to the running binary (deployment)
                 std::env::current_exe()
                     .ok()

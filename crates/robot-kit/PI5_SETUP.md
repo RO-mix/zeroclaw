@@ -175,7 +175,7 @@ git clone https://github.com/zeroclaw-labs/zeroclaw
 cd zeroclaw
 
 # Build robot kit
-cargo build --release -p zeroclaw-robot-kit
+cargo build --release --manifest-path crates/robot-kit/Cargo.toml
 
 # Build main zeroclaw (optional, if using as agent)
 cargo build --release

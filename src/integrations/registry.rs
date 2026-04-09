@@ -843,6 +843,8 @@ mod tests {
             mention_only: false,
             ack_reactions: None,
             proxy_url: None,
+            poll_timeout_secs: 45,
+            connect_timeout_secs: 10,
         });
         let entries = all_integrations();
         let tg = entries.iter().find(|e| e.name == "Telegram").unwrap();

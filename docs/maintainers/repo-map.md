@@ -40,7 +40,8 @@ User message (Telegram/Discord/Slack/...)
 ```
 zeroclaw/
 ├── src/                  # Rust source (the runtime)
-├── crates/robot-kit/     # Separate crate for hardware robot kit
+├── crates/robot-kit/     # Standalone robot kit crate (`cargo build --manifest-path crates/robot-kit/Cargo.toml`)
+├── crates/zeroclaw-macros/  # Proc-macro crate (workspace member; required by root package)
 ├── tests/                # Integration/E2E tests
 ├── benches/              # Benchmarks (agent loop)
 ├── docs/contributing/extension-examples.md  # Extension examples (custom provider/channel/tool/memory)
@@ -51,7 +52,7 @@ zeroclaw/
 ├── docs/                 # Documentation system (multilingual, runtime refs)
 ├── .github/              # CI workflows, PR templates, automation
 ├── playground/           # (git-ignored) Docker dev workspace, auto-populated at runtime
-├── Cargo.toml            # Workspace manifest
+├── Cargo.toml            # Workspace: root `zeroclawlabs` + `crates/zeroclaw-macros` only
 ├── Dockerfile            # Container build
 ├── docker-compose.yml    # Service composition
 ├── flake.nix             # Nix dev environment
@@ -193,7 +194,7 @@ Sandboxing: `bubblewrap.rs`, `firejail.rs`, `landlock.rs`, `docker.rs`, `detect.
 
 | Directory | Role |
 |---|---|
-| `crates/robot-kit/` | Separate Rust crate for hardware robot kit functionality |
+| `crates/robot-kit/` | Standalone robot kit crate (not a workspace member; build via `--manifest-path`) |
 | `tests/` | Integration and E2E tests (agent loop, config persistence, channel routing, provider resolution, webhook security) |
 | `benches/` | Performance benchmarks (`agent_benchmarks.rs`) |
 | `docs/contributing/extension-examples.md` | Extension examples for custom providers, channels, tools, and memory backends |

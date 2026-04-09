@@ -22,6 +22,9 @@ pub struct ChannelMessage {
     /// Channels populate this when they receive media alongside a text message.
     /// Defaults to empty — existing channels are unaffected.
     pub attachments: Vec<super::media_pipeline::MediaAttachment>,
+    /// When true, the inbound message is a direct reply to this assistant's own message
+    /// (e.g. Telegram `reply_to_message` targeting our bot). Skips flaky LLM reply-intent precheck.
+    pub in_reply_to_own_bot: bool,
 }
 
 /// Message to send through a channel
@@ -257,6 +260,7 @@ mod tests {
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             })
             .await
             .map_err(|e| anyhow::anyhow!(e.to_string()))
@@ -275,6 +279,7 @@ mod tests {
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
 
         let cloned = message.clone();

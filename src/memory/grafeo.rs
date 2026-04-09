@@ -67,17 +67,22 @@ impl GrafeoMemory {
         }
     }
 
-    async fn execute_cypher(&self, query: &str, params: serde_json::Value) -> Result<Vec<serde_json::Value>> {
+    async fn execute_cypher(
+        &self,
+        query: &str,
+        params: serde_json::Value,
+    ) -> Result<Vec<serde_json::Value>> {
         let url = format!("{}/cypher", self.base_url);
         // Fallback to /query if /cypher doesn't work, though standard is usually cypher endpoint or we can try both.
         // The skill `grafeo-retrieval.md` used POST `/cypher`. Let's use `/cypher`.
-        
+
         let req = CypherRequest {
             query: query.to_string(),
             params,
         };
 
-        let resp = self.client
+        let resp = self
+            .client
             .post(&url)
             .json(&req)
             .send()
@@ -88,11 +93,17 @@ impl GrafeoMemory {
             // Fallback for some grafeo instances
             let url_alt = format!("{}/query", self.base_url);
             let resp_alt = self.client.post(&url_alt).json(&req).send().await?;
-            let data: CypherResponse = resp_alt.json().await.unwrap_or(CypherResponse { results: vec![] });
+            let data: CypherResponse = resp_alt
+                .json()
+                .await
+                .unwrap_or(CypherResponse { results: vec![] });
             return Ok(data.results);
         }
 
-        let data: CypherResponse = resp.json().await.context("failed to parse Grafeo response JSON")?;
+        let data: CypherResponse = resp
+            .json()
+            .await
+            .context("failed to parse Grafeo response JSON")?;
         Ok(data.results)
     }
 
@@ -154,7 +165,7 @@ impl Memory for GrafeoMemory {
                 }
             }
         }
-        
+
         // Also try parsing the raw content directly if it's just JSON
         if let Ok(extraction) = serde_json::from_str::<GraphExtraction>(content) {
             self.ingest_graph_data(extraction).await;
@@ -170,7 +181,9 @@ impl Memory for GrafeoMemory {
     ) -> Result<()> {
         // Procedural traces can contain [SUCCESS_PATTERN] and structured graph extractions
         for msg in messages {
-            let _ = self.store("", &msg.content, MemoryCategory::Core, None).await;
+            let _ = self
+                .store("", &msg.content, MemoryCategory::Core, None)
+                .await;
         }
         Ok(())
     }
@@ -184,7 +197,8 @@ impl Memory for GrafeoMemory {
         _until: Option<&str>,
     ) -> Result<Vec<MemoryEntry>> {
         // We use keywords extracted from the query to do a neighborhood search.
-        let keywords: Vec<&str> = query.split_whitespace()
+        let keywords: Vec<&str> = query
+            .split_whitespace()
             .filter(|w| w.len() > 3)
             .take(5)
             .collect();
@@ -201,15 +215,18 @@ impl Memory for GrafeoMemory {
             RETURN n, r, m 
             LIMIT $limit
         ";
-        
+
         let params = serde_json::json!({
             "keywords": keywords,
             "ns": self.namespace,
             "limit": limit,
         });
 
-        let results = self.execute_cypher(cypher, params).await.unwrap_or_default();
-        
+        let results = self
+            .execute_cypher(cypher, params)
+            .await
+            .unwrap_or_default();
+
         if results.is_empty() {
             return Ok(vec![]);
         }
@@ -217,21 +234,24 @@ impl Memory for GrafeoMemory {
         // Format the graph neighborhood into a readable context block
         let mut context_lines = Vec::new();
         context_lines.push("## Knowledge Graph Context".to_string());
-        
+
         let mut seen_nodes = std::collections::HashSet::new();
-        
+
         for res in results {
             if let Some(n) = res.get("n") {
                 let name = n.get("name").and_then(|v| v.as_str()).unwrap_or("Unknown");
                 let label = n.get("label").and_then(|v| v.as_str()).unwrap_or("Concept");
-                
+
                 if seen_nodes.insert(name.to_string()) {
                     context_lines.push(format!("Node [{}] ({}): {}", label, name, name));
                 }
 
                 if let (Some(r), Some(m)) = (res.get("r"), res.get("m")) {
                     let m_name = m.get("name").and_then(|v| v.as_str()).unwrap_or("Unknown");
-                    let rel_type = r.get("type").and_then(|v| v.as_str()).unwrap_or("RELATED_TO");
+                    let rel_type = r
+                        .get("type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("RELATED_TO");
                     context_lines.push(format!("  - {} -> {}", rel_type, m_name));
                 }
             }
@@ -272,7 +292,12 @@ impl Memory for GrafeoMemory {
     }
 
     async fn health_check(&self) -> bool {
-        let url = format!("{}/", self.base_url.trim_end_matches("/query").trim_end_matches("/cypher"));
+        let url = format!(
+            "{}/",
+            self.base_url
+                .trim_end_matches("/query")
+                .trim_end_matches("/cypher")
+        );
         self.client.get(url).send().await.is_ok()
     }
 }

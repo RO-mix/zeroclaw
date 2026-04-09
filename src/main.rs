@@ -114,6 +114,7 @@ mod tui;
 mod tunnel;
 mod util;
 mod verifiable_intent;
+mod workspace_git;
 
 use config::Config;
 

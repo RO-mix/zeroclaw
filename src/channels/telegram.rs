@@ -326,6 +326,8 @@ pub struct TelegramChannel {
     last_draft_edit: Mutex<std::collections::HashMap<String, std::time::Instant>>,
     mention_only: bool,
     bot_username: Mutex<Option<String>>,
+    /// Cached Bot API `getMe` user id (same request as username).
+    bot_user_id: Mutex<Option<i64>>,
     /// Base URL for the Telegram Bot API. Defaults to `https://api.telegram.org`.
     /// Override for local Bot API servers or testing.
     api_base: String,
@@ -340,6 +342,10 @@ pub struct TelegramChannel {
         Arc<std::sync::Mutex<std::collections::HashMap<String, (String, std::time::Instant)>>>,
     /// Per-channel proxy URL override.
     proxy_url: Option<String>,
+    /// Timeout for long-poll getUpdates requests (must exceed Telegram's poll timeout=30s).
+    poll_timeout_secs: u64,
+    /// Connect timeout for the Telegram HTTP client.
+    connect_timeout_secs: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -374,6 +380,7 @@ impl TelegramChannel {
             typing_handle: Mutex::new(None),
             mention_only,
             bot_username: Mutex::new(None),
+            bot_user_id: Mutex::new(None),
             api_base: "https://api.telegram.org".to_string(),
             transcription: None,
             transcription_manager: None,
@@ -384,6 +391,8 @@ impl TelegramChannel {
             voice_chats: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             pending_voice: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             proxy_url: None,
+            poll_timeout_secs: 45,
+            connect_timeout_secs: 10,
         }
     }
 
@@ -396,6 +405,13 @@ impl TelegramChannel {
     /// Set a per-channel proxy URL that overrides the global proxy config.
     pub fn with_proxy_url(mut self, proxy_url: Option<String>) -> Self {
         self.proxy_url = proxy_url;
+        self
+    }
+
+    /// Set poll and connect timeouts for the Telegram long-poll HTTP client.
+    pub fn with_poll_timeouts(mut self, poll_timeout_secs: u64, connect_timeout_secs: u64) -> Self {
+        self.poll_timeout_secs = poll_timeout_secs;
+        self.connect_timeout_secs = connect_timeout_secs;
         self
     }
 
@@ -501,6 +517,15 @@ impl TelegramChannel {
 
     fn http_client(&self) -> reqwest::Client {
         crate::config::build_channel_proxy_client("channel.telegram", self.proxy_url.as_deref())
+    }
+
+    fn poll_client(&self) -> reqwest::Client {
+        crate::config::build_channel_proxy_client_with_timeouts(
+            "channel.telegram.poll",
+            self.proxy_url.as_deref(),
+            self.poll_timeout_secs,
+            self.connect_timeout_secs,
+        )
     }
 
     fn normalize_identity(value: &str) -> String {
@@ -651,7 +676,7 @@ impl TelegramChannel {
         EditMessageResult::Failed(status)
     }
 
-    async fn fetch_bot_username(&self) -> anyhow::Result<String> {
+    async fn fetch_bot_identity(&self) -> anyhow::Result<(String, i64)> {
         let resp = self.http_client().get(self.api_url("getMe")).send().await?;
 
         if !resp.status().is_success() {
@@ -659,13 +684,17 @@ impl TelegramChannel {
         }
 
         let data: serde_json::Value = resp.json().await?;
-        let username = data
-            .get("result")
-            .and_then(|r| r.get("username"))
+        let result = data.get("result").context("getMe: missing result")?;
+        let id = result
+            .get("id")
+            .and_then(serde_json::Value::as_i64)
+            .context("getMe: missing bot id")?;
+        let username = result
+            .get("username")
             .and_then(|u| u.as_str())
             .context("Bot username not found in response")?;
 
-        Ok(username.to_string())
+        Ok((username.to_string(), id))
     }
 
     async fn get_bot_username(&self) -> Option<String> {
@@ -676,17 +705,34 @@ impl TelegramChannel {
             }
         }
 
-        match self.fetch_bot_username().await {
-            Ok(username) => {
+        match self.fetch_bot_identity().await {
+            Ok((username, id)) => {
+                *self.bot_user_id.lock() = Some(id);
                 let mut cache = self.bot_username.lock();
                 *cache = Some(username.clone());
                 Some(username)
             }
             Err(e) => {
-                tracing::warn!("Failed to fetch bot username: {e}");
+                tracing::warn!("Failed to fetch bot identity: {e}");
                 None
             }
         }
+    }
+
+    /// True when this message is a Telegram reply to a message sent by our bot (`reply_to_message.from.id`).
+    fn in_reply_to_own_bot_message(&self, message: &serde_json::Value) -> bool {
+        let Some(reply) = message.get("reply_to_message") else {
+            return false;
+        };
+        let Some(parent_id) = reply
+            .get("from")
+            .and_then(|f| f.get("id"))
+            .and_then(serde_json::Value::as_i64)
+        else {
+            return false;
+        };
+        let guard = self.bot_user_id.lock();
+        guard.is_some_and(|our_id| parent_id == our_id)
     }
 
     fn is_telegram_username_char(ch: char) -> bool {
@@ -1158,6 +1204,8 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             content = format!("{attr}{content}");
         }
 
+        let in_reply_to_own_bot = self.in_reply_to_own_bot_message(message);
+
         Some(ChannelMessage {
             id: format!("telegram_{chat_id}_{message_id}"),
             sender: sender_identity,
@@ -1171,6 +1219,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             thread_ts: thread_id,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot,
         })
     }
 
@@ -1289,6 +1338,8 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             content
         };
 
+        let in_reply_to_own_bot = self.in_reply_to_own_bot_message(message);
+
         Some(ChannelMessage {
             id: format!("telegram_{chat_id}_{message_id}"),
             sender: sender_identity,
@@ -1302,6 +1353,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             thread_ts: thread_id,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot,
         })
     }
 
@@ -1494,6 +1546,8 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             vc.remove(&reply_target);
         }
 
+        let in_reply_to_own_bot = self.in_reply_to_own_bot_message(message);
+
         Some(ChannelMessage {
             id: format!("telegram_{chat_id}_{message_id}"),
             sender: sender_identity,
@@ -1507,6 +1561,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             thread_ts: thread_id,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot,
         })
     }
 
@@ -2766,9 +2821,8 @@ impl Channel for TelegramChannel {
     async fn listen(&self, tx: tokio::sync::mpsc::Sender<ChannelMessage>) -> anyhow::Result<()> {
         let mut offset: i64 = 0;
 
-        if self.mention_only {
-            let _ = self.get_bot_username().await;
-        }
+        // Cache bot username + id for mention stripping and reply-to-self detection.
+        let _ = self.get_bot_username().await;
 
         tracing::info!("Telegram channel listening for messages...");
 
@@ -2784,9 +2838,12 @@ impl Channel for TelegramChannel {
                 "timeout": 0,
                 "allowed_updates": ["message"]
             });
-            match self.http_client().post(&url).json(&probe).send().await {
+            match self.poll_client().post(&url).json(&probe).send().await {
                 Err(e) => {
-                    tracing::warn!("Telegram startup probe error: {e}; retrying in 5s");
+                    tracing::warn!(
+                        "Telegram startup probe error: {}; retrying in 5s",
+                        e.without_url()
+                    );
                     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                 }
                 Ok(resp) => {
@@ -2858,10 +2915,10 @@ impl Channel for TelegramChannel {
                 "allowed_updates": ["message"]
             });
 
-            let resp = match self.http_client().post(&url).json(&body).send().await {
+            let resp = match self.poll_client().post(&url).json(&body).send().await {
                 Ok(r) => r,
                 Err(e) => {
-                    tracing::warn!("Telegram poll error: {e}");
+                    tracing::warn!("Telegram poll error: {}", e.without_url());
                     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                     continue;
                 }

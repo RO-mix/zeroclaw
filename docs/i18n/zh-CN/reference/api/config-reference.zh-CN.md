@@ -2,13 +2,23 @@
 
 本文档是常见配置部分和默认值的高信息量参考。
 
-最后验证时间：**2026年2月21日**。
+最后验证时间：**2026年4月8日**。
 
-启动时的配置路径解析顺序：
+## 配置路径解析
 
-1. `ZEROCLAW_WORKSPACE` 覆盖（如果设置）
-2. 持久化的 `~/.zeroclaw/active_workspace.toml` 标记（如果存在）
-3. 默认 `~/.zeroclaw/config.toml`
+启动时，生效的 `config.toml` 由 `src/config/schema.rs` 中的 `resolve_runtime_config_dirs` / `Config::load_or_init()` 决定。**先匹配者优先：**
+
+1. **`ZEROCLAW_CONFIG_DIR`** — 包含 `config.toml` 的目录。代理文件位于 `<config_dir>/workspace/`。
+
+2. **`ZEROCLAW_WORKSPACE`** — 波浪线展开后执行 `resolve_config_dir_for_workspace()`：
+   - 若 **`<workspace>/config.toml` 存在**，则使用该文件（常见的 **workspace 根布局**）。代理文件在 **`<workspace>/workspace/`**，而非 `~/.zeroclaw/workspace/`。
+   - 否则可能回退到 **旧版布局**：使用工作区路径旁的 `parent/.zeroclaw/config.toml`。
+
+3. **`~/.zeroclaw/active_workspace.toml`** — 若存在，其中 `config_dir = "..."` 指向要加载 `config.toml` 的目录。代理文件：`<config_dir>/workspace/`。（若 `config_dir` 为默认的 `~/.zeroclaw`，则通常不写该标记文件。）
+
+4. **默认** — `~/.zeroclaw/config.toml`，代理工作区为 `~/.zeroclaw/workspace/`。
+
+**运维提示：** 使用 (1)、(2) 或 (3) 的守护进程或 CLI **不会**读取 `~/.zeroclaw/config.toml`，除非解析结果恰好是该路径。请查看启动日志：`Config loaded` 中包含解析后的 `path` 与 `workspace`。
 
 ZeroClaw 在启动时以 `INFO` 级别记录解析后的配置：
 

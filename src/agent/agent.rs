@@ -390,10 +390,8 @@ impl Agent {
                 match hooks.run_before_prompt_build(String::new()).await {
                     HookResult::Continue(s) => {
                         if !s.is_empty() {
-                            self.history.insert(
-                                0,
-                                ConversationMessage::Chat(ChatMessage::system(s)),
-                            );
+                            self.history
+                                .insert(0, ConversationMessage::Chat(ChatMessage::system(s)));
                         }
                     }
                     HookResult::Cancel(reason) => {

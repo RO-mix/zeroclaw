@@ -6,9 +6,7 @@
 use crate::config::schema::HonchoConfig;
 use crate::memory::honcho::HonchoMemory;
 use crate::memory::sqlite::SqliteMemory;
-use crate::memory::traits::{
-    ExportFilter, Memory, MemoryCategory, MemoryEntry, ProceduralMessage,
-};
+use crate::memory::traits::{ExportFilter, Memory, MemoryCategory, MemoryEntry, ProceduralMessage};
 use async_trait::async_trait;
 use std::sync::Arc;
 
@@ -70,7 +68,9 @@ impl Memory for MultiplexMemory {
         since: Option<&str>,
         until: Option<&str>,
     ) -> anyhow::Result<Vec<MemoryEntry>> {
-        self.primary.recall(query, limit, session_id, since, until).await
+        self.primary
+            .recall(query, limit, session_id, since, until)
+            .await
     }
 
     async fn get(&self, key: &str) -> anyhow::Result<Option<MemoryEntry>> {
@@ -147,7 +147,12 @@ impl Memory for MultiplexMemory {
 
         tokio::spawn(async move {
             if let Err(e) = cognitive
-                .store(&key_owned, &content_owned, category_clone, session_owned.as_deref())
+                .store(
+                    &key_owned,
+                    &content_owned,
+                    category_clone,
+                    session_owned.as_deref(),
+                )
                 .await
             {
                 tracing::warn!("honcho store_with_metadata skipped: {e}");

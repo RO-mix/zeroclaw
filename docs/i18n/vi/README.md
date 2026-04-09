@@ -325,12 +325,14 @@ Bảng điều khiển web React 19 + Vite 6 + Tailwind CSS 4 được phục v�
 
 ## Cấu hình
 
-Tối thiểu `~/.zeroclaw/config.toml`:
+Cấu hình tối thiểu (bố cục mặc định: `~/.zeroclaw/config.toml`):
 
 ```toml
 default_provider = "anthropic"
 api_key = "sk-ant-..."
 ```
+
+Nếu đặt `ZEROCLAW_CONFIG_DIR`, `ZEROCLAW_WORKSPACE` hoặc dùng `active_workspace.toml`, file hiệu lực **không phải lúc nào cũng** là `~/.zeroclaw/config.toml` (ví dụ `<workspace>/config.toml` nếu tồn tại). Xem [Config path resolution](../../reference/api/config-reference.md#config-path-resolution).
 
 Tham khảo cấu hình đầy đủ: [docs/reference/api/config-reference.md](docs/reference/api/config-reference.md).
 

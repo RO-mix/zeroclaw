@@ -1188,6 +1188,7 @@ impl Channel for MatrixChannel {
                     thread_ts: thread_ts.clone(),
                     interruption_scope_id: thread_ts,
                     attachments: vec![],
+                    in_reply_to_own_bot: false,
                 };
 
                 let _ = tx.send(msg).await;

@@ -255,6 +255,7 @@ impl Channel for NostrChannel {
                             thread_ts: None,
                             interruption_scope_id: None,
                             attachments: vec![],
+                            in_reply_to_own_bot: false,
                         };
                         if tx.send(msg).await.is_err() {
                             tracing::info!("Nostr listener: message bus closed, stopping");

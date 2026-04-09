@@ -90,7 +90,7 @@ pip install piper-tts
 # Clone and build
 git clone https://github.com/zeroclaw-labs/zeroclaw
 cd zeroclaw
-cargo build -p zeroclaw-robot-kit --release
+cargo build --manifest-path crates/robot-kit/Cargo.toml --release
 ```
 
 ### 2. Configure

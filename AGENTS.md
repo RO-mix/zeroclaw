@@ -20,6 +20,12 @@ Docs-only changes: run markdown lint and link-integrity checks. If touching boot
 
 Docker stack (`docker-compose.prod.yml`): to **restart or redeploy** after code or image changes, use **`make down`**, then **`make build`** when the image must be rebuilt, then **`make up`**. Prefer this cycle over ad-hoc `cargo run`, `kill-port`, or running the host binary when the intended runtime is the containerized stack. See [`docs/ops/MAKE_USAGE.md`](docs/ops/MAKE_USAGE.md).
 
+**Docker / Gemini host directory (optional):** `docker-compose.prod.yml` bind-mounts a host path into `/zeroclaw-data/.gemini` (default `${HOME}/.gemini`, overridable via `GEMINI_HOST_CREDENTIALS` in `.env`; see `.env.example`). That exists so the **in-container Gemini provider** and the **`@google/gemini-cli` package** (installed in `Dockerfile.prod`) can reuse **Gemini CLI OAuth** files from the host (`oauth_creds.json`, etc.). It is **not** required for ZeroClaw as a whole: if you do not use the `gemini` provider or Gemini CLI inside the container, you do not need meaningful data in that mount—point it at an empty host directory, drop the bind in a **local** `docker-compose.override.yml`, or adjust compose on your fork. Other providers (API keys in env or workspace config) are unaffected.
+
+**Faster local iteration:** Prefer host `cargo check` / `cargo clippy` / `cargo test` with the same `--features` you ship; Docker builds reuse BuildKit cache mounts for dependencies—avoid `docker compose build --no-cache` unless you suspect a bad cache.
+
+**Persistent agent-installed packages:** The container uses named Docker volumes (`zeroclaw_apt_state`, `zeroclaw_pip`, `zeroclaw_npm`, etc.) to preserve packages installed by the agent at runtime (`apt install`, `pip install`, `npm install -g`). On first start, `docker-entrypoint.sh` initializes these volumes from the image snapshot. Packages survive container restarts and image rebuilds. To reset to image defaults: `docker volume rm zeroclaw_apt_state zeroclaw_apt_cache zeroclaw_apt_lists zeroclaw_pip zeroclaw_npm zeroclaw_local_bin`. Note: if the base image Python/Node version changes, delete the corresponding volumes to avoid conflicts.
+
 ## Project Snapshot
 
 ZeroClaw is a Rust-first autonomous agent runtime optimized for performance, efficiency, stability, extensibility, sustainability, and security.

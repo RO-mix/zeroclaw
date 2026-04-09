@@ -500,6 +500,7 @@ impl Channel for DiscordHistoryChannel {
                             thread_ts: None,
                             interruption_scope_id: None,
                             attachments: Vec::new(),
+                            in_reply_to_own_bot: false,
                         };
                         if tx.send(channel_msg).await.is_err() {
                             break;

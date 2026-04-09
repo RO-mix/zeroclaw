@@ -2,13 +2,23 @@
 
 This is a high-signal reference for common config sections and defaults.
 
-Last verified: **February 21, 2026**.
+Last verified: **April 8, 2026**.
 
-Config path resolution at startup:
+## Config path resolution
 
-1. `ZEROCLAW_WORKSPACE` override (if set)
-2. persisted `~/.zeroclaw/active_workspace.toml` marker (if present)
-3. default `~/.zeroclaw/config.toml`
+At startup, the active `config.toml` is chosen by the same precedence as `resolve_runtime_config_dirs` / `Config::load_or_init()` in `src/config/schema.rs`. **First match wins:**
+
+1. **`ZEROCLAW_CONFIG_DIR`** — Directory containing `config.toml`. Agent files live in `<config_dir>/workspace/`.
+
+2. **`ZEROCLAW_WORKSPACE`** — After tilde expansion, `resolve_config_dir_for_workspace()` runs:
+   - If **`<workspace>/config.toml` exists**, that file is the config (typical **workspace-root layout**). Agent files are **`<workspace>/workspace/`** — not `~/.zeroclaw/workspace/`.
+   - Otherwise, a **legacy layout** may use `parent/.zeroclaw/config.toml` next to the workspace path.
+
+3. **`~/.zeroclaw/active_workspace.toml`** — When present, `config_dir = "..."` points at the directory whose `config.toml` to load. Agent files: `<config_dir>/workspace/`. (If `config_dir` is the default `~/.zeroclaw`, the marker file is omitted.)
+
+4. **Default** — `~/.zeroclaw/config.toml` with agent workspace `~/.zeroclaw/workspace/`.
+
+**Operational note:** Daemons or CLI runs that use (1), (2), or (3) do **not** read `~/.zeroclaw/config.toml` unless that path is the resolved one. Check startup logs: `Config loaded` includes the resolved `path` and `workspace`.
 
 ZeroClaw logs the resolved config on startup at `INFO` level:
 
@@ -671,6 +681,7 @@ Top-level channel options are configured under `channels_config`.
 | Key | Default | Purpose |
 |---|---|---|
 | `message_timeout_secs` | `300` | Base timeout in seconds for channel message processing; runtime scales this with tool-loop depth (up to 4x, overridable via `[pacing].message_timeout_scale_max`) |
+| `reply_intent_precheck` | `true` | When `true`, runs a lightweight LLM pass to decide whether to reply before the main agent turn. Set to `false` to process every inbound message without that gate. On Telegram, replies to the bot’s own messages skip this precheck regardless (stable threading). |
 
 Examples:
 

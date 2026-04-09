@@ -2,13 +2,23 @@
 
 Các mục cấu hình thường dùng và giá trị mặc định.
 
-Xác minh lần cuối: **2026-02-19**.
+Xác minh lần cuối: **2026-04-08**.
 
-Thứ tự tìm config khi khởi động:
+## Config path resolution
 
-1. Biến `ZEROCLAW_WORKSPACE` (nếu được đặt)
-2. Marker `~/.zeroclaw/active_workspace.toml` (nếu có)
-3. Mặc định `~/.zeroclaw/config.toml`
+Khi khởi động, `config.toml` hiệu lực được chọn theo cùng thứ tự ưu tiên như `resolve_runtime_config_dirs` / `Config::load_or_init()` trong `src/config/schema.rs`. **Mục khớp đầu tiên được dùng:**
+
+1. **`ZEROCLAW_CONFIG_DIR`** — Thư mục chứa `config.toml`. File agent nằm trong `<config_dir>/workspace/`.
+
+2. **`ZEROCLAW_WORKSPACE`** — Sau khi mở rộng `~`, `resolve_config_dir_for_workspace()` chạy:
+   - Nếu **`<workspace>/config.toml` tồn tại**, dùng file đó (bố cục **workspace-root**). File agent nằm trong **`<workspace>/workspace/`** — không phải `~/.zeroclaw/workspace/`.
+   - Nếu không, có thể dùng **bố cục cũ** với `parent/.zeroclaw/config.toml` bên cạnh đường dẫn workspace.
+
+3. **`~/.zeroclaw/active_workspace.toml`** — Khi có, `config_dir = "..."` trỏ tới thư mục chứa `config.toml` cần tải. File agent: `<config_dir>/workspace/`. (Nếu `config_dir` là mặc định `~/.zeroclaw`, file marker thường không được ghi.)
+
+4. **Mặc định** — `~/.zeroclaw/config.toml` với workspace agent `~/.zeroclaw/workspace/`.
+
+**Lưu ý vận hành:** Daemon hoặc CLI dùng (1), (2) hoặc (3) **không** đọc `~/.zeroclaw/config.toml` trừ khi đó chính là đường dẫn đã resolve. Xem log khởi động: `Config loaded` có `path` và `workspace`.
 
 ZeroClaw ghi log đường dẫn config đã giải quyết khi khởi động ở mức `INFO`:
 

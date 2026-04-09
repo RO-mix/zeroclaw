@@ -47,14 +47,13 @@ pub mod gemini_cli;
 pub mod git_operations;
 pub mod glob_search;
 pub mod google_workspace;
-pub mod honcho_tools;
-pub(crate) mod name_aliases;
 #[cfg(feature = "hardware")]
 pub mod hardware_board_info;
 #[cfg(feature = "hardware")]
 pub mod hardware_memory_map;
 #[cfg(feature = "hardware")]
 pub mod hardware_memory_read;
+pub mod honcho_tools;
 pub mod http_request;
 pub mod image_gen;
 pub mod image_info;
@@ -76,6 +75,7 @@ pub mod memory_store;
 pub mod microsoft365;
 pub mod model_routing_config;
 pub mod model_switch;
+pub(crate) mod name_aliases;
 pub mod node_capabilities;
 pub mod node_tool;
 pub mod notion_tool;
@@ -150,17 +150,16 @@ pub use gemini_cli::GeminiCliTool;
 pub use git_operations::GitOperationsTool;
 pub use glob_search::GlobSearchTool;
 pub use google_workspace::GoogleWorkspaceTool;
-pub use honcho_tools::{
-    HonchoChatTool, HonchoConclusionsTool, HonchoDreamTool, HonchoPeerCardTool, HonchoRetrieveTool,
-    HonchoSearchTool, HonchoWorkspacesListTool,
-};
-pub(crate) use name_aliases::map_tool_name_alias;
 #[cfg(feature = "hardware")]
 pub use hardware_board_info::HardwareBoardInfoTool;
 #[cfg(feature = "hardware")]
 pub use hardware_memory_map::HardwareMemoryMapTool;
 #[cfg(feature = "hardware")]
 pub use hardware_memory_read::HardwareMemoryReadTool;
+pub use honcho_tools::{
+    HonchoChatTool, HonchoConclusionsTool, HonchoDreamTool, HonchoPeerCardTool, HonchoRetrieveTool,
+    HonchoSearchTool, HonchoWorkspacesListTool,
+};
 pub use http_request::HttpRequestTool;
 pub use image_gen::ImageGenTool;
 pub use image_info::ImageInfoTool;
@@ -179,6 +178,7 @@ pub use memory_store::MemoryStoreTool;
 pub use microsoft365::Microsoft365Tool;
 pub use model_routing_config::ModelRoutingConfigTool;
 pub use model_switch::ModelSwitchTool;
+pub(crate) use name_aliases::map_tool_name_alias;
 #[allow(unused_imports)]
 pub use node_tool::NodeTool;
 pub use notion_tool::NotionTool;

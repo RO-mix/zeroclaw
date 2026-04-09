@@ -1009,6 +1009,8 @@ mod tests {
             mention_only: false,
             ack_reactions: None,
             proxy_url: None,
+            poll_timeout_secs: 45,
+            connect_timeout_secs: 10,
         });
         assert!(has_supervised_channels(&config));
     }
@@ -1139,6 +1141,8 @@ mod tests {
             mention_only: false,
             ack_reactions: None,
             proxy_url: None,
+            poll_timeout_secs: 45,
+            connect_timeout_secs: 10,
         });
 
         let target = resolve_heartbeat_delivery(&config).unwrap();
@@ -1158,6 +1162,8 @@ mod tests {
             mention_only: false,
             ack_reactions: None,
             proxy_url: None,
+            poll_timeout_secs: 45,
+            connect_timeout_secs: 10,
         });
 
         let target = resolve_heartbeat_delivery(&config).unwrap();

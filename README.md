@@ -326,12 +326,14 @@ React 19 + Vite 6 + Tailwind CSS 4 web dashboard served directly from the Gatewa
 
 ## Configuration
 
-Minimal `~/.zeroclaw/config.toml`:
+Minimal config (default layout: `~/.zeroclaw/config.toml`):
 
 ```toml
 default_provider = "anthropic"
 api_key = "sk-ant-..."
 ```
+
+If you set `ZEROCLAW_CONFIG_DIR`, `ZEROCLAW_WORKSPACE`, or use `active_workspace.toml`, the active file is often **not** `~/.zeroclaw/config.toml` (for example `<workspace>/config.toml` when that file exists). See [Config path resolution](docs/reference/api/config-reference.md#config-path-resolution).
 
 Full configuration reference: [docs/reference/api/config-reference.md](docs/reference/api/config-reference.md).
 

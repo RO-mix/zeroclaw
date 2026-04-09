@@ -40,7 +40,8 @@ ZeroClaw 是一个以 Rust 为优先开发语言的自主代理运行时。它�
 ```
 zeroclaw/
 ├── src/                  # Rust 源代码（运行时核心）
-├── crates/robot-kit/     # 硬件机器人套件的独立 crate
+├── crates/robot-kit/     # 独立机器人套件 crate（`cargo build --manifest-path crates/robot-kit/Cargo.toml`）
+├── crates/zeroclaw-macros/  # 过程宏 crate（工作区成员；根包依赖）
 ├── tests/                # 集成/端到端测试
 ├── benches/              # 基准测试（代理循环）
 ├── docs/contributing/extension-examples.md  # 扩展示例（自定义提供商/渠道/工具/内存）
@@ -51,7 +52,7 @@ zeroclaw/
 ├── docs/                 # 文档系统（多语言、运行时参考）
 ├── .github/              # CI 工作流、PR 模板、自动化
 ├── playground/           # （git 忽略）Docker 开发工作区，运行时自动填充
-├── Cargo.toml            # 工作区清单
+├── Cargo.toml            # 工作区：根包 `zeroclawlabs` + `crates/zeroclaw-macros`
 ├── Dockerfile            # 容器构建文件
 ├── docker-compose.yml    # 服务编排
 ├── flake.nix             # Nix 开发环境
@@ -193,7 +194,7 @@ zeroclaw/
 
 | 目录 | 角色 |
 |---|---|
-| `crates/robot-kit/` | 硬件机器人套件功能的独立 Rust crate |
+| `crates/robot-kit/` | 独立机器人套件 crate（非工作区成员；用 `--manifest-path` 构建） |
 | `tests/` | 集成和端到端测试（代理循环、配置持久化、渠道路由、提供商解析、Webhook 安全） |
 | `benches/` | 性能基准测试（`agent_benchmarks.rs`） |
 | `docs/contributing/extension-examples.md` | 自定义提供商、渠道、工具和内存后端的扩展示例 |

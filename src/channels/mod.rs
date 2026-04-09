@@ -353,6 +353,7 @@ struct ChannelCostTrackingState {
     prices: Arc<HashMap<String, crate::config::schema::ModelPricing>>,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
 struct ChannelRuntimeContext {
     channels_by_name: Arc<HashMap<String, Arc<dyn Channel>>>,
@@ -401,6 +402,8 @@ struct ChannelRuntimeContext {
     pacing: crate::config::PacingConfig,
     max_tool_result_chars: usize,
     context_token_budget: usize,
+    /// When false, skip LLM `classify_channel_reply_intent` (all inbound messages proceed).
+    reply_intent_precheck: bool,
     debouncer: Arc<debounce::MessageDebouncer>,
 }
 
@@ -2808,15 +2811,19 @@ async fn process_channel_message(
     }
 
     // ── Reply-intent precheck ────────────────────────────────────────
-    let reply_intent = classify_channel_reply_intent(
-        active_provider.as_ref(),
-        history[0].content.as_str(),
-        &history,
-        route.model.as_str(),
-        runtime_defaults.temperature,
-    )
-    .await
-    .unwrap_or(AssistantChannelOutcome::Reply(String::new()));
+    let reply_intent = if !ctx.reply_intent_precheck || msg.in_reply_to_own_bot {
+        AssistantChannelOutcome::Reply(String::new())
+    } else {
+        classify_channel_reply_intent(
+            active_provider.as_ref(),
+            history[0].content.as_str(),
+            &history,
+            route.model.as_str(),
+            runtime_defaults.temperature,
+        )
+        .await
+        .unwrap_or(AssistantChannelOutcome::Reply(String::new()))
+    };
 
     if let AssistantChannelOutcome::NoReply { reason } = reply_intent {
         let history_response = AssistantChannelOutcome::NoReply {
@@ -4387,7 +4394,8 @@ fn build_channel_by_id(config: &Config, channel_id: &str) -> Result<Arc<dyn Chan
                 .with_streaming(tg.stream_mode, tg.draft_update_interval_ms)
                 .with_transcription(config.transcription.clone())
                 .with_tts(config.tts.clone())
-                .with_workspace_dir(config.workspace_dir.clone()),
+                .with_workspace_dir(config.workspace_dir.clone())
+                .with_poll_timeouts(tg.poll_timeout_secs, tg.connect_timeout_secs),
             ))
         }
         "discord" => {
@@ -4784,7 +4792,8 @@ fn collect_configured_channels(
                     .with_transcription(config.transcription.clone())
                     .with_tts(config.tts.clone())
                     .with_workspace_dir(config.workspace_dir.clone())
-                    .with_proxy_url(tg.proxy_url.clone()),
+                    .with_proxy_url(tg.proxy_url.clone())
+                    .with_poll_timeouts(tg.poll_timeout_secs, tg.connect_timeout_secs),
                 ),
             });
         } else {
@@ -5927,6 +5936,7 @@ pub async fn start_channels(config: Config) -> Result<()> {
         pacing: config.pacing.clone(),
         max_tool_result_chars: config.agent.max_tool_result_chars,
         context_token_budget: config.agent.max_context_tokens,
+        reply_intent_precheck: config.channels_config.reply_intent_precheck,
         debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::from_millis(
             config.channels_config.debounce_ms,
         ))),
@@ -6363,6 +6373,7 @@ mod tests {
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         };
 
@@ -6487,6 +6498,7 @@ mod tests {
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         };
 
@@ -6568,6 +6580,7 @@ mod tests {
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         };
 
@@ -6666,6 +6679,7 @@ mod tests {
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         };
 
@@ -7265,6 +7279,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -7280,6 +7295,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -7355,6 +7371,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -7370,6 +7387,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -7459,6 +7477,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -7474,6 +7493,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -7548,6 +7568,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -7563,6 +7584,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -7647,6 +7669,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -7662,6 +7685,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -7767,6 +7791,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -7782,6 +7807,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -7868,6 +7894,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -7883,6 +7910,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -7984,6 +8012,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -7999,6 +8028,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -8088,6 +8118,7 @@ BTC is currently around $65,000 based on latest tool output."#
             },
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -8103,6 +8134,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -8182,6 +8214,7 @@ BTC is currently around $65,000 based on latest tool output."#
             },
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -8197,6 +8230,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -8399,6 +8433,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -8413,6 +8448,7 @@ BTC is currently around $65,000 based on latest tool output."#
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         })
         .await
         .unwrap();
@@ -8426,6 +8462,7 @@ BTC is currently around $65,000 based on latest tool output."#
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         })
         .await
         .unwrap();
@@ -8511,6 +8548,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -8526,6 +8564,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             })
             .await
             .unwrap();
@@ -8540,6 +8579,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             })
             .await
             .unwrap();
@@ -8642,6 +8682,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -8657,6 +8698,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: Some("1741234567.100001".to_string()),
                 interruption_scope_id: Some("1741234567.100001".to_string()),
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             })
             .await
             .unwrap();
@@ -8671,6 +8713,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: Some("1741234567.100001".to_string()),
                 interruption_scope_id: Some("1741234567.100001".to_string()),
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             })
             .await
             .unwrap();
@@ -8770,6 +8813,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -8785,6 +8829,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             })
             .await
             .unwrap();
@@ -8799,6 +8844,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             })
             .await
             .unwrap();
@@ -8876,6 +8922,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -8891,6 +8938,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -8963,6 +9011,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -8978,6 +9027,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -9050,6 +9100,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -9065,6 +9116,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -9601,6 +9653,7 @@ BTC is currently around $65,000 based on latest tool output."#
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
 
         assert_eq!(conversation_memory_key(&msg), "slack_U123_msg_abc123");
@@ -9618,6 +9671,7 @@ BTC is currently around $65,000 based on latest tool output."#
             thread_ts: Some("1741234567.123456".into()),
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
 
         assert_eq!(
@@ -9638,6 +9692,7 @@ BTC is currently around $65,000 based on latest tool output."#
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
 
         assert_eq!(followup_thread_id(&msg).as_deref(), Some("msg_abc123"));
@@ -9655,6 +9710,7 @@ BTC is currently around $65,000 based on latest tool output."#
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
         let msg2 = traits::ChannelMessage {
             id: "msg_2".into(),
@@ -9666,6 +9722,7 @@ BTC is currently around $65,000 based on latest tool output."#
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
 
         assert_ne!(
@@ -9689,6 +9746,7 @@ BTC is currently around $65,000 based on latest tool output."#
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
         let msg2 = traits::ChannelMessage {
             id: "msg_2".into(),
@@ -9700,6 +9758,7 @@ BTC is currently around $65,000 based on latest tool output."#
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
 
         mem.store(
@@ -9842,6 +9901,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -9857,6 +9917,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -9874,6 +9935,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -9983,6 +10045,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -9998,6 +10061,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -10031,6 +10095,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -10070,6 +10135,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -10167,6 +10233,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -10182,6 +10249,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -10283,6 +10351,7 @@ BTC is currently around $65,000 based on latest tool output."#
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -10298,6 +10367,7 @@ BTC is currently around $65,000 based on latest tool output."#
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -10871,6 +10941,7 @@ This is an example JSON object for profile settings."#;
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -10887,6 +10958,7 @@ This is an example JSON object for profile settings."#;
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -10967,6 +11039,7 @@ This is an example JSON object for profile settings."#;
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -10982,6 +11055,7 @@ This is an example JSON object for profile settings."#;
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -10999,6 +11073,7 @@ This is an example JSON object for profile settings."#;
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -11095,6 +11170,7 @@ This is an example JSON object for profile settings."#;
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 50000,
             context_token_budget: 128_000,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(std::time::Duration::ZERO)),
             media_pipeline: crate::config::MediaPipelineConfig::default(),
             transcription_config: crate::config::TranscriptionConfig::default(),
@@ -11112,6 +11188,7 @@ This is an example JSON object for profile settings."#;
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -11129,6 +11206,7 @@ This is an example JSON object for profile settings."#;
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -11271,6 +11349,7 @@ This is an example JSON object for profile settings."#;
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -11286,6 +11365,7 @@ This is an example JSON object for profile settings."#;
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -11391,6 +11471,7 @@ This is an example JSON object for profile settings."#;
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -11406,6 +11487,7 @@ This is an example JSON object for profile settings."#;
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -11503,6 +11585,7 @@ This is an example JSON object for profile settings."#;
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -11518,6 +11601,7 @@ This is an example JSON object for profile settings."#;
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -11635,6 +11719,7 @@ This is an example JSON object for profile settings."#;
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -11650,6 +11735,7 @@ This is an example JSON object for profile settings."#;
                 thread_ts: None,
                 interruption_scope_id: None,
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             },
             CancellationToken::new(),
         )
@@ -11697,6 +11783,8 @@ This is an example JSON object for profile settings."#;
             mention_only: false,
             ack_reactions: None,
             proxy_url: None,
+            poll_timeout_secs: 45,
+            connect_timeout_secs: 10,
         });
         match build_channel_by_id(&config, "telegram") {
             Ok(channel) => assert_eq!(channel.name(), "telegram"),
@@ -11809,6 +11897,7 @@ This is an example JSON object for profile settings."#;
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
         assert_eq!(interruption_scope_key(&msg), "matrix_room_alice");
     }
@@ -11825,6 +11914,7 @@ This is an example JSON object for profile settings."#;
             thread_ts: Some("$thread1".into()),
             interruption_scope_id: Some("$thread1".into()),
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
         assert_eq!(interruption_scope_key(&msg), "matrix_room_alice_$thread1");
     }
@@ -11842,6 +11932,7 @@ This is an example JSON object for profile settings."#;
             thread_ts: Some("1234567890.000100".into()), // Slack top-level fallback
             interruption_scope_id: None,                 // but NOT a thread reply
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
         assert_eq!(interruption_scope_key(&msg), "slack_C123_alice");
     }
@@ -11909,6 +12000,7 @@ This is an example JSON object for profile settings."#;
             pacing: crate::config::PacingConfig::default(),
             max_tool_result_chars: 0,
             context_token_budget: 0,
+            reply_intent_precheck: true,
             debouncer: Arc::new(debounce::MessageDebouncer::new(Duration::ZERO)),
         });
 
@@ -11926,6 +12018,7 @@ This is an example JSON object for profile settings."#;
                 thread_ts: Some("1741234567.100001".to_string()),
                 interruption_scope_id: Some("1741234567.100001".to_string()),
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             })
             .await
             .unwrap();
@@ -11940,6 +12033,7 @@ This is an example JSON object for profile settings."#;
                 thread_ts: Some("1741234567.200002".to_string()),
                 interruption_scope_id: Some("1741234567.200002".to_string()),
                 attachments: vec![],
+                in_reply_to_own_bot: false,
             })
             .await
             .unwrap();

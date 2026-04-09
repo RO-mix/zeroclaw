@@ -1294,6 +1294,7 @@ impl Channel for QQChannel {
                                 thread_ts: None,
                                 interruption_scope_id: None,
                     attachments: vec![],
+                    in_reply_to_own_bot: false,
                             };
 
                             if tx.send(channel_msg).await.is_err() {
@@ -1335,6 +1336,7 @@ impl Channel for QQChannel {
                                 thread_ts: None,
                                 interruption_scope_id: None,
                     attachments: vec![],
+                    in_reply_to_own_bot: false,
                             };
 
                             if tx.send(channel_msg).await.is_err() {

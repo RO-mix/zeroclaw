@@ -390,6 +390,7 @@ impl VoiceCallChannel {
             thread_ts: Some(call_id.to_string()),
             interruption_scope_id: Some(call_id.to_string()),
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
         tx.send(msg)
             .await

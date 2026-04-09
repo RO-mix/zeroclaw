@@ -325,12 +325,14 @@ Tableau de bord web React 19 + Vite 6 + Tailwind CSS 4 servi directement depuis 
 
 ## Configuration
 
-`~/.zeroclaw/config.toml` minimal :
+Configuration minimale (disposition par défaut : `~/.zeroclaw/config.toml`) :
 
 ```toml
 default_provider = "anthropic"
 api_key = "sk-ant-..."
 ```
+
+Si vous définissez `ZEROCLAW_CONFIG_DIR`, `ZEROCLAW_WORKSPACE` ou utilisez `active_workspace.toml`, le fichier actif n’est **pas toujours** `~/.zeroclaw/config.toml` (par exemple `<workspace>/config.toml` s’il existe). Voir [Config path resolution](../../reference/api/config-reference.md#config-path-resolution).
 
 Référence complète de configuration : [docs/reference/api/config-reference.md](docs/reference/api/config-reference.md).
 

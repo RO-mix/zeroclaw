@@ -227,6 +227,7 @@ impl RedditChannel {
             thread_ts: item.parent_id.clone(),
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         })
     }
 }

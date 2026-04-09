@@ -77,7 +77,9 @@ impl OpenAiEmbedding {
             return false;
         };
 
-        url.path().trim_end_matches('/').ends_with("/embeddings")
+        let path = url.path().trim_end_matches('/');
+        // OpenAI-style `/v1/embeddings`, or a fully specified single path (e.g. RAG `/api/rag/embed`).
+        path.ends_with("/embeddings") || path.ends_with("/embed")
     }
 
     fn embeddings_url(&self) -> String {

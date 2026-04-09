@@ -63,7 +63,9 @@ static RUNTIME_PROXY_CLIENT_CACHE: OnceLock<RwLock<HashMap<String, reqwest::Clie
 
 /// Top-level ZeroClaw configuration, loaded from `config.toml`.
 ///
-/// Resolution order: `ZEROCLAW_WORKSPACE` env → `active_workspace.toml` marker → `~/.zeroclaw/config.toml`.
+/// Resolution order (see `resolve_runtime_config_dirs`): `ZEROCLAW_CONFIG_DIR` →
+/// `ZEROCLAW_WORKSPACE` (if `<workspace>/config.toml` exists, that file wins) →
+/// `~/.zeroclaw/active_workspace.toml` → default `~/.zeroclaw/config.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
 pub struct Config {
     /// Workspace directory - computed from home, not serialized
@@ -521,7 +523,7 @@ pub struct HonchoConfig {
     #[serde(default = "default_honcho_agent_id")]
     pub agent_id: String,
     /// Mapping of channel names to lists of sender IDs that represent the master peer.
-    /// Example: { "telegram": ["1234567"], "discord": ["8901234"] }
+    /// Example JSON object: `{"telegram":["1234567"],"discord":["8901234"]}`.
     #[serde(default)]
     pub master_aliases: std::collections::HashMap<String, Vec<String>>,
     /// When using `search_query` on session context, number of semantic-search conclusions (Honcho OpenAPI `search_top_k`). Default: 5.
@@ -5287,9 +5289,15 @@ pub struct GrafeoConfig {
     pub namespace: String,
 }
 
-fn default_grafeo_enabled() -> bool { false }
-fn default_grafeo_url() -> String { "http://localhost:7474".into() }
-fn default_grafeo_namespace() -> String { "default".into() }
+fn default_grafeo_enabled() -> bool {
+    false
+}
+fn default_grafeo_url() -> String {
+    "http://localhost:7474".into()
+}
+fn default_grafeo_namespace() -> String {
+    "default".into()
+}
 
 impl Default for GrafeoConfig {
     fn default() -> Self {
@@ -6604,6 +6612,10 @@ pub struct ChannelsConfig {
     /// as a single concatenated message. `0` disables debouncing. Default: `0`.
     #[serde(default)]
     pub debounce_ms: u64,
+    /// Run an LLM reply-intent precheck before the main agent turn on channel messages.
+    /// When `false`, every message is processed (except channel-specific drops). Default: `true`.
+    #[serde(default = "default_true")]
+    pub reply_intent_precheck: bool,
 }
 
 impl ChannelsConfig {
@@ -6805,6 +6817,7 @@ impl Default for ChannelsConfig {
             session_backend: default_session_backend(),
             session_ttl_hours: 0,
             debounce_ms: 0,
+            reply_intent_precheck: true,
         }
     }
 }
@@ -6825,6 +6838,14 @@ pub enum StreamMode {
 
 fn default_draft_update_interval_ms() -> u64 {
     1000
+}
+
+fn default_telegram_poll_timeout_secs() -> u64 {
+    45
+}
+
+fn default_telegram_connect_timeout_secs() -> u64 {
+    10
 }
 
 fn default_multi_message_delay_ms() -> u64 {
@@ -6870,6 +6891,13 @@ pub struct TelegramConfig {
     /// Overrides the global `[proxy]` setting for this channel only.
     #[serde(default)]
     pub proxy_url: Option<String>,
+    /// Timeout in seconds for the long-poll getUpdates request.
+    /// Must exceed the Telegram poll `timeout` parameter (default 30s). Default: 45.
+    #[serde(default = "default_telegram_poll_timeout_secs")]
+    pub poll_timeout_secs: u64,
+    /// Connect timeout in seconds for the Telegram HTTP client. Default: 10.
+    #[serde(default = "default_telegram_connect_timeout_secs")]
+    pub connect_timeout_secs: u64,
 }
 
 impl ChannelConfig for TelegramConfig {
@@ -9525,6 +9553,7 @@ impl Config {
             .context("Failed to create workspace directory")?;
 
         ensure_bootstrap_files(&workspace_dir).await?;
+        crate::workspace_git::ensure_nested_git_for_workspace(&workspace_dir);
 
         if config_path.exists() {
             // Warn if config file is world-readable (may contain API keys)
@@ -10835,7 +10864,7 @@ async fn sync_directory(path: &Path) -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x02000000;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
         let dir = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
@@ -11439,6 +11468,8 @@ auto_save = true
                     mention_only: false,
                     ack_reactions: None,
                     proxy_url: None,
+                    poll_timeout_secs: default_telegram_poll_timeout_secs(),
+                    connect_timeout_secs: default_telegram_connect_timeout_secs(),
                 }),
                 discord: None,
                 discord_history: None,
@@ -11478,6 +11509,7 @@ auto_save = true
                 session_backend: default_session_backend(),
                 session_ttl_hours: 0,
                 debounce_ms: 0,
+                reply_intent_precheck: true,
             },
             memory: MemoryConfig::default(),
             storage: StorageConfig::default(),
@@ -12256,6 +12288,8 @@ default_temperature = 0.7
             mention_only: false,
             ack_reactions: None,
             proxy_url: None,
+            poll_timeout_secs: default_telegram_poll_timeout_secs(),
+            connect_timeout_secs: default_telegram_connect_timeout_secs(),
         };
         let json = serde_json::to_string(&tc).unwrap();
         let parsed: TelegramConfig = serde_json::from_str(&json).unwrap();
@@ -12531,6 +12565,7 @@ allowed_users = ["@ops:matrix.org"]
             session_backend: default_session_backend(),
             session_ttl_hours: 0,
             debounce_ms: 0,
+            reply_intent_precheck: true,
         };
         let toml_str = toml::to_string_pretty(&c).unwrap();
         let parsed: ChannelsConfig = toml::from_str(&toml_str).unwrap();
@@ -12911,6 +12946,7 @@ channel_ids = ["C123", "D456"]
             session_backend: default_session_backend(),
             session_ttl_hours: 0,
             debounce_ms: 0,
+            reply_intent_precheck: true,
         };
         let toml_str = toml::to_string_pretty(&c).unwrap();
         let parsed: ChannelsConfig = toml::from_str(&toml_str).unwrap();
@@ -15158,6 +15194,8 @@ require_otp_to_resume = true
             mention_only: false,
             ack_reactions: None,
             proxy_url: None,
+            poll_timeout_secs: default_telegram_poll_timeout_secs(),
+            connect_timeout_secs: default_telegram_connect_timeout_secs(),
         });
 
         // Save (triggers encryption)

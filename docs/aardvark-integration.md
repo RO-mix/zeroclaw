@@ -10,7 +10,7 @@ A plain-language walkthrough of every piece and how they connect.
 ┌──────────────────────────────────────────────────────────────┐
 │                        STARTUP (boot)                        │
 │                                                              │
-│  1. Ask aardvark-sys: "any adapters plugged in?"            │
+│  1. Ask hardware `aardvark_sys`: "any adapters plugged in?" │
 │  2. For each one found → register a device + transport       │
 │  3. Load tools only if hardware was found                    │
 └──────────────────────────────────────────┬───────────────────┘
@@ -30,9 +30,9 @@ A plain-language walkthrough of every piece and how they connect.
 
 ## Layer by Layer
 
-### Layer 1 — `aardvark-sys` (the USB talker)
+### Layer 1 — `aardvark_sys` module (the USB talker)
 
-**File:** `crates/aardvark-sys/src/lib.rs`
+**File:** `src/hardware/aardvark_sys/mod.rs` (in-tree; former `crates/aardvark-sys`)
 
 This is the only layer that ever touches the raw C library.
 Think of it as a thin translator: it turns C function calls into safe Rust.
@@ -86,7 +86,7 @@ Drop(handle)
 **File:** `src/hardware/aardvark.rs`
 
 The rest of ZeroClaw speaks a single language: `ZcCommand` → `ZcResponse`.
-`AardvarkTransport` translates between that protocol and the aardvark-sys calls above.
+`AardvarkTransport` translates between that protocol and the `aardvark_sys` calls above.
 
 **Algorithm:**
 
@@ -259,7 +259,7 @@ This is why the `hardware_feature_registers_all_six_tools` test still passes in 
 ## Full Flow Diagram
 
 ```
- SDK FILES          aardvark-sys            ZeroClaw core
+ SDK FILES          aardvark_sys (in-tree)   ZeroClaw core
  (vendor/)          (crates/)               (src/)
 ─────────────────────────────────────────────────────────────────
 
@@ -321,5 +321,5 @@ This is why the `hardware_feature_registers_all_six_tools` test still passes in 
 | SDK needed | no | yes (`vendor/aardvark.h` + `.so`) |
 
 The only code that changes when you plug in real hardware is inside
-`crates/aardvark-sys/src/lib.rs` — every other layer is already wired up
+`src/hardware/aardvark_sys/mod.rs` — every other layer is already wired up
 and waiting.

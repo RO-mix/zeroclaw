@@ -325,12 +325,14 @@ React 19 + Vite 6 + Tailwind CSS 4 网页仪表板直接从 Gateway 提供：
 
 ## 配置
 
-最小 `~/.zeroclaw/config.toml`：
+最小配置（默认布局：`~/.zeroclaw/config.toml`）：
 
 ```toml
 default_provider = "anthropic"
 api_key = "sk-ant-..."
 ```
+
+若设置了 `ZEROCLAW_CONFIG_DIR`、`ZEROCLAW_WORKSPACE` 或使用了 `active_workspace.toml`，生效的配置文件**常常不是** `~/.zeroclaw/config.toml`（例如存在 `<workspace>/config.toml` 时）。详见 [配置路径解析](../../reference/api/config-reference.md#config-path-resolution)。
 
 完整配置参考：[docs/reference/api/config-reference.md](docs/reference/api/config-reference.md)。
 

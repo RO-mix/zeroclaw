@@ -1,7 +1,7 @@
 use crate::approval::{ApprovalManager, ApprovalRequest, ApprovalResponse};
 use crate::config::Config;
-use crate::hooks::HookResult;
 use crate::cost::types::BudgetCheck;
+use crate::hooks::HookResult;
 use crate::i18n::ToolDescriptions;
 use crate::memory::{self, Memory, MemoryCategory, decay};
 use crate::multimodal;
@@ -12,7 +12,7 @@ use crate::providers::{
 };
 use crate::runtime;
 use crate::security::{AutonomyLevel, SecurityPolicy};
-use crate::tools::{self, map_tool_name_alias, Tool};
+use crate::tools::{self, Tool, map_tool_name_alias};
 use crate::util::truncate_with_ellipsis;
 use anyhow::Result;
 use futures_util::StreamExt;
@@ -4867,7 +4867,7 @@ pub async fn process_message(
         &config.workspace_dir,
         config.api_key.as_deref(),
     )?);
-    process_message_with_mem(config, mem, message, session_id).await
+    Box::pin(process_message_with_mem(config, mem, message, session_id)).await
 }
 
 #[cfg(test)]

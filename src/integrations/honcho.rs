@@ -1,5 +1,5 @@
 //! Honcho v3 Native Integration Plugin.
-//! 
+//!
 //! This module provides cognitive enrichment for the agent loop via the HookHandler trait.
 //! It ingests messages to Honcho and enriches prompts with cognitive context.
 
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use tracing::warn;
 
 /// Honcho cognitive memory plugin implementing the HookHandler trait.
-/// 
+///
 /// This plugin:
 /// - Captures session context via `on_session_start`
 /// - Ingests user messages via `on_llm_input`
@@ -30,8 +30,6 @@ pub struct HonchoPlugin {
     /// Current session context (session_id, channel) - set by on_session_start
     current_session: Arc<Mutex<Option<(String, String)>>>,
 }
-
-
 
 impl HonchoPlugin {
     pub fn new(config: HonchoConfig) -> Self {
@@ -51,7 +49,10 @@ impl HonchoPlugin {
 
     /// Get the current session_id if set
     fn get_current_session_id(&self) -> Option<String> {
-        self.current_session.lock().as_ref().map(|(sid, _)| sid.clone())
+        self.current_session
+            .lock()
+            .as_ref()
+            .map(|(sid, _)| sid.clone())
     }
 
     /// Set the current session context
@@ -60,7 +61,7 @@ impl HonchoPlugin {
     }
 
     /// Helper to parse session ID and resolve peer/session.
-    /// 
+    ///
     /// Supports multiple formats:
     /// - ZeroClaw native: `channel_target_sender` or `channel_target_thread_sender`
     /// - Colon format: `channel:target:thread:sender`
@@ -102,7 +103,10 @@ impl HonchoPlugin {
             };
 
             // Consolidation Logic: Treat unknown/generic users as master if they match certain patterns
-            let is_generic = sender == "user" || sender == "unknown_user" || sender == "unknown" || sender.is_empty();
+            let is_generic = sender == "user"
+                || sender == "unknown_user"
+                || sender == "unknown"
+                || sender.is_empty();
 
             if is_master || is_generic {
                 self.config.global_master_id.clone()
@@ -125,12 +129,28 @@ impl HonchoPlugin {
         }
 
         // Create session (idempotent)
-        let sess_url = format!("{}/workspaces/{}/sessions", self.config.url, self.config.workspace);
-        let _ = self.client.post(&sess_url).json(&serde_json::json!({ "id": session_id })).send().await;
+        let sess_url = format!(
+            "{}/workspaces/{}/sessions",
+            self.config.url, self.config.workspace
+        );
+        let _ = self
+            .client
+            .post(&sess_url)
+            .json(&serde_json::json!({ "id": session_id }))
+            .send()
+            .await;
 
         // Add peer to session — v3 API auto-creates peer if it doesn't exist
-        let sess_peers_url = format!("{}/workspaces/{}/sessions/{}/peers", self.config.url, self.config.workspace, session_id);
-        let _ = self.client.post(&sess_peers_url).json(&serde_json::json!({ peer_id: {} })).send().await;
+        let sess_peers_url = format!(
+            "{}/workspaces/{}/sessions/{}/peers",
+            self.config.url, self.config.workspace, session_id
+        );
+        let _ = self
+            .client
+            .post(&sess_peers_url)
+            .json(&serde_json::json!({ peer_id: {} }))
+            .send()
+            .await;
 
         self.registration_cache.lock().put(cache_key, true);
         Ok(())
@@ -138,10 +158,16 @@ impl HonchoPlugin {
 
     /// Background ingest of a message.
     pub async fn ingest(&self, session_id: &str, role: &str, content: &str) {
-        if !self.config.enabled || content.is_empty() { return; }
+        if !self.config.enabled || content.is_empty() {
+            return;
+        }
 
         let (peer_from_session, honcho_session) = self.resolve_entities(session_id);
-        let peer_id = if role == "user" { peer_from_session } else { self.config.agent_id.clone() };
+        let peer_id = if role == "user" {
+            peer_from_session
+        } else {
+            self.config.agent_id.clone()
+        };
 
         if let Err(e) = self.ensure_session(&peer_id, &honcho_session).await {
             warn!("[Honcho] Failed to ensure session: {}", e);
@@ -156,19 +182,32 @@ impl HonchoPlugin {
             }],
         };
 
-        if let Err(e) = self.client.post(format!("{}/workspaces/{}/sessions/{}/messages", self.config.url, self.config.workspace, honcho_session))
-            .json(&payload).send().await {
+        if let Err(e) = self
+            .client
+            .post(format!(
+                "{}/workspaces/{}/sessions/{}/messages",
+                self.config.url, self.config.workspace, honcho_session
+            ))
+            .json(&payload)
+            .send()
+            .await
+        {
             warn!("[Honcho] Ingest failed: {}", e);
         }
     }
 
     /// Retrieve cognitive context to enrich the prompt.
     pub async fn enrich_prompt(&self, session_id: &str) -> Option<String> {
-        if !self.config.enabled { return None; }
+        if !self.config.enabled {
+            return None;
+        }
 
         let (peer_target, honcho_session) = self.resolve_entities(session_id);
-        let url = format!("{}/workspaces/{}/sessions/{}/context", self.config.url, self.config.workspace, honcho_session);
-        
+        let url = format!(
+            "{}/workspaces/{}/sessions/{}/context",
+            self.config.url, self.config.workspace, honcho_session
+        );
+
         let params: Vec<(&str, String)> = vec![
             ("tokens", "2000".into()),
             ("summary", "true".into()),
@@ -177,18 +216,30 @@ impl HonchoPlugin {
         ];
 
         let resp = self.client.get(url).query(&params).send().await.ok()?;
-        if !resp.status().is_success() { return None; }
+        if !resp.status().is_success() {
+            return None;
+        }
 
         let data: HonchoContextResponse = resp.json().await.ok()?;
 
         let mut reflection = String::with_capacity(512);
         reflection.push_str("\n\n### 🧠 COGNITIVE REFLECTION\n");
 
-        if let Some(s) = data.summary.as_ref().and_then(|s| s.content.as_deref()).filter(|s| !s.is_empty()) {
+        if let Some(s) = data
+            .summary
+            .as_ref()
+            .and_then(|s| s.content.as_deref())
+            .filter(|s| !s.is_empty())
+        {
             let _ = writeln!(reflection, "**Summary:** {s}");
         }
 
-        if let Some(pr) = data.peer_representation.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if let Some(pr) = data
+            .peer_representation
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
             let _ = writeln!(reflection, "**Peer representation:** {pr}");
         }
 
@@ -200,7 +251,9 @@ impl HonchoPlugin {
             }
         }
 
-        if reflection.len() < 30 { return None; }
+        if reflection.len() < 30 {
+            return None;
+        }
 
         Some(reflection)
     }

@@ -1008,7 +1008,7 @@ impl Channel for WhatsAppWebChannel {
             ..Default::default()
         };
 
-        let message_id = client.send_message(to, outgoing).await?;
+        let message_id = Box::pin(client.send_message(to, outgoing)).await?;
         tracing::debug!(
             "WhatsApp Web: sent text to {} (id: {})",
             message.recipient,
@@ -1057,7 +1057,7 @@ impl Channel for WhatsAppWebChannel {
                 tracing::info!(
                     "WhatsApp Web: no existing session, new device will be created during pairing"
                 );
-            };
+            }
 
             // Create transport factory
             let mut transport_factory = TokioWebSocketTransportFactory::new();
@@ -1366,10 +1366,18 @@ impl Channel for WhatsAppWebChannel {
                                         // resolved phone JID (see above).
                                         reply_target,
                                         content,
-                                        timestamp: chrono::Utc::now().timestamp() as u64,
+                                        timestamp: {
+                                            let ts = chrono::Utc::now().timestamp();
+                                            if ts >= 0 {
+                                                ts.cast_unsigned()
+                                            } else {
+                                                0
+                                            }
+                                        },
                                         thread_ts: None,
                                         interruption_scope_id: None,
                     attachments: vec![],
+                    in_reply_to_own_bot: false,
                                     })
                                     .await
                                 {
@@ -1836,7 +1844,7 @@ mod tests {
         // attempt 1 → 3s, 2 → 6s, 3 → 12s, … 7 → 192s, 8 → 300s (capped)
         let expected = [3, 6, 12, 24, 48, 96, 192, 300, 300, 300];
         for (i, &want) in expected.iter().enumerate() {
-            let attempt = (i + 1) as u32;
+            let attempt = u32::try_from(i + 1).expect("test loop index fits in u32");
             assert_eq!(
                 WhatsAppWebChannel::compute_retry_delay(attempt),
                 want,

@@ -47,7 +47,11 @@ impl<'de> serde::Deserialize<'de> for HonchoContextResponse {
             peer_representation: Option<String>,
         }
         let r = Raw::deserialize(d)?;
-        Ok(Self { summary: r.summary, peer_card: r.peer_card, peer_representation: r.peer_representation })
+        Ok(Self {
+            summary: r.summary,
+            peer_card: r.peer_card,
+            peer_representation: r.peer_representation,
+        })
     }
 }
 
@@ -68,7 +72,6 @@ pub struct HonchoMemory {
     registration_cache: Arc<Mutex<LruCache<String, bool>>>,
 }
 
-
 impl HonchoMemory {
     pub fn new(config: HonchoConfig) -> Self {
         // Use a direct client to avoid automatic API key requirements for local Honcho
@@ -86,7 +89,7 @@ impl HonchoMemory {
     }
 
     /// Resolve ZeroClaw session ID to Honcho entities (Peer, Session, Channel).
-    /// 
+    ///
     /// Supports multiple formats:
     /// - ZeroClaw native: `channel_target_sender` or `channel_target_thread_sender`
     /// - Colon format: `channel:target:thread:sender`
@@ -96,7 +99,11 @@ impl HonchoMemory {
         let default_session = &self.config.session;
 
         let Some(sid) = session_id else {
-            return (default_peer.clone(), default_session.clone(), "unknown".to_string());
+            return (
+                default_peer.clone(),
+                default_session.clone(),
+                "unknown".to_string(),
+            );
         };
 
         // Determine separator and parse accordingly
@@ -217,7 +224,10 @@ impl HonchoMemory {
             }
         }
 
-        debug!("[Honcho] JIT Registering peer {} in session {}", peer_id, session_id);
+        debug!(
+            "[Honcho] JIT Registering peer {} in session {}",
+            peer_id, session_id
+        );
 
         // Create session (idempotent)
         let sess_url = format!(
@@ -340,10 +350,20 @@ impl Memory for HonchoMemory {
 
         let mut parts = Vec::new();
         parts.push("### 🧠 COGNITIVE REFLECTION (Honcho v3)".to_string());
-        if let Some(s) = data.summary.as_ref().and_then(|s| s.content.as_deref()).filter(|s| !s.is_empty()) {
+        if let Some(s) = data
+            .summary
+            .as_ref()
+            .and_then(|s| s.content.as_deref())
+            .filter(|s| !s.is_empty())
+        {
             parts.push(format!("**Context Summary:** {s}"));
         }
-        if let Some(pr) = data.peer_representation.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if let Some(pr) = data
+            .peer_representation
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
             parts.push(format!("**Peer representation ({peer_label}):** {pr}"));
         }
         if let Some(card) = data.peer_card {
