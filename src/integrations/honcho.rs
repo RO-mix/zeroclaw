@@ -5,13 +5,13 @@
 
 use crate::config::schema::HonchoConfig;
 use crate::hooks::{HookHandler, HookResult};
+use crate::memory::honcho::{HonchoContextResponse, HonchoIngestPayload, HonchoMessage};
 use crate::providers::traits::ChatMessage;
 use anyhow::Result;
 use async_trait::async_trait;
 use lru::LruCache;
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::fmt::Write;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tracing::warn;
@@ -31,42 +31,7 @@ pub struct HonchoPlugin {
     current_session: Arc<Mutex<Option<(String, String)>>>,
 }
 
-#[derive(Serialize)]
-struct HonchoIngestPayload {
-    messages: Vec<HonchoMessage>,
-}
 
-#[derive(Serialize)]
-struct HonchoMessage {
-    content: String,
-    peer_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    metadata: Option<HashMap<String, String>>,
-}
-
-#[derive(Deserialize)]
-struct HonchoContextResponse {
-    #[serde(default)]
-    summary: Option<serde_json::Value>,
-    #[serde(default)]
-    peer_card: Option<serde_json::Value>,
-    #[serde(default)]
-    peer_representation: Option<String>,
-    #[serde(default)]
-    conclusions: Option<Vec<String>>,
-}
-
-fn honcho_context_summary_text(v: &Option<serde_json::Value>) -> Option<String> {
-    let val = v.as_ref()?;
-    match val {
-        serde_json::Value::String(s) => Some(s.clone()),
-        serde_json::Value::Object(o) => o
-            .get("content")
-            .and_then(|c| c.as_str())
-            .map(std::string::ToString::to_string),
-        _ => None,
-    }
-}
 
 impl HonchoPlugin {
     pub fn new(config: HonchoConfig) -> Self {
@@ -159,17 +124,13 @@ impl HonchoPlugin {
             }
         }
 
-        // Parallel registration
-        let ws_fut = self.client.post(format!("{}/workspaces", self.config.url))
-            .json(&serde_json::json!({ "id": self.config.workspace })).send();
-        
-        let peers_url = format!("{}/workspaces/{}/peers", self.config.url, self.config.workspace);
-        let peer_fut = self.client.post(&peers_url).json(&serde_json::json!({ "id": peer_id })).send();
-
+        // Create session (idempotent)
         let sess_url = format!("{}/workspaces/{}/sessions", self.config.url, self.config.workspace);
-        let sess_fut = self.client.post(&sess_url).json(&serde_json::json!({ "id": session_id })).send();
+        let _ = self.client.post(&sess_url).json(&serde_json::json!({ "id": session_id })).send().await;
 
-        let _ = tokio::join!(ws_fut, peer_fut, sess_fut);
+        // Add peer to session — v3 API auto-creates peer if it doesn't exist
+        let sess_peers_url = format!("{}/workspaces/{}/sessions/{}/peers", self.config.url, self.config.workspace, session_id);
+        let _ = self.client.post(&sess_peers_url).json(&serde_json::json!({ peer_id: {} })).send().await;
 
         self.registration_cache.lock().put(cache_key, true);
         Ok(())
@@ -223,27 +184,19 @@ impl HonchoPlugin {
         let mut reflection = String::with_capacity(512);
         reflection.push_str("\n\n### 🧠 COGNITIVE REFLECTION\n");
 
-        if let Some(s) = honcho_context_summary_text(&data.summary) {
-            if !s.is_empty() {
-                reflection.push_str(&format!("**Summary:** {s}\n"));
-            }
+        if let Some(s) = data.summary.as_ref().and_then(|s| s.content.as_deref()).filter(|s| !s.is_empty()) {
+            let _ = writeln!(reflection, "**Summary:** {s}");
         }
 
         if let Some(pr) = data.peer_representation.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            reflection.push_str(&format!("**Peer representation:** {pr}\n"));
+            let _ = writeln!(reflection, "**Peer representation:** {pr}");
         }
 
         if let Some(card) = data.peer_card {
-            if !card.is_null() && card.is_object() {
-                reflection.push_str(&format!("**Known Traits:** {}\n", serde_json::to_string(&card).unwrap_or_default()));
-            }
-        }
-        
-        if let Some(concs) = data.conclusions {
-            if !concs.is_empty() {
-                reflection.push_str("**Conclusions:**\n- ");
-                reflection.push_str(&concs.join("\n- "));
-                reflection.push_str("\n");
+            if !card.is_empty() {
+                reflection.push_str("**Known Traits:**\n- ");
+                reflection.push_str(&card.join("\n- "));
+                reflection.push('\n');
             }
         }
 

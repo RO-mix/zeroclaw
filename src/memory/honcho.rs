@@ -9,11 +9,55 @@ use anyhow::Result;
 use async_trait::async_trait;
 use lru::LruCache;
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
+
+// ── Shared v3 wire types (used by memory and integration layers) ─────────────
+
+#[derive(serde::Serialize)]
+pub(crate) struct HonchoIngestPayload {
+    pub messages: Vec<HonchoMessage>,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct HonchoMessage {
+    pub content: String,
+    pub peer_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<std::collections::HashMap<String, String>>,
+}
+
+pub(crate) struct HonchoContextResponse {
+    pub summary: Option<HonchoSummary>,
+    pub peer_card: Option<Vec<String>>,
+    pub peer_representation: Option<String>,
+}
+
+impl<'de> serde::Deserialize<'de> for HonchoContextResponse {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Raw {
+            #[serde(default)]
+            summary: Option<HonchoSummary>,
+            #[serde(default)]
+            peer_card: Option<Vec<String>>,
+            #[serde(default)]
+            peer_representation: Option<String>,
+        }
+        let r = Raw::deserialize(d)?;
+        Ok(Self { summary: r.summary, peer_card: r.peer_card, peer_representation: r.peer_representation })
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct HonchoSummary {
+    #[serde(default)]
+    pub content: Option<String>,
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 
 /// Honcho v3 API client for memory.
 pub struct HonchoMemory {
@@ -24,43 +68,6 @@ pub struct HonchoMemory {
     registration_cache: Arc<Mutex<LruCache<String, bool>>>,
 }
 
-#[derive(Serialize)]
-struct HonchoIngestPayload {
-    messages: Vec<HonchoMessage>,
-}
-
-#[derive(Serialize)]
-struct HonchoMessage {
-    content: String,
-    peer_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    metadata: Option<HashMap<String, String>>,
-}
-
-/// Honcho v3 `GET .../sessions/{id}/context` — aligns with OpenAPI `SessionContext` (summary may be an object with `content`).
-#[derive(Deserialize)]
-struct HonchoContextResponse {
-    #[serde(default)]
-    summary: Option<serde_json::Value>,
-    #[serde(default)]
-    peer_card: Option<serde_json::Value>,
-    #[serde(default)]
-    peer_representation: Option<String>,
-    #[serde(default)]
-    conclusions: Option<Vec<String>>,
-}
-
-fn honcho_context_summary_text(v: &Option<serde_json::Value>) -> Option<String> {
-    let val = v.as_ref()?;
-    match val {
-        serde_json::Value::String(s) => Some(s.clone()),
-        serde_json::Value::Object(o) => o
-            .get("content")
-            .and_then(|c| c.as_str())
-            .map(std::string::ToString::to_string),
-        _ => None,
-    }
-}
 
 impl HonchoMemory {
     pub fn new(config: HonchoConfig) -> Self {
@@ -137,8 +144,6 @@ impl HonchoMemory {
     fn resolve_peer_id_from_key(&self, key: &str, session_peer: &str) -> String {
         if key.starts_with("user_msg_") {
             session_peer.to_string()
-        } else if key.starts_with("assistant_resp_") {
-            self.config.agent_id.clone()
         } else {
             self.config.agent_id.clone()
         }
@@ -198,6 +203,7 @@ impl HonchoMemory {
     }
 
     /// JIT registration with caching for performance.
+    /// Creates session if needed and adds peer to it (v3: POST /sessions/{id}/peers).
     async fn ensure_session(&self, peer_id: &str, session_id: &str) -> Result<()> {
         if !self.config.enabled {
             return Ok(());
@@ -213,17 +219,7 @@ impl HonchoMemory {
 
         debug!("[Honcho] JIT Registering peer {} in session {}", peer_id, session_id);
 
-        let peers_url = format!(
-            "{}/workspaces/{}/peers",
-            self.config.url, self.config.workspace
-        );
-        let _ = self
-            .client
-            .post(&peers_url)
-            .json(&serde_json::json!({ "id": peer_id }))
-            .send()
-            .await;
-
+        // Create session (idempotent)
         let sess_url = format!(
             "{}/workspaces/{}/sessions",
             self.config.url, self.config.workspace
@@ -232,6 +228,18 @@ impl HonchoMemory {
             .client
             .post(&sess_url)
             .json(&serde_json::json!({ "id": session_id }))
+            .send()
+            .await;
+
+        // Add peer to session — v3 API auto-creates peer if it doesn't exist
+        let sess_peers_url = format!(
+            "{}/workspaces/{}/sessions/{}/peers",
+            self.config.url, self.config.workspace, session_id
+        );
+        let _ = self
+            .client
+            .post(&sess_peers_url)
+            .json(&serde_json::json!({ peer_id: {} }))
             .send()
             .await;
 
@@ -332,25 +340,16 @@ impl Memory for HonchoMemory {
 
         let mut parts = Vec::new();
         parts.push("### 🧠 COGNITIVE REFLECTION (Honcho v3)".to_string());
-        if let Some(s) = honcho_context_summary_text(&data.summary) {
+        if let Some(s) = data.summary.as_ref().and_then(|s| s.content.as_deref()).filter(|s| !s.is_empty()) {
             parts.push(format!("**Context Summary:** {s}"));
         }
         if let Some(pr) = data.peer_representation.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            parts.push(format!("**Peer representation:** {pr}"));
+            parts.push(format!("**Peer representation ({peer_label}):** {pr}"));
         }
         if let Some(card) = data.peer_card {
-            if !card.is_null() && card.is_object() {
-                parts.push(format!(
-                    "**Entity Profile ({}):** {}",
-                    peer_label,
-                    serde_json::to_string_pretty(&card).unwrap_or_default()
-                ));
-            }
-        }
-        if let Some(concs) = data.conclusions {
-            if !concs.is_empty() {
-                let list = concs.join("\n- ");
-                parts.push(format!("**Cognitive Inferences:**\n- {list}"));
+            if !card.is_empty() {
+                let list = card.join("\n- ");
+                parts.push(format!("**Known Traits:**\n- {list}"));
             }
         }
 

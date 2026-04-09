@@ -590,7 +590,10 @@ pub async fn run_tui_onboarding() -> Result<()> {
     // Crossterm reads terminal events from stdin, so we must reopen
     // stdin from /dev/tty before entering raw mode.
     #[cfg(unix)]
-    if !io::stdin().is_terminal() {
+    if {
+        use std::io::IsTerminal;
+        !io::stdin().is_terminal()
+    } {
         use std::fs::File;
         let tty = File::open("/dev/tty").context("Failed to open /dev/tty for TUI input")?;
         let fd = std::os::unix::io::IntoRawFd::into_raw_fd(tty);
@@ -748,6 +751,8 @@ fn apply_tui_selections_to_config(app: &App, config: &mut Config) {
                     mention_only: false,
                     ack_reactions: None,
                     proxy_url: None,
+                    poll_timeout_secs: 45,
+                    connect_timeout_secs: 10,
                 });
             }
         }
@@ -3463,6 +3468,8 @@ mod tests {
             mention_only: false,
             ack_reactions: None,
             proxy_url: None,
+            poll_timeout_secs: 45,
+            connect_timeout_secs: 10,
         });
         apply_tui_selections_to_config(&app, &mut config);
         let tg = config.channels_config.telegram.as_ref().unwrap();
