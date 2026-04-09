@@ -1319,14 +1319,21 @@ async fn run_gateway_chat_simple(state: &AppState, message: &str) -> anyhow::Res
         .await
 }
 
-/// Full-featured chat with tools for channel handlers (WhatsApp, Linq, Nextcloud Talk).
+/// Full-featured chat with tools for channel handlers (WhatsApp, Linq, Nextcloud Talk, webhook).
+/// Shares state.mem so auto_save and tool-based memory writes use the same instance.
 async fn run_gateway_chat_with_tools(
     state: &AppState,
     message: &str,
     session_id: Option<&str>,
 ) -> anyhow::Result<String> {
     let config = state.config.lock().clone();
-    Box::pin(crate::agent::process_message(config, message, session_id)).await
+    Box::pin(crate::agent::process_message_with_mem(
+        config,
+        state.mem.clone(),
+        message,
+        session_id,
+    ))
+    .await
 }
 
 /// Webhook request body
@@ -1465,7 +1472,7 @@ async fn handle_webhook(
             messages_count: 1,
         });
 
-    match run_gateway_chat_simple(&state, message).await {
+    match run_gateway_chat_with_tools(&state, message, session_id.as_deref()).await {
         Ok(response) => {
             let duration = started_at.elapsed();
             state
@@ -2640,6 +2647,7 @@ mod tests {
             thread_ts: None,
             interruption_scope_id: None,
             attachments: vec![],
+            in_reply_to_own_bot: false,
         };
 
         let key = whatsapp_memory_key(&msg);

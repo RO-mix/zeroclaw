@@ -4513,8 +4513,12 @@ pub async fn run(
 
 /// Process a single message through the full agent (with tools, peripherals, memory).
 /// Used by channels (Telegram, Discord, etc.) to enable hardware and tool use.
-pub async fn process_message(
+/// Like [`process_message`] but accepts a pre-built `Arc<dyn Memory>` so that
+/// callers (e.g. the gateway) can share one persistent memory instance across
+/// requests instead of creating a fresh one per call.
+pub async fn process_message_with_mem(
     config: Config,
+    mem: Arc<dyn Memory>,
     message: &str,
     session_id: Option<&str>,
 ) -> Result<String> {
@@ -4527,13 +4531,6 @@ pub async fn process_message(
         &config.workspace_dir,
     ));
     let approval_manager = ApprovalManager::for_non_interactive(&config.autonomy);
-    let mem: Arc<dyn Memory> = Arc::from(memory::create_memory_with_storage_and_routes(
-        &config.memory,
-        &config.embedding_routes,
-        Some(&config.storage.provider.config),
-        &config.workspace_dir,
-        config.api_key.as_deref(),
-    )?);
 
     let (composio_key, composio_entity_id) = if config.composio.enabled {
         (
@@ -4854,6 +4851,23 @@ pub async fn process_message(
         None,
     )
     .await
+}
+
+/// Convenience wrapper: builds memory from config then delegates to
+/// [`process_message_with_mem`].
+pub async fn process_message(
+    config: Config,
+    message: &str,
+    session_id: Option<&str>,
+) -> Result<String> {
+    let mem: Arc<dyn Memory> = Arc::from(memory::create_memory_with_storage_and_routes(
+        &config.memory,
+        &config.embedding_routes,
+        Some(&config.storage.provider.config),
+        &config.workspace_dir,
+        config.api_key.as_deref(),
+    )?);
+    process_message_with_mem(config, mem, message, session_id).await
 }
 
 #[cfg(test)]
