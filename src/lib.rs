@@ -49,6 +49,7 @@ pub(crate) mod cost;
 pub mod cron;
 pub(crate) mod daemon;
 pub(crate) mod doctor;
+pub mod dreaming;
 pub mod gateway;
 pub mod graph;
 pub mod hands;
