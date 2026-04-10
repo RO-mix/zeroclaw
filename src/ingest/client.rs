@@ -11,6 +11,10 @@ use std::time::Duration;
 pub struct IngestionConfig {
     /// gRPC endpoint URL (e.g., "http://localhost:50051").
     pub endpoint: String,
+    /// HTTP JSON API base URL (e.g. `http://localhost:8001`) when `graph-grpc` is disabled.
+    pub http_base_url: String,
+    /// Optional `X-API-Key` for HTTP routes that require authentication.
+    pub api_key: Option<String>,
     /// Connection timeout.
     pub connect_timeout: Duration,
     /// Request timeout.
@@ -21,6 +25,8 @@ impl Default for IngestionConfig {
     fn default() -> Self {
         Self {
             endpoint: "http://localhost:50051".into(),
+            http_base_url: "http://localhost:8001".into(),
+            api_key: None,
             connect_timeout: Duration::from_secs(10),
             request_timeout: Duration::from_secs(300),
         }
@@ -116,6 +122,8 @@ pub struct IngestionClient {
     ingestion_client: Option<super::proto::ingestion::ingestion_service_client::IngestionServiceClient<tonic::transport::Channel>>,
     #[cfg(feature = "graph-grpc")]
     inference_client: Option<super::proto::inference::inference_hub_client::InferenceHubClient<tonic::transport::Channel>>,
+    #[cfg(not(feature = "graph-grpc"))]
+    http: reqwest::Client,
 }
 
 impl IngestionClient {
@@ -126,12 +134,22 @@ impl IngestionClient {
 
     /// Create a new client with custom configuration.
     pub fn with_config(config: IngestionConfig) -> Self {
-        Self {
-            config,
-            #[cfg(feature = "graph-grpc")]
-            ingestion_client: None,
-            #[cfg(feature = "graph-grpc")]
-            inference_client: None,
+        #[cfg(feature = "graph-grpc")]
+        {
+            Self {
+                config,
+                ingestion_client: None,
+                inference_client: None,
+            }
+        }
+        #[cfg(not(feature = "graph-grpc"))]
+        {
+            let http = reqwest::Client::builder()
+                .connect_timeout(config.connect_timeout)
+                .timeout(config.request_timeout)
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new());
+            Self { config, http }
         }
     }
 
@@ -168,6 +186,104 @@ impl IngestionClient {
         }))
     }
 
+    #[cfg(not(feature = "graph-grpc"))]
+    fn http_base(&self) -> String {
+        self.config.http_base_url.trim_end_matches('/').to_string()
+    }
+
+    #[cfg(not(feature = "graph-grpc"))]
+    fn apply_api_key(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.config.api_key {
+            Some(k) => req.header("X-API-Key", k),
+            None => req,
+        }
+    }
+
+    #[cfg(not(feature = "graph-grpc"))]
+    fn job_status_ready(status: &str) -> bool {
+        matches!(
+            status.to_ascii_uppercase().as_str(),
+            "SUCCESS" | "COMPLETED" | "COMPLETE" | "DONE" | "FINISHED"
+        )
+    }
+
+    #[cfg(not(feature = "graph-grpc"))]
+    fn job_status_failed(status: &str) -> bool {
+        matches!(
+            status.to_ascii_uppercase().as_str(),
+            "FAILURE" | "FAILED" | "ERROR" | "REVOKED"
+        )
+    }
+
+    #[cfg(not(feature = "graph-grpc"))]
+    fn parse_http_document_result(job_id: &str, bytes: &[u8]) -> Result<DocumentResult> {
+        let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| {
+            anyhow::anyhow!(
+                "download body is not JSON (binary/msgpack not supported in this build): {}",
+                e
+            )
+        })?;
+
+        let job_id_out = v["job_id"]
+            .as_str()
+            .unwrap_or(job_id)
+            .to_string();
+        let title = v["title"].as_str().unwrap_or("").to_string();
+        let markdown = v["markdown"].as_str().unwrap_or("").to_string();
+
+        let chunks: Vec<DocumentChunk> = v["chunks"]
+            .as_array()
+            .map(|arr| {
+                arr
+                    .iter()
+                    .filter_map(|c| {
+                        let text = c["text"].as_str()?.to_string();
+                        let level = c["level"].as_i64().unwrap_or(0) as i32;
+                        let chunk_type = c["type"]
+                            .as_str()
+                            .or_else(|| c["chunk_type"].as_str())
+                            .unwrap_or("paragraph")
+                            .to_string();
+                        let page_number = c["page_number"]
+                            .as_i64()
+                            .or_else(|| c["page_no"].as_i64())
+                            .map(|n| n as i32);
+                        let embedding = c["embedding"].as_array().map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_f64().map(|d| d as f32))
+                                .collect::<Vec<f32>>()
+                        });
+                        let embedding = embedding.filter(|e| !e.is_empty());
+                        Some(DocumentChunk {
+                            text,
+                            level,
+                            chunk_type,
+                            page_number,
+                            embedding,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let metadata: std::collections::HashMap<String, String> = v["metadata"]
+            .as_object()
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(DocumentResult {
+            job_id: job_id_out,
+            title,
+            markdown,
+            chunks,
+            metadata,
+        })
+    }
+
     /// Get the endpoint URL.
     pub fn endpoint(&self) -> &str {
         &self.config.endpoint
@@ -192,14 +308,20 @@ impl IngestionClient {
     /// Check if the service is healthy (stub for non-grpc builds).
     #[cfg(not(feature = "graph-grpc"))]
     pub async fn health_check(&mut self) -> Result<bool> {
-        // Try HTTP health endpoint as fallback
-        let url = format!("{}/health", self.config.endpoint.trim_end_matches('/'));
-        let client = reqwest::Client::new();
-        
-        match client.get(&url).timeout(Duration::from_secs(5)).send().await {
-            Ok(resp) => Ok(resp.status().is_success()),
-            Err(_) => Ok(false),
+        let url = format!("{}/v1/health", self.http_base());
+        let req = self.apply_api_key(self.http.get(url));
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(_) => return Ok(false),
+        };
+        if !resp.status().is_success() {
+            return Ok(false);
         }
+        let v: serde_json::Value = match resp.json().await {
+            Ok(v) => v,
+            Err(_) => return Ok(false),
+        };
+        Ok(v["status"].as_str() == Some("ok"))
     }
 
     /// Get the status of an ingestion job.
@@ -228,8 +350,35 @@ impl IngestionClient {
 
     /// Get the status of an ingestion job (stub for non-grpc builds).
     #[cfg(not(feature = "graph-grpc"))]
-    pub async fn get_job_status(&mut self, _job_id: &str) -> Result<JobStatus> {
-        anyhow::bail!("gRPC not available. Enable 'graph-grpc' feature or use HTTP API.")
+    pub async fn get_job_status(&mut self, job_id: &str) -> Result<JobStatus> {
+        let url = format!("{}/v1/jobs/{}", self.http_base(), job_id);
+        let resp = self
+            .apply_api_key(self.http.get(url))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!(
+                "job status HTTP {}: {}",
+                resp.status(),
+                resp.text().await.unwrap_or_default()
+            );
+        }
+        let v: serde_json::Value = resp.json().await?;
+        let status = v["status"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_string();
+        let progress = v["progress"]
+            .as_str()
+            .map(String::from)
+            .unwrap_or_default();
+        let is_ready = Self::job_status_ready(&status);
+        Ok(JobStatus {
+            job_id: job_id.to_string(),
+            status,
+            progress,
+            is_ready,
+        })
     }
 
     /// Get the result of a completed ingestion job.
@@ -265,8 +414,30 @@ impl IngestionClient {
 
     /// Get the result of a completed ingestion job (stub for non-grpc builds).
     #[cfg(not(feature = "graph-grpc"))]
-    pub async fn get_result(&mut self, _job_id: &str) -> Result<DocumentResult> {
-        anyhow::bail!("gRPC not available. Enable 'graph-grpc' feature or use HTTP API.")
+    pub async fn get_result(&mut self, job_id: &str) -> Result<DocumentResult> {
+        let st = self.get_job_status(job_id).await?;
+        if !st.is_ready {
+            anyhow::bail!(
+                "job {} not ready (status={})",
+                job_id,
+                st.status
+            );
+        }
+
+        let url = format!("{}/v1/download/{}", self.http_base(), job_id);
+        let resp = self
+            .apply_api_key(self.http.get(url))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!(
+                "download HTTP {}: {}",
+                resp.status(),
+                resp.text().await.unwrap_or_default()
+            );
+        }
+        let bytes = resp.bytes().await?;
+        Self::parse_http_document_result(job_id, &bytes)
     }
 
     /// Cancel an ingestion job.
@@ -289,8 +460,13 @@ impl IngestionClient {
 
     /// Cancel an ingestion job (stub for non-grpc builds).
     #[cfg(not(feature = "graph-grpc"))]
-    pub async fn cancel_job(&mut self, _job_id: &str) -> Result<bool> {
-        anyhow::bail!("gRPC not available. Enable 'graph-grpc' feature or use HTTP API.")
+    pub async fn cancel_job(&mut self, job_id: &str) -> Result<bool> {
+        let url = format!("{}/v1/jobs/{}/cancel", self.http_base(), job_id);
+        let resp = self
+            .apply_api_key(self.http.post(url))
+            .send()
+            .await?;
+        Ok(resp.status().is_success())
     }
 
     /// Process a document file.
@@ -299,14 +475,72 @@ impl IngestionClient {
     /// 1. Uploads the document
     /// 2. Polls for completion
     /// 3. Returns the result
+    #[cfg(feature = "graph-grpc")]
     pub async fn process_document(
         &mut self,
         file_path: &Path,
         options: IngestOptions,
     ) -> Result<DocumentResult> {
-        // For now, return a placeholder - full implementation requires streaming
         let _ = (file_path, options);
-        anyhow::bail!("Document streaming not yet implemented. Use get_result() with existing job_id.")
+        anyhow::bail!("Document streaming not yet implemented for gRPC. Use get_result() with existing job_id.")
+    }
+
+    #[cfg(not(feature = "graph-grpc"))]
+    pub async fn process_document(
+        &mut self,
+        file_path: &Path,
+        options: IngestOptions,
+    ) -> Result<DocumentResult> {
+        use std::time::Instant;
+
+        let url = format!("{}/v1/ingest", self.http_base());
+        let bytes = tokio::fs::read(file_path).await?;
+        let name = file_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("document")
+            .to_string();
+        let part = reqwest::multipart::Part::bytes(bytes).file_name(name);
+        let form = reqwest::multipart::Form::new().part("file", part);
+
+        let mut req = self.http.post(url).multipart(form);
+        if options.generate_embeddings {
+            req = req.query(&[("vectorize", "true")]);
+        }
+        req = self.apply_api_key(req);
+
+        let resp = req.send().await?;
+        if !resp.status().is_success() {
+            anyhow::bail!(
+                "ingest HTTP {}: {}",
+                resp.status(),
+                resp.text().await.unwrap_or_default()
+            );
+        }
+        let v: serde_json::Value = resp.json().await?;
+        let job_id = v["job_id"]
+            .as_str()
+            .or_else(|| v["task_id"].as_str())
+            .map(String::from)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("ingest response missing job_id"))?;
+
+        let poll_interval = Duration::from_millis(500);
+        let deadline = Instant::now() + self.config.request_timeout;
+
+        loop {
+            let st = self.get_job_status(&job_id).await?;
+            if st.is_ready {
+                return self.get_result(&job_id).await;
+            }
+            if Self::job_status_failed(&st.status) {
+                anyhow::bail!("ingestion job {} failed: {}", job_id, st.status);
+            }
+            if Instant::now() > deadline {
+                anyhow::bail!("ingestion job {} timed out", job_id);
+            }
+            tokio::time::sleep(poll_interval).await;
+        }
     }
 
     /// Generate embeddings for texts.
@@ -395,6 +629,7 @@ mod tests {
     fn config_defaults() {
         let config = IngestionConfig::default();
         assert_eq!(config.endpoint, "http://localhost:50051");
+        assert_eq!(config.http_base_url, "http://localhost:8001");
         assert_eq!(config.connect_timeout, Duration::from_secs(10));
     }
 

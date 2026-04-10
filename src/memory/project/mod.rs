@@ -67,6 +67,8 @@ pub struct ProjectMemory {
     active_project: RwLock<Option<Project>>,
     graph_client: RwLock<Option<Arc<ProjectGraphClient>>>,
     offline_queue: Arc<OfflineQueue>,
+    /// `(user_id, project_id)` from `[memory.project]` — consumed on first memory operation.
+    pending_activation: std::sync::Mutex<Option<(String, String)>>,
     #[allow(dead_code)]
     workspace_dir: std::path::PathBuf,
 }
@@ -87,14 +89,60 @@ impl ProjectMemory {
         )?;
         
         let offline_queue = OfflineQueue::new(workspace_dir.join("offline_graph.jsonl"));
+
+        let pending_activation = std::sync::Mutex::new(
+            match (
+                project_config.user_id.clone(),
+                project_config.active_project.clone(),
+            ) {
+                (Some(u), Some(p)) => Some((u, p)),
+                _ => None,
+            },
+        );
         
         Ok(Self {
             manager: Arc::new(manager),
             active_project: RwLock::new(None),
             graph_client: RwLock::new(None),
             offline_queue: Arc::new(offline_queue),
+            pending_activation,
             workspace_dir: workspace_dir.to_path_buf(),
         })
+    }
+
+    /// Activate `[memory.project]` `user_id` / `active_project` once, before graph access.
+    async fn ensure_activated(&self) -> Result<()> {
+        if self.graph_client.read().await.is_some() {
+            return Ok(());
+        }
+
+        let pair = self
+            .pending_activation
+            .lock()
+            .expect("pending_activation mutex poisoned")
+            .take();
+
+        if let Some((user_id, project_id)) = pair {
+            match self.activate_project(&user_id, &project_id).await {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    *self
+                        .pending_activation
+                        .lock()
+                        .expect("pending_activation mutex poisoned") =
+                        Some((user_id, project_id));
+                    return Err(e);
+                }
+            }
+        }
+
+        if self.graph_client.read().await.is_some() {
+            return Ok(());
+        }
+
+        Err(anyhow!(
+            "No active project. Set memory.project.user_id and active_project, or call activate_project()."
+        ))
     }
 
     /// Activate a project for this session.
@@ -122,6 +170,7 @@ impl ProjectMemory {
 
     /// Get the graph client for the active project.
     async fn client(&self) -> Result<Arc<ProjectGraphClient>> {
+        self.ensure_activated().await?;
         self.graph_client
             .read()
             .await
@@ -210,17 +259,14 @@ pub(crate) fn build_project_memory(
     let mem = ProjectMemory::new(config, workspace_dir)
         .context("Failed to create ProjectMemory")?;
 
-    // Auto-activate project if configured
     if let (Some(user_id), Some(project_id)) = (
         config.project.user_id.as_ref(),
         config.project.active_project.as_ref(),
     ) {
-        // Note: We can't await here in sync context, so activation happens lazily
-        // on first memory operation. The config values are stored for later use.
         tracing::info!(
             user_id = %user_id,
             project_id = %project_id,
-            "Project memory configured (will activate on first use)"
+            "Project memory: pending activation on first store/recall operation"
         );
     }
 
