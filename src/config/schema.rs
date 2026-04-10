@@ -502,6 +502,13 @@ pub struct Config {
     #[serde(default)]
     #[nested]
     pub shell_tool: ShellToolConfig,
+
+    /// Graph subsystem configuration (`[graph]`).
+    ///
+    /// Includes GraphRAG knowledge base and AND/OR Planner for hierarchical task execution.
+    #[serde(default)]
+    #[nested]
+    pub graph: GraphConfig,
 }
 
 /// Configuration for Honcho cognitive memory backend (`[memory.honcho]`).
@@ -5283,8 +5290,10 @@ pub struct MemoryConfig {
 pub struct GrafeoConfig {
     #[serde(default = "default_grafeo_enabled")]
     pub enabled: bool,
+    /// Grafeo server URL. Use `grpc://host:7688` for GWP (gRPC), `http://host:7474` for REST.
     #[serde(default = "default_grafeo_url")]
     pub url: String,
+    /// Namespace for memory operations (used by GrafeoMemory backend).
     #[serde(default = "default_grafeo_namespace")]
     pub namespace: String,
 }
@@ -5293,7 +5302,7 @@ fn default_grafeo_enabled() -> bool {
     false
 }
 fn default_grafeo_url() -> String {
-    "http://localhost:7474".into()
+    "grpc://localhost:7688".into()
 }
 fn default_grafeo_namespace() -> String {
     "default".into()
@@ -5305,6 +5314,326 @@ impl Default for GrafeoConfig {
             enabled: default_grafeo_enabled(),
             url: default_grafeo_url(),
             namespace: default_grafeo_namespace(),
+        }
+    }
+}
+
+// ── Graph Subsystem Configuration ────────────────────────────────────────────
+
+/// Graph subsystem configuration (`[graph]` section).
+///
+/// Includes GraphRAG knowledge base and AND/OR Planner for hierarchical task execution.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
+#[prefix = "graph"]
+pub struct GraphConfig {
+    /// Enable the graph subsystem (GraphRAG + Planner tools).
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// Knowledge graph configuration.
+    #[serde(default)]
+    #[nested]
+    pub knowledge: GraphKnowledgeConfig,
+
+    /// AND/OR Planner configuration.
+    #[serde(default)]
+    #[nested]
+    pub planner: GraphPlannerConfig,
+
+    /// Background tasks (clustering, distillation).
+    #[serde(default)]
+    #[nested]
+    pub tasks: GraphTasksConfig,
+}
+
+impl Default for GraphConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            knowledge: GraphKnowledgeConfig::default(),
+            planner: GraphPlannerConfig::default(),
+            tasks: GraphTasksConfig::default(),
+        }
+    }
+}
+
+/// Knowledge graph (GraphRAG) configuration (`[graph.knowledge]`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
+#[prefix = "graph.knowledge"]
+pub struct GraphKnowledgeConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Schema type: "open" (dynamic LLM extraction) or custom.
+    #[serde(default = "default_graph_schema")]
+    pub schema: String,
+
+    /// Entity resolution (deduplication) settings.
+    #[serde(default)]
+    #[nested]
+    pub resolution: EntityResolutionConfig,
+
+    /// Retrieval pipeline settings.
+    #[serde(default)]
+    #[nested]
+    pub retrieval: GraphRetrievalConfig,
+}
+
+fn default_graph_schema() -> String {
+    "open".into()
+}
+
+impl Default for GraphKnowledgeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            schema: default_graph_schema(),
+            resolution: EntityResolutionConfig::default(),
+            retrieval: GraphRetrievalConfig::default(),
+        }
+    }
+}
+
+/// Entity resolution configuration (`[graph.knowledge.resolution]`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
+#[prefix = "graph.knowledge.resolution"]
+pub struct EntityResolutionConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Similarity threshold for fuzzy name matching (0.0-1.0).
+    #[serde(default = "default_similarity_threshold")]
+    pub similarity_threshold: f32,
+
+    /// Strategy when duplicate found: update, skip, create_new.
+    #[serde(default)]
+    pub strategy: MergeStrategy,
+}
+
+fn default_similarity_threshold() -> f32 {
+    0.85
+}
+
+impl Default for EntityResolutionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            similarity_threshold: default_similarity_threshold(),
+            strategy: MergeStrategy::default(),
+        }
+    }
+}
+
+/// Entity merge strategy for deduplication.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeStrategy {
+    /// Merge properties, append source_chunk_ids.
+    #[default]
+    Update,
+    /// Keep existing, ignore new.
+    Skip,
+    /// Always create new entity (allows duplicates).
+    CreateNew,
+}
+
+/// Retrieval pipeline configuration (`[graph.knowledge.retrieval]`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
+#[prefix = "graph.knowledge.retrieval"]
+pub struct GraphRetrievalConfig {
+    /// Layer 1: Fast hybrid search candidates.
+    #[serde(default = "default_vector_top_k")]
+    pub vector_top_k: usize,
+
+    /// Layer 2: Score cutoff filter.
+    #[serde(default = "default_score_cutoff")]
+    pub score_cutoff: f32,
+
+    /// Layer 2.5: Graph expansion hops from pivot entities.
+    #[serde(default = "default_graph_hops")]
+    pub graph_hops: usize,
+
+    /// Layer 3: Final output limit.
+    #[serde(default = "default_final_top_k")]
+    pub final_top_k: usize,
+
+    /// Score bonus for graph-expanded facts.
+    #[serde(default = "default_topology_boost")]
+    pub topology_boost: f32,
+}
+
+fn default_vector_top_k() -> usize {
+    50
+}
+fn default_score_cutoff() -> f32 {
+    0.6
+}
+fn default_graph_hops() -> usize {
+    2
+}
+fn default_final_top_k() -> usize {
+    5
+}
+fn default_topology_boost() -> f32 {
+    0.1
+}
+
+impl Default for GraphRetrievalConfig {
+    fn default() -> Self {
+        Self {
+            vector_top_k: default_vector_top_k(),
+            score_cutoff: default_score_cutoff(),
+            graph_hops: default_graph_hops(),
+            final_top_k: default_final_top_k(),
+            topology_boost: default_topology_boost(),
+        }
+    }
+}
+
+/// AND/OR Planner configuration (`[graph.planner]`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
+#[prefix = "graph.planner"]
+pub struct GraphPlannerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// Maximum tree depth for AND/OR planning.
+    #[serde(default = "default_planner_max_depth")]
+    pub max_depth: usize,
+
+    /// Maximum retries per action node.
+    #[serde(default = "default_planner_max_retries")]
+    pub max_retries: usize,
+
+    /// Persist tree state to SQLite for crash recovery.
+    #[serde(default = "default_true")]
+    pub checkpoint_enabled: bool,
+
+    /// Checkpoint interval in seconds.
+    #[serde(default = "default_checkpoint_interval")]
+    pub checkpoint_interval_secs: u64,
+
+    /// Export format: "json" or "dot" (Graphviz).
+    #[serde(default = "default_export_format")]
+    pub export_format: String,
+
+    /// Export tree on completion.
+    #[serde(default)]
+    pub export_on_complete: bool,
+
+    /// Auto-trigger settings for complexity analysis.
+    #[serde(default)]
+    #[nested]
+    pub auto_trigger: PlannerAutoTriggerConfig,
+}
+
+fn default_planner_max_depth() -> usize {
+    10
+}
+fn default_planner_max_retries() -> usize {
+    3
+}
+fn default_checkpoint_interval() -> u64 {
+    30
+}
+fn default_export_format() -> String {
+    "json".into()
+}
+
+impl Default for GraphPlannerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_depth: default_planner_max_depth(),
+            max_retries: default_planner_max_retries(),
+            checkpoint_enabled: true,
+            checkpoint_interval_secs: default_checkpoint_interval(),
+            export_format: default_export_format(),
+            export_on_complete: false,
+            auto_trigger: PlannerAutoTriggerConfig::default(),
+        }
+    }
+}
+
+/// Planner auto-trigger configuration (`[graph.planner.auto_trigger]`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
+#[prefix = "graph.planner.auto_trigger"]
+pub struct PlannerAutoTriggerConfig {
+    /// Enable automatic planner invocation for complex tasks.
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// Complexity score threshold for "Suggested" (0.0-1.0).
+    #[serde(default = "default_suggested_threshold")]
+    pub suggested_threshold: f32,
+
+    /// Complexity score threshold for "Required" (0.0-1.0).
+    #[serde(default = "default_required_threshold")]
+    pub required_threshold: f32,
+
+    /// Ask user confirmation when recommendation is "Suggested".
+    #[serde(default = "default_true")]
+    pub confirm_suggested: bool,
+
+    /// Auto-invoke planner when recommendation is "Required".
+    #[serde(default = "default_true")]
+    pub auto_invoke_required: bool,
+}
+
+fn default_suggested_threshold() -> f32 {
+    0.3
+}
+fn default_required_threshold() -> f32 {
+    0.6
+}
+
+impl Default for PlannerAutoTriggerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            suggested_threshold: default_suggested_threshold(),
+            required_threshold: default_required_threshold(),
+            confirm_suggested: true,
+            auto_invoke_required: true,
+        }
+    }
+}
+
+/// Background tasks configuration (`[graph.tasks]`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
+#[prefix = "graph.tasks"]
+pub struct GraphTasksConfig {
+    /// Enable Louvain community clustering.
+    #[serde(default)]
+    pub clustering_enabled: bool,
+
+    /// Cron expression for clustering (default: weekly Sunday 3am).
+    #[serde(default = "default_clustering_cron")]
+    pub clustering_cron: String,
+
+    /// Enable session distillation ("dreaming").
+    #[serde(default)]
+    pub distillation_enabled: bool,
+
+    /// Delay before distilling a session (seconds).
+    #[serde(default = "default_distillation_delay")]
+    pub distillation_delay_secs: u64,
+}
+
+fn default_clustering_cron() -> String {
+    "0 3 * * 0".into()
+}
+fn default_distillation_delay() -> u64 {
+    300
+}
+
+impl Default for GraphTasksConfig {
+    fn default() -> Self {
+        Self {
+            clustering_enabled: false,
+            clustering_cron: default_clustering_cron(),
+            distillation_enabled: false,
+            distillation_delay_secs: default_distillation_delay(),
         }
     }
 }
@@ -9069,6 +9398,7 @@ impl Default for Config {
             opencode_cli: OpenCodeCliConfig::default(),
             sop: SopConfig::default(),
             shell_tool: ShellToolConfig::default(),
+            graph: GraphConfig::default(),
         }
     }
 }
@@ -10986,6 +11316,7 @@ impl_enum_prop_kind!(
     OtpMethod,
     SandboxBackend,
     AutonomyLevel,
+    MergeStrategy,
 );
 
 #[cfg(test)]
@@ -11561,6 +11892,7 @@ auto_save = true
             opencode_cli: OpenCodeCliConfig::default(),
             sop: SopConfig::default(),
             shell_tool: ShellToolConfig::default(),
+            graph: GraphConfig::default(),
         };
 
         let toml_str = toml::to_string_pretty(&config).unwrap();
@@ -12091,6 +12423,7 @@ default_temperature = 0.7
             opencode_cli: OpenCodeCliConfig::default(),
             sop: SopConfig::default(),
             shell_tool: ShellToolConfig::default(),
+            graph: GraphConfig::default(),
         };
 
         config.save().await.unwrap();
@@ -16766,5 +17099,194 @@ allowed_users = ["@u:m"]
             config.channels_config.matrix.as_ref().unwrap().enabled,
             "backfill should activate channel even when config has comments"
         );
+    }
+
+    // ── Graph Config Tests ───────────────────────────────────────
+
+    #[test]
+    async fn graph_config_default_is_disabled() {
+        let cfg = GraphConfig::default();
+        assert!(!cfg.enabled);
+        assert!(cfg.knowledge.enabled);
+        assert!(!cfg.planner.enabled);
+        assert!(!cfg.tasks.clustering_enabled);
+        assert!(!cfg.tasks.distillation_enabled);
+    }
+
+    #[test]
+    async fn graph_knowledge_config_defaults() {
+        let cfg = GraphKnowledgeConfig::default();
+        assert!(cfg.enabled);
+        assert_eq!(cfg.schema, "open");
+        assert!(cfg.resolution.enabled);
+        assert!((cfg.resolution.similarity_threshold - 0.85).abs() < 0.001);
+        assert_eq!(cfg.resolution.strategy, MergeStrategy::Update);
+    }
+
+    #[test]
+    async fn graph_retrieval_config_defaults() {
+        let cfg = GraphRetrievalConfig::default();
+        assert_eq!(cfg.vector_top_k, 50);
+        assert!((cfg.score_cutoff - 0.6).abs() < 0.001);
+        assert_eq!(cfg.graph_hops, 2);
+        assert_eq!(cfg.final_top_k, 5);
+        assert!((cfg.topology_boost - 0.1).abs() < 0.001);
+    }
+
+    #[test]
+    async fn graph_planner_config_defaults() {
+        let cfg = GraphPlannerConfig::default();
+        assert!(!cfg.enabled);
+        assert_eq!(cfg.max_depth, 10);
+        assert_eq!(cfg.max_retries, 3);
+        assert!(cfg.checkpoint_enabled);
+        assert_eq!(cfg.checkpoint_interval_secs, 30);
+        assert_eq!(cfg.export_format, "json");
+        assert!(!cfg.export_on_complete);
+        assert!(!cfg.auto_trigger.enabled);
+    }
+
+    #[test]
+    async fn planner_auto_trigger_config_defaults() {
+        let cfg = PlannerAutoTriggerConfig::default();
+        assert!(!cfg.enabled);
+        assert!((cfg.suggested_threshold - 0.3).abs() < 0.001);
+        assert!((cfg.required_threshold - 0.6).abs() < 0.001);
+        assert!(cfg.confirm_suggested);
+        assert!(cfg.auto_invoke_required);
+    }
+
+    #[test]
+    async fn graph_tasks_config_defaults() {
+        let cfg = GraphTasksConfig::default();
+        assert!(!cfg.clustering_enabled);
+        assert_eq!(cfg.clustering_cron, "0 3 * * 0");
+        assert!(!cfg.distillation_enabled);
+        assert_eq!(cfg.distillation_delay_secs, 300);
+    }
+
+    #[test]
+    async fn merge_strategy_serialization() {
+        assert_eq!(
+            serde_json::to_string(&MergeStrategy::Update).unwrap(),
+            "\"update\""
+        );
+        assert_eq!(
+            serde_json::to_string(&MergeStrategy::Skip).unwrap(),
+            "\"skip\""
+        );
+        assert_eq!(
+            serde_json::to_string(&MergeStrategy::CreateNew).unwrap(),
+            "\"create_new\""
+        );
+    }
+
+    #[test]
+    async fn merge_strategy_deserialization() {
+        assert_eq!(
+            serde_json::from_str::<MergeStrategy>("\"update\"").unwrap(),
+            MergeStrategy::Update
+        );
+        assert_eq!(
+            serde_json::from_str::<MergeStrategy>("\"skip\"").unwrap(),
+            MergeStrategy::Skip
+        );
+        assert_eq!(
+            serde_json::from_str::<MergeStrategy>("\"create_new\"").unwrap(),
+            MergeStrategy::CreateNew
+        );
+    }
+
+    #[test]
+    async fn graph_config_toml_parsing() {
+        let toml = r#"
+[graph]
+enabled = true
+
+[graph.knowledge]
+enabled = true
+schema = "open"
+
+[graph.knowledge.resolution]
+enabled = true
+similarity_threshold = 0.9
+strategy = "skip"
+
+[graph.knowledge.retrieval]
+vector_top_k = 100
+score_cutoff = 0.7
+graph_hops = 3
+final_top_k = 10
+topology_boost = 0.2
+
+[graph.planner]
+enabled = true
+max_depth = 15
+max_retries = 5
+checkpoint_enabled = false
+checkpoint_interval_secs = 60
+export_format = "dot"
+export_on_complete = true
+
+[graph.planner.auto_trigger]
+enabled = true
+suggested_threshold = 0.4
+required_threshold = 0.7
+confirm_suggested = false
+auto_invoke_required = false
+
+[graph.tasks]
+clustering_enabled = true
+clustering_cron = "0 4 * * 1"
+distillation_enabled = true
+distillation_delay_secs = 600
+"#;
+        let config: Config = parse_test_config(toml);
+        
+        assert!(config.graph.enabled);
+        
+        // Knowledge config
+        assert!(config.graph.knowledge.enabled);
+        assert_eq!(config.graph.knowledge.schema, "open");
+        assert!(config.graph.knowledge.resolution.enabled);
+        assert!((config.graph.knowledge.resolution.similarity_threshold - 0.9).abs() < 0.001);
+        assert_eq!(config.graph.knowledge.resolution.strategy, MergeStrategy::Skip);
+        
+        // Retrieval config
+        assert_eq!(config.graph.knowledge.retrieval.vector_top_k, 100);
+        assert!((config.graph.knowledge.retrieval.score_cutoff - 0.7).abs() < 0.001);
+        assert_eq!(config.graph.knowledge.retrieval.graph_hops, 3);
+        assert_eq!(config.graph.knowledge.retrieval.final_top_k, 10);
+        assert!((config.graph.knowledge.retrieval.topology_boost - 0.2).abs() < 0.001);
+        
+        // Planner config
+        assert!(config.graph.planner.enabled);
+        assert_eq!(config.graph.planner.max_depth, 15);
+        assert_eq!(config.graph.planner.max_retries, 5);
+        assert!(!config.graph.planner.checkpoint_enabled);
+        assert_eq!(config.graph.planner.checkpoint_interval_secs, 60);
+        assert_eq!(config.graph.planner.export_format, "dot");
+        assert!(config.graph.planner.export_on_complete);
+        
+        // Auto-trigger config
+        assert!(config.graph.planner.auto_trigger.enabled);
+        assert!((config.graph.planner.auto_trigger.suggested_threshold - 0.4).abs() < 0.001);
+        assert!((config.graph.planner.auto_trigger.required_threshold - 0.7).abs() < 0.001);
+        assert!(!config.graph.planner.auto_trigger.confirm_suggested);
+        assert!(!config.graph.planner.auto_trigger.auto_invoke_required);
+        
+        // Tasks config
+        assert!(config.graph.tasks.clustering_enabled);
+        assert_eq!(config.graph.tasks.clustering_cron, "0 4 * * 1");
+        assert!(config.graph.tasks.distillation_enabled);
+        assert_eq!(config.graph.tasks.distillation_delay_secs, 600);
+    }
+
+    #[test]
+    async fn grafeo_config_default_uses_grpc_url() {
+        let cfg = GrafeoConfig::default();
+        assert!(!cfg.enabled);
+        assert_eq!(cfg.url, "grpc://localhost:7688");
+        assert_eq!(cfg.namespace, "default");
     }
 }

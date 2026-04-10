@@ -50,6 +50,7 @@ pub mod cron;
 pub(crate) mod daemon;
 pub(crate) mod doctor;
 pub mod gateway;
+pub mod graph;
 pub mod hands;
 pub(crate) mod hardware;
 pub(crate) mod health;
