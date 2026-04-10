@@ -211,5 +211,49 @@ mod tests {
     fn default_specialist_config() {
         let cfg = SpecialistConfig::default();
         assert_eq!(cfg.max_iterations, 15);
+        assert!((cfg.temperature - 0.3).abs() < 0.01);
+        assert_eq!(cfg.model, "gpt-4o-mini");
+    }
+
+    #[test]
+    fn specialist_result_default() {
+        let result = SpecialistResult::default();
+        assert!(!result.success);
+        assert_eq!(result.created, 0);
+    }
+
+    #[test]
+    fn deduction_specialist_creation() {
+        let config = SpecialistConfig::default();
+        let _specialist = DeductionSpecialist::new(config);
+    }
+
+    #[test]
+    fn induction_specialist_creation() {
+        let config = SpecialistConfig::default();
+        let _specialist = InductionSpecialist::new(config);
+    }
+
+    #[test]
+    fn derivation_result_deserializes() {
+        let json = r#"{"derived": [{"content": "test", "source_ids": ["id1"]}]}"#;
+        let result: DerivationResult = serde_json::from_str(json).unwrap();
+        assert_eq!(result.derived.len(), 1);
+        assert_eq!(result.derived[0].content, "test");
+    }
+
+    #[test]
+    fn derivation_result_empty() {
+        let json = r#"{"derived": []}"#;
+        let result: DerivationResult = serde_json::from_str(json).unwrap();
+        assert!(result.derived.is_empty());
+    }
+
+    #[test]
+    fn derived_obs_without_sources() {
+        let json = r#"{"content": "test"}"#;
+        let obs: DerivedObs = serde_json::from_str(json).unwrap();
+        assert_eq!(obs.content, "test");
+        assert!(obs.source_ids.is_empty());
     }
 }

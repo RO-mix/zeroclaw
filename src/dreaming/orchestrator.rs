@@ -102,4 +102,27 @@ mod tests {
         let cfg = DreamingConfig::default();
         assert!(cfg.surprisal_enabled);
     }
+
+    #[test]
+    fn dreaming_config_custom() {
+        let cfg = DreamingConfig {
+            surprisal_enabled: false,
+            ..Default::default()
+        };
+        assert!(!cfg.surprisal_enabled);
+    }
+
+    #[test]
+    fn dream_result_default() {
+        let result = DreamResult::default();
+        assert!(!result.deduction_success);
+        assert!(!result.induction_success);
+        assert_eq!(result.observations_created, 0);
+    }
+
+    #[test]
+    fn dreaming_cycle_creation() {
+        let config = DreamingConfig::default();
+        let _cycle = DreamingCycle::new(config);
+    }
 }

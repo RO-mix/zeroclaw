@@ -60,7 +60,90 @@ allowed_tools = ["honcho_dream"]
 
 This runs inside the Docker container (Linux) using the standard cron scheduler.
 
-## 5. Future Roadmap
+## 5. Universal AI Stack Components (Phase 4 Complete)
+
+The Universal AI Stack extends the SOTA Hybrid Memory with cognitive capabilities inspired by Honcho and OCF patterns.
+
+### 5.1 Cognitive Memory System
+
+#### Observations (`src/memory/observations.rs`)
+Structured facts extracted from conversations at four levels:
+- **Explicit**: Direct facts from messages ("User said X")
+- **Deductive**: Logical necessities ("If X then Y")
+- **Inductive**: Patterns across observations ("User tends to...")
+- **Contradiction**: Conflicting statements detected
+
+#### Peer Cards (`src/memory/peer_card.rs`)
+Compact profile facts (max 40) for quick context injection into LLM prompts.
+
+#### Deriver Agent (`src/agent/deriver.rs`)
+Extracts observations from messages asynchronously, updating peer cards.
+
+### 5.2 Dreaming System (`src/dreaming/`)
+
+Background consolidation cycle that runs during idle time:
+
+1. **Surprisal Sampling** (`surprisal.rs`): Uses k-NN over embeddings to find anomalous observations
+2. **Deduction Specialist** (`specialists.rs`): Derives logical necessities from explicit facts
+3. **Induction Specialist** (`specialists.rs`): Finds patterns across all observations
+4. **Orchestrator** (`orchestrator.rs`): Coordinates the full cycle
+
+### 5.3 Knowledge Broker (`src/memory/librarian.rs`)
+
+Unified interface for Graph + Vector + Lexical backends with:
+- RRF (Reciprocal Rank Fusion) merge
+- Graceful degradation when backends fail
+- Intent-based routing
+
+### 5.4 Intent Router (`src/agent/router.rs`)
+
+Classifies queries into 6 types:
+- **DirectAnswer**: Simple dialog, no retrieval
+- **Factual**: Semantic search (Qdrant)
+- **Reasoning**: Graph analytics (k-hop)
+- **GlobalReasoning**: Community summaries (Louvain)
+- **WorkflowExecution**: Multi-step planner + tools
+- **MemoryRecall**: Peer Card + Observations
+
+### 5.5 Self-Improvement
+
+#### Repair Manager (`src/agent/repair.rs`)
+Queries Librarian for similar past errors and generates alternative approaches.
+
+#### Entity Resolution (`src/graph/knowledge/resolution.rs`)
+- Similarity-based entity matching
+- Batch deduplication with merge strategies
+- Relation transfer during merge
+
+### 5.6 CLI Commands
+
+```bash
+# Graph operations
+zeroclaw graph stats                    # Show node/relation counts
+zeroclaw graph dedupe --type Person     # Deduplicate Person entities
+zeroclaw graph dedupe --all --dry-run   # Preview all duplicates
+zeroclaw graph dream --iterations 3     # Run dreaming cycle
+zeroclaw graph explain <entity-id>      # Explain entity relationships
+
+# Memory operations
+zeroclaw memory observations --peer-id user-1
+```
+
+### 5.7 Observability
+
+#### Structured JSON Logging (`src/observability/json_log.rs`)
+Machine-parseable log events for agent self-debugging:
+```rust
+log_retrieval(query, results_count, duration_ms);
+log_tool_call(tool_name, success, duration_ms);
+log_llm_call(model, input_tokens, output_tokens, duration_ms);
+log_dreaming(phase, observations_created, duration_ms);
+```
+
+#### VCR Pattern (`src/observability/vcr.rs`)
+Record LLM responses to fixtures for deterministic offline testing.
+
+## 6. Future Roadmap
 
 ### Streaming Support for honcho_chat
 **Status:** Not implemented  
@@ -71,3 +154,8 @@ This runs inside the Docker container (Linux) using the standard cron scheduler.
 **Status:** Partially implemented (via cron)  
 **Priority:** Low  
 **Description:** Consider adding a dedicated `[memory.honcho] dream_schedule` config option for simpler setup.
+
+### LLM-as-Judge Benchmarks
+**Status:** Not implemented  
+**Priority:** Medium  
+**Description:** Add Faithfulness, Relevance, Precision metrics for regression detection in CI.

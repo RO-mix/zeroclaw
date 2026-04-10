@@ -112,11 +112,115 @@ impl SurprisalSampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::observations::ObservationLevel;
 
     #[test]
     fn default_config() {
         let cfg = SurprisalConfig::default();
         assert_eq!(cfg.k, 10);
         assert!((cfg.top_percent - 0.2).abs() < 0.01);
+    }
+
+    #[test]
+    fn cosine_similarity_identical() {
+        let a = vec![1.0, 0.0, 0.0];
+        let b = vec![1.0, 0.0, 0.0];
+        assert!((cosine_similarity(&a, &b) - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn cosine_similarity_orthogonal() {
+        let a = vec![1.0, 0.0, 0.0];
+        let b = vec![0.0, 1.0, 0.0];
+        assert!(cosine_similarity(&a, &b).abs() < 0.001);
+    }
+
+    #[test]
+    fn cosine_similarity_opposite() {
+        // Note: cosine_similarity clamps to [0, 1] for embedding use
+        let a = vec![1.0, 0.0, 0.0];
+        let b = vec![-1.0, 0.0, 0.0];
+        assert!(cosine_similarity(&a, &b).abs() < 0.001);
+    }
+
+    #[test]
+    fn cosine_similarity_empty() {
+        let a: Vec<f32> = vec![];
+        let b: Vec<f32> = vec![];
+        assert!(cosine_similarity(&a, &b).abs() < 0.001);
+    }
+
+    #[test]
+    fn surprisal_score_creation() {
+        let obs = Observation {
+            id: "test-1".into(),
+            peer_id: "peer-1".into(),
+            content: "Test observation".into(),
+            level: ObservationLevel::Explicit,
+            source_message_ids: vec![],
+            embedding: Some(vec![0.1, 0.2, 0.3]),
+            created_at: chrono::Utc::now(),
+        };
+
+        let score = SurprisalScore {
+            observation: obs.clone(),
+            surprisal: 0.5,
+        };
+
+        assert_eq!(score.observation.id, "test-1");
+        assert!((score.surprisal - 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn sampler_creation() {
+        let config = SurprisalConfig {
+            k: 5,
+            top_percent: 0.1,
+        };
+        let sampler = SurprisalSampler::new(config.clone());
+        assert_eq!(sampler.config.k, 5);
+    }
+
+    #[test]
+    fn compute_surprisal_no_neighbors() {
+        let config = SurprisalConfig::default();
+        let sampler = SurprisalSampler::new(config);
+
+        let emb = vec![0.1, 0.2, 0.3];
+        let all: Vec<Observation> = vec![];
+
+        let surprisal = sampler.compute_surprisal(&emb, &all);
+        assert!(surprisal.abs() < 0.001);
+    }
+
+    #[test]
+    fn compute_surprisal_with_neighbors() {
+        let config = SurprisalConfig { k: 2, top_percent: 0.5 };
+        let sampler = SurprisalSampler::new(config);
+
+        let emb = vec![1.0, 0.0, 0.0];
+        let all = vec![
+            Observation {
+                id: "1".into(),
+                peer_id: "p".into(),
+                content: "".into(),
+                level: ObservationLevel::Explicit,
+                source_message_ids: vec![],
+                embedding: Some(vec![0.9, 0.1, 0.0]),
+                created_at: chrono::Utc::now(),
+            },
+            Observation {
+                id: "2".into(),
+                peer_id: "p".into(),
+                content: "".into(),
+                level: ObservationLevel::Explicit,
+                source_message_ids: vec![],
+                embedding: Some(vec![0.0, 1.0, 0.0]),
+                created_at: chrono::Utc::now(),
+            },
+        ];
+
+        let surprisal = sampler.compute_surprisal(&emb, &all);
+        assert!(surprisal > 0.0);
     }
 }

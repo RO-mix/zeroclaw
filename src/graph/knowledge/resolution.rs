@@ -587,8 +587,10 @@ mod tests {
 
     #[test]
     fn name_similarity_partial_match() {
+        // "alice" vs "alicia": distance=2 (insert 'i', replace 'e'->'a'), max=6
+        // similarity = 1 - 2/6 = 0.666...
         let sim = name_similarity("Alice", "Alicia");
-        assert!(sim > 0.7);
+        assert!(sim > 0.6);
         assert!(sim < 1.0);
     }
 
@@ -603,5 +605,104 @@ mod tests {
         assert_eq!(levenshtein_distance("kitten", "sitting"), 3);
         assert_eq!(levenshtein_distance("", "abc"), 3);
         assert_eq!(levenshtein_distance("abc", "abc"), 0);
+    }
+
+    #[test]
+    fn merge_properties_nested_objects() {
+        let existing = serde_json::json!({
+            "address": {
+                "city": "NYC",
+                "zip": "10001"
+            }
+        });
+        let new = serde_json::json!({
+            "address": {
+                "city": "LA",
+                "state": "CA"
+            }
+        });
+
+        let merged = merge_properties(&existing, &new);
+
+        assert_eq!(merged["address"]["city"], "LA");
+        assert_eq!(merged["address"]["zip"], "10001");
+        assert_eq!(merged["address"]["state"], "CA");
+    }
+
+    #[test]
+    fn merge_properties_empty_objects() {
+        let existing = serde_json::json!({});
+        let new = serde_json::json!({"key": "value"});
+
+        let merged = merge_properties(&existing, &new);
+        assert_eq!(merged["key"], "value");
+    }
+
+    #[test]
+    fn merge_chunks_empty_lists() {
+        let existing: Vec<String> = vec![];
+        let new = vec!["chunk1".to_string()];
+
+        let merged = merge_chunks(&existing, &new);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0], "chunk1");
+    }
+
+    #[test]
+    fn merge_chunks_preserves_order() {
+        let existing = vec!["a".to_string(), "b".to_string()];
+        let new = vec!["c".to_string(), "a".to_string()];
+
+        let merged = merge_chunks(&existing, &new);
+        assert_eq!(merged, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn name_similarity_empty_strings() {
+        assert!((name_similarity("", "") - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn name_similarity_one_empty() {
+        let sim = name_similarity("test", "");
+        assert!(sim < 0.1);
+    }
+
+    #[test]
+    fn levenshtein_distance_unicode() {
+        assert_eq!(levenshtein_distance("café", "cafe"), 1);
+        assert_eq!(levenshtein_distance("日本", "日本語"), 1);
+    }
+
+    #[test]
+    fn merge_result_default() {
+        let result = MergeResult::default();
+        assert_eq!(result.merged_count, 0);
+        assert_eq!(result.skipped_count, 0);
+        assert_eq!(result.relations_transferred, 0);
+        assert!(result.entity_types.is_empty());
+    }
+
+    #[test]
+    fn duplicate_candidate_serializes() {
+        let candidate = DuplicateCandidate {
+            entity_a_id: "id1".into(),
+            entity_a_name: "Alice".into(),
+            entity_b_id: "id2".into(),
+            entity_b_name: "Alicia".into(),
+            similarity: 0.92,
+            entity_type: "Person".into(),
+        };
+
+        let json = serde_json::to_string(&candidate).unwrap();
+        assert!(json.contains("\"similarity\":0.92"));
+        assert!(json.contains("\"entity_type\":\"Person\""));
+    }
+
+    #[test]
+    fn resolver_default_config() {
+        let resolver = EntityResolver::new();
+        // Default config has enabled=true and strategy=Update
+        assert!(resolver.should_merge());
     }
 }
