@@ -225,8 +225,10 @@ async fn check_gateway_health(config: &crate::config::Config) -> CheckResult {
 }
 
 async fn check_memory_roundtrip(config: &crate::config::Config) -> CheckResult {
-    let mem = match crate::memory::create_memory(
+    let mem = match crate::memory::create_memory_with_storage_and_routes(
         &config.memory,
+        &config.embedding_routes,
+        Some(&config.storage.provider.config),
         &config.workspace_dir,
         config.api_key.as_deref(),
     ) {

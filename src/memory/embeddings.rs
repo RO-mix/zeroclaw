@@ -77,9 +77,7 @@ impl OpenAiEmbedding {
             return false;
         };
 
-        let path = url.path().trim_end_matches('/');
-        // OpenAI-style `/v1/embeddings`, or a fully specified single path (e.g. RAG `/api/rag/embed`).
-        path.ends_with("/embeddings") || path.ends_with("/embed")
+        url.path().trim_end_matches('/').ends_with("/embeddings")
     }
 
     fn embeddings_url(&self) -> String {
@@ -156,6 +154,72 @@ impl EmbeddingProvider for OpenAiEmbedding {
     }
 }
 
+// ── HuggingFace Feature Extraction provider ──────────────────
+
+pub struct HuggingFaceEmbedding {
+    api_key: String,
+    model: String,
+    dims: usize,
+}
+
+impl HuggingFaceEmbedding {
+    pub fn new(api_key: &str, model: &str, dims: usize) -> Self {
+        Self {
+            api_key: api_key.to_string(),
+            model: model.to_string(),
+            dims,
+        }
+    }
+
+    fn http_client(&self) -> reqwest::Client {
+        crate::config::build_runtime_proxy_client("memory.embeddings")
+    }
+
+    fn endpoint_url(&self) -> String {
+        format!(
+            "https://router.huggingface.co/hf-inference/models/{}/pipeline/feature-extraction",
+            self.model
+        )
+    }
+}
+
+#[async_trait]
+impl EmbeddingProvider for HuggingFaceEmbedding {
+    fn name(&self) -> &str {
+        "huggingface"
+    }
+
+    fn dimensions(&self) -> usize {
+        self.dims
+    }
+
+    async fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let body = serde_json::json!({ "inputs": texts });
+
+        let resp = self
+            .http_client()
+            .post(self.endpoint_url())
+            .header("Authorization", format!("Bearer {}", self.api_key))
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send()
+            .await?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            anyhow::bail!("HuggingFace API error {status}: {text}");
+        }
+
+        let embeddings: Vec<Vec<f32>> = resp.json().await?;
+        Ok(embeddings)
+    }
+}
+
 // ── Factory ──────────────────────────────────────────────────
 
 pub fn create_embedding_provider(
@@ -182,6 +246,10 @@ pub fn create_embedding_provider(
                 model,
                 dims,
             ))
+        }
+        "huggingface" => {
+            let key = api_key.unwrap_or("");
+            Box::new(HuggingFaceEmbedding::new(key, model, dims))
         }
         name if name.starts_with("custom:") => {
             let base_url = name.strip_prefix("custom:").unwrap_or("");
@@ -356,5 +424,45 @@ mod tests {
             p.embeddings_url(),
             "https://my-api.example.com/api/v2/embeddings"
         );
+    }
+
+    // ── HuggingFace provider tests ────────────────────────────────
+
+    #[test]
+    fn factory_huggingface() {
+        let p = create_embedding_provider(
+            "huggingface",
+            Some("hf_test"),
+            "sentence-transformers/all-MiniLM-L6-v2",
+            384,
+        );
+        assert_eq!(p.name(), "huggingface");
+        assert_eq!(p.dimensions(), 384);
+    }
+
+    #[test]
+    fn huggingface_endpoint_url() {
+        let p = HuggingFaceEmbedding::new(
+            "hf_test",
+            "sentence-transformers/all-MiniLM-L6-v2",
+            384,
+        );
+        assert_eq!(
+            p.endpoint_url(),
+            "https://router.huggingface.co/hf-inference/models/sentence-transformers/all-MiniLM-L6-v2/pipeline/feature-extraction"
+        );
+    }
+
+    #[test]
+    fn huggingface_dimensions() {
+        let p = HuggingFaceEmbedding::new("key", "model", 768);
+        assert_eq!(p.dimensions(), 768);
+    }
+
+    #[tokio::test]
+    async fn huggingface_embed_empty_batch() {
+        let p = HuggingFaceEmbedding::new("key", "model", 384);
+        let result = p.embed(&[]).await.unwrap();
+        assert!(result.is_empty());
     }
 }

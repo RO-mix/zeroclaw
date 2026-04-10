@@ -284,8 +284,10 @@ async fn run_agent_job(
     // Recall relevant memories so cron jobs have context awareness.
     // Exclude `Conversation` memories to prevent chat context from
     // leaking into scheduled executions (see #5415).
-    let memory_context = match crate::memory::create_memory(
+    let memory_context = match crate::memory::create_memory_with_storage_and_routes(
         &config.memory,
+        &config.embedding_routes,
+        Some(&config.storage.provider.config),
         &config.workspace_dir,
         config.api_key.as_deref(),
     ) {

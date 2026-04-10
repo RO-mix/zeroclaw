@@ -426,8 +426,10 @@ async fn run_heartbeat_worker(config: Config) -> Result<()> {
 
         // Create memory once per tick for recall + consolidation.
         let heartbeat_memory: Option<Box<dyn crate::memory::Memory>> =
-            crate::memory::create_memory(
+            crate::memory::create_memory_with_storage_and_routes(
                 &config.memory,
+                &config.embedding_routes,
+                Some(&config.storage.provider.config),
                 &config.workspace_dir,
                 config.api_key.as_deref(),
             )
