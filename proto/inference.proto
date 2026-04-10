@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package inference;
+
+service InferenceHub {
+  rpc Embed (EmbedRequest) returns (EmbedResponse);
+  rpc Rerank (RerankRequest) returns (RerankResponse);
+  rpc ProcessDocumentStream (stream DocumentUploadChunk) returns (stream DocumentResultChunk);
+  rpc Unload (UnloadRequest) returns (UnloadResponse);
+  rpc Health (HealthRequest) returns (HealthResponse);
+}
+
+message EmbedRequest {
+  repeated string texts = 1;
+  string model = 2;
+  string device = 3;
+  optional bool normalize = 4;
+}
+
+message EmbedResponse {
+  message Embedding {
+    int32 index = 1;
+    repeated float vector = 2;
+  }
+  repeated Embedding embeddings = 1;
+  string model = 2;
+}
+
+message RerankRequest {
+  string query = 1;
+  repeated string documents = 2;
+  string model = 3;
+  string device = 4;
+  optional int32 top_n = 5;
+}
+
+message RerankResponse {
+  message Result {
+    int32 index = 1;
+    float relevance_score = 2;
+    string document_text = 3;
+  }
+  repeated Result results = 1;
+  string model = 2;
+}
+
+message DocumentUploadChunk {
+  bytes content = 1;
+  string file_name = 2;
+  string options_json = 3;
+}
+
+message DocumentResultChunk {
+  string job_id = 1;
+  string status = 2;
+  float progress = 3;
+  
+  message Chunk {
+    string text = 1;
+    map<string, string> metadata = 2;
+    repeated float embedding = 3;
+  }
+  repeated Chunk chunks = 4;
+  
+  string title = 5;
+  string markdown = 6; // Теперь это обычная строка, всегда есть
+  string error_message = 7;
+}
+
+message UnloadRequest { string target = 1; }
+message UnloadResponse { string status = 1; }
+message HealthRequest {}
+message HealthResponse {
+  string status = 1;
+  map<string, bool> models_loaded = 2;
+}

@@ -8,7 +8,11 @@ use tracing::{debug, info};
 use crate::graph::client::GrafeoClient;
 use crate::graph::error::{GraphError, GraphResult};
 
-use super::{EntityTypeDef, GraphSchema, OpenSchema, PlannerSchema, RelationTypeDef};
+use super::{
+    DomainSchema, DomainSchemaWrapper, EntityTypeDef, GraphSchema, OpenSchema, PlannerSchema,
+    RelationTypeDef,
+};
+use std::path::Path;
 
 /// Manages graph schemas and provides validation.
 pub struct SchemaManager {
@@ -54,6 +58,42 @@ impl SchemaManager {
         let name = schema.name().to_string();
         debug!(schema = %name, "Registering schema");
         self.schemas.insert(name, schema);
+    }
+
+    /// Register a domain schema from a YAML file.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - Path to the YAML schema file
+    ///
+    /// # Returns
+    ///
+    /// The schema ID if successful.
+    pub fn register_yaml(&mut self, path: &Path) -> GraphResult<String> {
+        let domain_schema = DomainSchema::from_yaml_file(path)?;
+        let schema_id = domain_schema.id.clone();
+        let wrapper = DomainSchemaWrapper::new(domain_schema);
+        self.register(Arc::new(wrapper));
+        info!(schema = %schema_id, path = %path.display(), "Registered domain schema from YAML");
+        Ok(schema_id)
+    }
+
+    /// Register a domain schema from a YAML string.
+    ///
+    /// # Arguments
+    ///
+    /// * `yaml` - YAML content as string
+    ///
+    /// # Returns
+    ///
+    /// The schema ID if successful.
+    pub fn register_yaml_str(&mut self, yaml: &str) -> GraphResult<String> {
+        let domain_schema = DomainSchema::from_yaml(yaml)?;
+        let schema_id = domain_schema.id.clone();
+        let wrapper = DomainSchemaWrapper::new(domain_schema);
+        self.register(Arc::new(wrapper));
+        info!(schema = %schema_id, "Registered domain schema from YAML string");
+        Ok(schema_id)
     }
 
     /// Get a schema by name.
@@ -202,5 +242,60 @@ mod tests {
         let type_names: Vec<_> = types.iter().map(|t| t.name.as_str()).collect();
         assert!(type_names.contains(&"Entity")); // From OpenSchema
         assert!(type_names.contains(&"Task")); // From PlannerSchema
+    }
+
+    #[test]
+    fn register_yaml_str() {
+        let mut manager = SchemaManager::new("open").unwrap();
+
+        let yaml = r#"
+id: test_schema
+name: Test Schema
+version: "1.0.0"
+entity_types:
+  - name: TestEntity
+    description: "A test entity"
+    required_properties:
+      - name: name
+        prop_type: string
+relation_types:
+  - name: TEST_REL
+    source_types: [TestEntity]
+    target_types: [TestEntity]
+"#;
+
+        let schema_id = manager.register_yaml_str(yaml).unwrap();
+        assert_eq!(schema_id, "test_schema");
+        assert!(manager.get("test_schema").is_some());
+
+        let schema = manager.get("test_schema").unwrap();
+        assert_eq!(schema.entity_types().len(), 1);
+        assert_eq!(schema.relation_types().len(), 1);
+    }
+
+    #[test]
+    fn validate_with_domain_schema() {
+        let mut manager = SchemaManager::new("open").unwrap();
+
+        let yaml = r#"
+id: custom
+name: Custom Schema
+version: "1.0.0"
+entity_types:
+  - name: Widget
+    required_properties:
+      - name: serial
+        prop_type: string
+"#;
+
+        manager.register_yaml_str(yaml).unwrap();
+
+        // Valid entity
+        let props = serde_json::json!({ "serial": "W-12345" });
+        assert!(manager.validate_entity("custom", "Widget", &props).is_ok());
+
+        // Missing required property
+        let props = serde_json::json!({});
+        assert!(manager.validate_entity("custom", "Widget", &props).is_err());
     }
 }

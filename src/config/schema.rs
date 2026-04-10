@@ -5282,6 +5282,58 @@ pub struct MemoryConfig {
     #[serde(default)]
     #[nested]
     pub honcho: HonchoConfig,
+    /// Configuration for project-centric memory backend.
+    #[serde(default)]
+    #[nested]
+    pub project: ProjectMemoryConfig,
+}
+
+/// Configuration for project-centric memory backend (`[memory.project]`).
+///
+/// Enables multi-tenant data isolation with subgraphs and pluggable domain schemas.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
+#[prefix = "memory.project"]
+pub struct ProjectMemoryConfig {
+    /// Enable project-centric memory backend.
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// Active project ID for this session.
+    #[serde(default)]
+    pub active_project: Option<String>,
+
+    /// User ID for namespace isolation.
+    #[serde(default)]
+    pub user_id: Option<String>,
+
+    /// Default schema for new projects (e.g., "open", "court_v1").
+    #[serde(default = "default_project_schema")]
+    pub default_schema: String,
+
+    /// Path to project storage directory.
+    #[serde(default)]
+    pub storage_path: Option<std::path::PathBuf>,
+
+    /// Enable offline mode (JSON graph fallback when Grafeo unavailable).
+    #[serde(default = "default_true")]
+    pub offline_fallback: bool,
+}
+
+fn default_project_schema() -> String {
+    "open".into()
+}
+
+impl Default for ProjectMemoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            active_project: None,
+            user_id: None,
+            default_schema: default_project_schema(),
+            storage_path: None,
+            offline_fallback: true,
+        }
+    }
 }
 
 /// Configuration for Grafeo graph database backend (`[memory.grafeo]`).
@@ -5653,9 +5705,7 @@ impl crate::graph::config_traits::GraphConfigProvider for GraphConfig {
                 enabled: self.knowledge.resolution.enabled,
                 similarity_threshold: self.knowledge.resolution.similarity_threshold,
                 strategy: match self.knowledge.resolution.strategy {
-                    MergeStrategy::Update => {
-                        crate::graph::config_traits::MergeStrategyView::Update
-                    }
+                    MergeStrategy::Update => crate::graph::config_traits::MergeStrategyView::Update,
                     MergeStrategy::Skip => crate::graph::config_traits::MergeStrategyView::Skip,
                     MergeStrategy::CreateNew => {
                         crate::graph::config_traits::MergeStrategyView::CreateNew
@@ -5836,6 +5886,7 @@ impl Default for MemoryConfig {
             qdrant: QdrantConfig::default(),
             grafeo: GrafeoConfig::default(),
             honcho: HonchoConfig::default(),
+            project: ProjectMemoryConfig::default(),
         }
     }
 }
@@ -17318,23 +17369,26 @@ distillation_enabled = true
 distillation_delay_secs = 600
 "#;
         let config: Config = parse_test_config(toml);
-        
+
         assert!(config.graph.enabled);
-        
+
         // Knowledge config
         assert!(config.graph.knowledge.enabled);
         assert_eq!(config.graph.knowledge.schema, "open");
         assert!(config.graph.knowledge.resolution.enabled);
         assert!((config.graph.knowledge.resolution.similarity_threshold - 0.9).abs() < 0.001);
-        assert_eq!(config.graph.knowledge.resolution.strategy, MergeStrategy::Skip);
-        
+        assert_eq!(
+            config.graph.knowledge.resolution.strategy,
+            MergeStrategy::Skip
+        );
+
         // Retrieval config
         assert_eq!(config.graph.knowledge.retrieval.vector_top_k, 100);
         assert!((config.graph.knowledge.retrieval.score_cutoff - 0.7).abs() < 0.001);
         assert_eq!(config.graph.knowledge.retrieval.graph_hops, 3);
         assert_eq!(config.graph.knowledge.retrieval.final_top_k, 10);
         assert!((config.graph.knowledge.retrieval.topology_boost - 0.2).abs() < 0.001);
-        
+
         // Planner config
         assert!(config.graph.planner.enabled);
         assert_eq!(config.graph.planner.max_depth, 15);
@@ -17343,14 +17397,14 @@ distillation_delay_secs = 600
         assert_eq!(config.graph.planner.checkpoint_interval_secs, 60);
         assert_eq!(config.graph.planner.export_format, "dot");
         assert!(config.graph.planner.export_on_complete);
-        
+
         // Auto-trigger config
         assert!(config.graph.planner.auto_trigger.enabled);
         assert!((config.graph.planner.auto_trigger.suggested_threshold - 0.4).abs() < 0.001);
         assert!((config.graph.planner.auto_trigger.required_threshold - 0.7).abs() < 0.001);
         assert!(!config.graph.planner.auto_trigger.confirm_suggested);
         assert!(!config.graph.planner.auto_trigger.auto_invoke_required);
-        
+
         // Tasks config
         assert!(config.graph.tasks.clustering_enabled);
         assert_eq!(config.graph.tasks.clustering_cron, "0 4 * * 1");

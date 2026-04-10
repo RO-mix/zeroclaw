@@ -58,5 +58,5 @@ pub use error::{GraphError, GraphResult};
 pub use grpc_client::GrpcGrafeoClient;
 pub use health::{GracefulDegradation, HealthMonitor, OfflineQueue, ServiceHealth};
 pub use maintenance::{MaintenanceExecutor, MaintenanceResult, MaintenanceTask};
-pub use metrics::{global_metrics, GraphMetrics, GraphTracing, MetricsSnapshot, OperationTimer};
+pub use metrics::{GraphMetrics, GraphTracing, MetricsSnapshot, OperationTimer, global_metrics};
 pub use runtime::GraphRuntime;

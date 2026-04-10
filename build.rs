@@ -4,6 +4,9 @@ use std::process::Command;
 use std::time::SystemTime;
 
 fn main() {
+    // Compile proto files for ingestion service gRPC client
+    compile_protos();
+
     let dist_dir = Path::new("web/dist");
     let web_dir = Path::new("web");
 
@@ -178,4 +181,40 @@ fn which_npm() -> Result<String, ()> {
             }
         })
         .ok_or(())
+}
+
+/// Compile proto files for ingestion service gRPC client.
+fn compile_protos() {
+    let proto_dir = Path::new("proto");
+    let ingestion_proto = proto_dir.join("ingestion.proto");
+    let inference_proto = proto_dir.join("inference.proto");
+
+    // Only compile if proto files exist
+    if !ingestion_proto.exists() || !inference_proto.exists() {
+        eprintln!("cargo:warning=Proto files not found in proto/, skipping gRPC codegen");
+        return;
+    }
+
+    println!("cargo:rerun-if-changed=proto/ingestion.proto");
+    println!("cargo:rerun-if-changed=proto/inference.proto");
+
+    match tonic_prost_build::configure()
+        .build_server(false)
+        .build_client(true)
+        .compile_protos(
+            &[
+                ingestion_proto.to_str().unwrap(),
+                inference_proto.to_str().unwrap(),
+            ],
+            &[proto_dir.to_str().unwrap()],
+        )
+    {
+        Ok(()) => {
+            eprintln!("cargo:warning=Proto files compiled successfully");
+        }
+        Err(e) => {
+            eprintln!("cargo:warning=Failed to compile proto files: {}", e);
+            eprintln!("cargo:warning=gRPC client will not be available");
+        }
+    }
 }

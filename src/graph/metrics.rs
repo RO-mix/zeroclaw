@@ -3,10 +3,10 @@
 //! Provides Prometheus-compatible metrics and structured logging
 //! for monitoring graph operations.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tracing::{debug, info, span, Level};
+use tracing::{Level, debug, info, span};
 
 /// Graph subsystem metrics collector.
 #[derive(Debug, Default)]
@@ -215,7 +215,9 @@ impl GraphMetrics {
             snap.queries_failed
         ));
 
-        output.push_str("# HELP zeroclaw_graph_query_latency_ms Average query latency in milliseconds\n");
+        output.push_str(
+            "# HELP zeroclaw_graph_query_latency_ms Average query latency in milliseconds\n",
+        );
         output.push_str("# TYPE zeroclaw_graph_query_latency_ms gauge\n");
         output.push_str(&format!(
             "zeroclaw_graph_query_latency_ms {:.2}\n",
@@ -347,13 +349,23 @@ impl GraphTracing {
     /// Create a span for plan execution.
     #[inline]
     pub fn plan_span(plan_id: &str, plan_name: &str) -> tracing::Span {
-        span!(Level::INFO, "graph_plan", plan_id = plan_id, plan_name = plan_name)
+        span!(
+            Level::INFO,
+            "graph_plan",
+            plan_id = plan_id,
+            plan_name = plan_name
+        )
     }
 
     /// Create a span for action execution.
     #[inline]
     pub fn action_span(action_id: &str, tool_name: &str) -> tracing::Span {
-        span!(Level::DEBUG, "graph_action", action_id = action_id, tool_name = tool_name)
+        span!(
+            Level::DEBUG,
+            "graph_action",
+            action_id = action_id,
+            tool_name = tool_name
+        )
     }
 
     /// Log a query execution.

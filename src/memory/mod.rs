@@ -19,6 +19,7 @@ pub mod none;
 pub mod observations;
 pub mod peer_card;
 pub mod policy;
+pub mod project;
 pub mod qdrant;
 pub mod response_cache;
 pub mod retrieval;
@@ -73,10 +74,10 @@ where
             let local = sqlite_builder()?;
             Ok(Box::new(LucidMemory::new(workspace_dir, local)))
         }
-        MemoryBackendKind::SotaHybrid => {
-            // Handled before this fn via sota_hybrid::build_sota_hybrid in
-            // create_memory_with_storage_and_routes where config is available.
-            // Fallback: plain SQLite (e.g. create_memory_for_migration path).
+        MemoryBackendKind::SotaHybrid | MemoryBackendKind::Project => {
+            // Handled before this fn via sota_hybrid::build_sota_hybrid or
+            // project::build_project_memory in create_memory_with_storage_and_routes
+            // where config is available. Fallback: plain SQLite (e.g. migration path).
             Ok(Box::new(sqlite_builder()?))
         }
         MemoryBackendKind::Qdrant | MemoryBackendKind::Markdown => {
@@ -370,6 +371,10 @@ pub fn create_memory_with_storage_and_routes(
     if matches!(backend_kind, MemoryBackendKind::SotaHybrid) {
         let sqlite = build_sqlite_memory(config, workspace_dir, &resolved_embedding)?;
         return sota_hybrid::build_sota_hybrid(sqlite, &config.honcho);
+    }
+
+    if matches!(backend_kind, MemoryBackendKind::Project) {
+        return project::build_project_memory(config, workspace_dir, &resolved_embedding);
     }
 
     create_memory_with_builders(

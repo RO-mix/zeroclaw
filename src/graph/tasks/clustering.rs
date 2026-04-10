@@ -53,11 +53,7 @@ impl GraphClusterer {
         let community_count = communities.len();
         let total_nodes: usize = communities.values().map(|v| v.len()).sum();
 
-        info!(
-            community_count,
-            total_nodes,
-            "Louvain clustering completed"
-        );
+        info!(community_count, total_nodes, "Louvain clustering completed");
 
         Ok(ClusteringResult {
             community_count,

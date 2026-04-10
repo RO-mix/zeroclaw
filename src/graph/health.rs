@@ -4,8 +4,8 @@
 //! when Grafeo or other services are unavailable.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
@@ -81,11 +81,7 @@ impl Default for HealthMonitor {
 
 impl HealthMonitor {
     /// Create a new health monitor.
-    pub fn new(
-        check_interval: Duration,
-        failure_threshold: u64,
-        recovery_threshold: u64,
-    ) -> Self {
+    pub fn new(check_interval: Duration, failure_threshold: u64, recovery_threshold: u64) -> Self {
         Self {
             grafeo_healthy: AtomicBool::new(true),
             grafeo_last_check: AtomicU64::new(0),
@@ -106,7 +102,8 @@ impl HealthMonitor {
         let failures = self.consecutive_failures.load(Ordering::Relaxed);
         if failures > 0 {
             let new_failures = failures.saturating_sub(1);
-            self.consecutive_failures.store(new_failures, Ordering::Relaxed);
+            self.consecutive_failures
+                .store(new_failures, Ordering::Relaxed);
 
             if new_failures == 0 && !self.grafeo_healthy.load(Ordering::Relaxed) {
                 info!("Grafeo service recovered");
@@ -249,7 +246,11 @@ impl OfflineQueue {
     }
 
     /// Enqueue an operation for later processing.
-    pub async fn enqueue(&self, operation: OperationType, payload: serde_json::Value) -> GraphResult<String> {
+    pub async fn enqueue(
+        &self,
+        operation: OperationType,
+        payload: serde_json::Value,
+    ) -> GraphResult<String> {
         let mut queue = self.queue.write().await;
 
         if queue.len() >= self.max_size {
@@ -369,7 +370,12 @@ impl GracefulDegradation {
     /// If the service is healthy, executes the operation directly.
     /// If unhealthy and queueing is enabled, queues the operation.
     /// Otherwise, returns an error.
-    pub async fn execute<F, T>(&self, operation: OperationType, payload: serde_json::Value, f: F) -> GraphResult<T>
+    pub async fn execute<F, T>(
+        &self,
+        operation: OperationType,
+        payload: serde_json::Value,
+        f: F,
+    ) -> GraphResult<T>
     where
         F: std::future::Future<Output = GraphResult<T>>,
     {
@@ -509,7 +515,10 @@ mod tests {
 
         // Enqueue
         let id = queue
-            .enqueue(OperationType::StoreEntity, serde_json::json!({"test": true}))
+            .enqueue(
+                OperationType::StoreEntity,
+                serde_json::json!({"test": true}),
+            )
             .await
             .unwrap();
         assert!(!id.is_empty());

@@ -131,7 +131,10 @@ impl MemoryDistiller {
     }
 
     /// Find similar past error resolutions.
-    pub async fn find_similar_errors(&self, error_message: &str) -> GraphResult<Vec<ErrorResolution>> {
+    pub async fn find_similar_errors(
+        &self,
+        error_message: &str,
+    ) -> GraphResult<Vec<ErrorResolution>> {
         let query = r#"
             MATCH (e:ErrorResolution)
             WHERE e.error_message CONTAINS $keyword
@@ -160,10 +163,26 @@ impl MemoryDistiller {
             for item in data {
                 if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
                     let resolution = ErrorResolution {
-                        error_type: row.get(0).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        error_message: row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        resolution: row.get(2).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        context: row.get(3).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        error_type: row
+                            .get(0)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        error_message: row
+                            .get(1)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        resolution: row
+                            .get(2)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        context: row
+                            .get(3)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
                         recorded_at: row
                             .get(4)
                             .and_then(|v| v.as_str())

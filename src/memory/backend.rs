@@ -5,6 +5,7 @@ pub enum MemoryBackendKind {
     Qdrant,
     Markdown,
     SotaHybrid,
+    Project,
     None,
     Unknown,
 }
@@ -65,6 +66,15 @@ const SOTA_HYBRID_PROFILE: MemoryBackendProfile = MemoryBackendProfile {
     optional_dependency: false,
 };
 
+const PROJECT_PROFILE: MemoryBackendProfile = MemoryBackendProfile {
+    key: "project",
+    label: "Project-Centric — Multi-tenant with subgraphs (Grafeo + Qdrant)",
+    auto_save_default: true,
+    uses_sqlite_hygiene: false,
+    sqlite_based: false,
+    optional_dependency: false,
+};
+
 const NONE_PROFILE: MemoryBackendProfile = MemoryBackendProfile {
     key: "none",
     label: "None — disable persistent memory",
@@ -105,6 +115,7 @@ pub fn classify_memory_backend(backend: &str) -> MemoryBackendKind {
         "qdrant" => MemoryBackendKind::Qdrant,
         "markdown" => MemoryBackendKind::Markdown,
         "sota_hybrid" | "hybrid" => MemoryBackendKind::SotaHybrid,
+        "project" => MemoryBackendKind::Project,
         "none" => MemoryBackendKind::None,
         _ => MemoryBackendKind::Unknown,
     }
@@ -117,6 +128,7 @@ pub fn memory_backend_profile(backend: &str) -> MemoryBackendProfile {
         MemoryBackendKind::Qdrant => QDRANT_PROFILE,
         MemoryBackendKind::Markdown => MARKDOWN_PROFILE,
         MemoryBackendKind::SotaHybrid => SOTA_HYBRID_PROFILE,
+        MemoryBackendKind::Project => PROJECT_PROFILE,
         MemoryBackendKind::None => NONE_PROFILE,
         MemoryBackendKind::Unknown => CUSTOM_PROFILE,
     }
@@ -134,7 +146,19 @@ mod tests {
             classify_memory_backend("markdown"),
             MemoryBackendKind::Markdown
         );
+        assert_eq!(
+            classify_memory_backend("project"),
+            MemoryBackendKind::Project
+        );
         assert_eq!(classify_memory_backend("none"), MemoryBackendKind::None);
+    }
+
+    #[test]
+    fn project_profile_is_not_sqlite_based() {
+        let profile = memory_backend_profile("project");
+        assert!(!profile.sqlite_based);
+        assert!(!profile.uses_sqlite_hygiene);
+        assert!(profile.auto_save_default);
     }
 
     #[test]

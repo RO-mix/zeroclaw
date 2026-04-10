@@ -74,13 +74,11 @@ impl TreeCheckpoint {
 
     /// Load a tree checkpoint by ID.
     pub fn load(&self, tree_id: &str) -> GraphResult<Option<serde_json::Value>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT tree_json FROM tree_checkpoints WHERE tree_id = ?1",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT tree_json FROM tree_checkpoints WHERE tree_id = ?1")?;
 
-        let result: Option<String> = stmt
-            .query_row(params![tree_id], |row| row.get(0))
-            .ok();
+        let result: Option<String> = stmt.query_row(params![tree_id], |row| row.get(0)).ok();
 
         match result {
             Some(json_str) => {
@@ -156,12 +154,13 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    use super::super::tree::{TaskNode, PlannerTree};
+    use super::super::tree::{PlannerTree, TaskNode};
 
     fn create_test_tree() -> PlannerTree {
         let mut tree = PlannerTree::new("Test Goal", 10, 3);
         let root = tree.set_root(TaskNode::new_goal("Complete task"));
-        tree.add_child(root, TaskNode::new_action("Step 1", "tool1")).unwrap();
+        tree.add_child(root, TaskNode::new_action("Step 1", "tool1"))
+            .unwrap();
         tree
     }
 
@@ -181,7 +180,10 @@ mod tests {
         assert!(loaded.is_some());
 
         let json = loaded.unwrap();
-        assert_eq!(json.get("name").and_then(|v| v.as_str()), Some("Complete task"));
+        assert_eq!(
+            json.get("name").and_then(|v| v.as_str()),
+            Some("Complete task")
+        );
     }
 
     #[test]

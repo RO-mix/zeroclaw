@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package ingestion;
+
+service IngestionService {
+  rpc GetJobStatus (JobRequest) returns (JobResponse);
+  rpc GetResult (JobRequest) returns (ResultResponse);
+  rpc CancelJob (JobRequest) returns (CancelResponse);
+}
+
+message JobRequest {
+  string job_id = 1;
+}
+
+message JobResponse {
+  string status = 1;
+  string progress = 2;
+  bool is_ready = 3;
+}
+
+message Chunk {
+  string text = 1;
+  int32 level = 2;
+  string type = 3;
+  optional int32 page_no = 4;
+  repeated float embedding = 5;
+}
+
+message ResultResponse {
+  string job_id = 1;
+  string title = 2;
+  string markdown = 3;
+  repeated Chunk chunks = 4;
+  map<string, string> metadata = 5;
+}
+
+message CancelResponse {
+  bool success = 1;
+}

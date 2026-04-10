@@ -59,6 +59,7 @@ pub(crate) mod heartbeat;
 pub mod hooks;
 pub mod i18n;
 pub(crate) mod identity;
+pub mod ingest;
 pub mod integrations;
 pub mod llm;
 pub mod memory;

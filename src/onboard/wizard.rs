@@ -449,6 +449,7 @@ fn memory_config_defaults_for_backend(backend: &str) -> MemoryConfig {
         qdrant: crate::config::QdrantConfig::default(),
         grafeo: crate::config::GrafeoConfig::default(),
         honcho: crate::config::HonchoConfig::default(),
+        project: crate::config::ProjectMemoryConfig::default(),
     }
 }
 

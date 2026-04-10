@@ -7,8 +7,8 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 
-use crate::graph::planner::{PlannerTree, TaskStatus, TreeCheckpoint};
 use crate::graph::error::GraphResult;
+use crate::graph::planner::{PlannerTree, TaskStatus, TreeCheckpoint};
 use crate::tools::{Tool, ToolResult};
 
 /// Active plan state for the agent.
@@ -109,9 +109,9 @@ impl PlanExecutor {
         result: &ToolResult,
     ) -> GraphResult<PlanStepResult> {
         let mut guard = self.active_plan.write().await;
-        let plan = guard.as_mut().ok_or_else(|| {
-            crate::graph::error::GraphError::planner("No active plan")
-        })?;
+        let plan = guard
+            .as_mut()
+            .ok_or_else(|| crate::graph::error::GraphError::planner("No active plan"))?;
 
         // Find the node by ID
         let arena_node_id = self.find_node_by_id(&plan.tree, node_id)?;
@@ -132,7 +132,10 @@ impl PlanExecutor {
                 plan.tree.set_status(arena_node_id, TaskStatus::Failed);
                 plan.tree.set_error(
                     arena_node_id,
-                    result.error.clone().unwrap_or_else(|| result.output.clone()),
+                    result
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| result.output.clone()),
                 );
                 warn!(node_id, "Action failed, max retries exceeded");
             }
@@ -213,7 +216,10 @@ impl PlanExecutor {
         if let Some(_json) = checkpoint.load(tree_id)? {
             // TODO: Implement tree reconstruction from JSON
             // For now, just indicate that a checkpoint exists
-            info!(tree_id, "Checkpoint found (reconstruction not yet implemented)");
+            info!(
+                tree_id,
+                "Checkpoint found (reconstruction not yet implemented)"
+            );
             Ok(true)
         } else {
             Ok(false)
@@ -233,21 +239,17 @@ impl PlanExecutor {
     }
 
     /// Find a node by its string ID.
-    fn find_node_by_id(
-        &self,
-        tree: &PlannerTree,
-        node_id: &str,
-    ) -> GraphResult<indextree::NodeId> {
+    fn find_node_by_id(&self, tree: &PlannerTree, node_id: &str) -> GraphResult<indextree::NodeId> {
         // This is a workaround since PlannerTree doesn't expose arena iteration
         // We need to traverse from root
-        let root = tree.root().ok_or_else(|| {
-            crate::graph::error::GraphError::planner("Tree has no root")
-        })?;
+        let root = tree
+            .root()
+            .ok_or_else(|| crate::graph::error::GraphError::planner("Tree has no root"))?;
 
         self.find_node_recursive(tree, root, node_id)
-            .ok_or_else(|| crate::graph::error::GraphError::planner(format!(
-                "Node not found: {node_id}"
-            )))
+            .ok_or_else(|| {
+                crate::graph::error::GraphError::planner(format!("Node not found: {node_id}"))
+            })
     }
 
     fn find_node_recursive(
@@ -354,11 +356,7 @@ impl PlanDrivenLoop {
     }
 
     /// Execute a plan action using the provided tool registry.
-    pub async fn execute_action(
-        &self,
-        action: &PlanAction,
-        tools: &[Box<dyn Tool>],
-    ) -> ToolResult {
+    pub async fn execute_action(&self, action: &PlanAction, tools: &[Box<dyn Tool>]) -> ToolResult {
         // Find the tool
         let tool = tools.iter().find(|t| t.name() == action.tool_name);
 
@@ -393,7 +391,9 @@ impl PlanDrivenLoop {
         action: &PlanAction,
         result: &ToolResult,
     ) -> GraphResult<PlanStepResult> {
-        self.executor.record_action_result(&action.node_id, result).await
+        self.executor
+            .record_action_result(&action.node_id, result)
+            .await
     }
 
     /// Get current plan status.
@@ -449,7 +449,10 @@ mod tests {
             output: "hello".into(),
             error: None,
         };
-        let step_result = executor.record_action_result(&action.node_id, &result).await.unwrap();
+        let step_result = executor
+            .record_action_result(&action.node_id, &result)
+            .await
+            .unwrap();
         assert!(step_result.action_success);
         assert!(!step_result.plan_complete);
 
@@ -463,7 +466,10 @@ mod tests {
             output: "world".into(),
             error: None,
         };
-        let step_result2 = executor.record_action_result(&action2.node_id, &result2).await.unwrap();
+        let step_result2 = executor
+            .record_action_result(&action2.node_id, &result2)
+            .await
+            .unwrap();
         assert!(step_result2.action_success);
         assert!(step_result2.plan_complete);
         assert_eq!(step_result2.plan_status, TaskStatus::Success);

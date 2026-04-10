@@ -116,8 +116,7 @@ impl PlannerAutoTrigger {
 
         // Count step indicators
         let step_patterns = [
-            "first", "then", "next", "after", "finally", "step",
-            "1.", "2.", "3.", "4.", "5.",
+            "first", "then", "next", "after", "finally", "step", "1.", "2.", "3.", "4.", "5.",
             "- ", "* ",
         ];
         let step_count = step_patterns
@@ -127,9 +126,8 @@ impl PlannerAutoTrigger {
 
         // Detect multi-tool indicators
         let tool_keywords = [
-            "file", "search", "browse", "execute", "run", "create",
-            "read", "write", "delete", "fetch", "api", "database",
-            "shell", "command", "script",
+            "file", "search", "browse", "execute", "run", "create", "read", "write", "delete",
+            "fetch", "api", "database", "shell", "command", "script",
         ];
         let tool_matches: Vec<_> = tool_keywords
             .iter()
@@ -139,27 +137,46 @@ impl PlannerAutoTrigger {
 
         // Detect dependencies
         let dependency_keywords = [
-            "depends", "requires", "after", "before", "once", "when",
-            "if successful", "using the result",
+            "depends",
+            "requires",
+            "after",
+            "before",
+            "once",
+            "when",
+            "if successful",
+            "using the result",
         ];
-        let has_dependencies = dependency_keywords
-            .iter()
-            .any(|k| text_lower.contains(k));
+        let has_dependencies = dependency_keywords.iter().any(|k| text_lower.contains(k));
 
         // Detect conditionals
         let conditional_keywords = [
-            "if", "else", "otherwise", "unless", "either", "or",
-            "depending", "based on", "in case",
+            "if",
+            "else",
+            "otherwise",
+            "unless",
+            "either",
+            "or",
+            "depending",
+            "based on",
+            "in case",
         ];
-        let has_conditionals = conditional_keywords
-            .iter()
-            .any(|k| text_lower.contains(k));
+        let has_conditionals = conditional_keywords.iter().any(|k| text_lower.contains(k));
 
         // Collect complexity keywords found
         let complexity_keywords: Vec<String> = [
-            "complex", "multiple", "several", "many", "all",
-            "comprehensive", "thorough", "complete", "full",
-            "analyze", "compare", "evaluate", "implement",
+            "complex",
+            "multiple",
+            "several",
+            "many",
+            "all",
+            "comprehensive",
+            "thorough",
+            "complete",
+            "full",
+            "analyze",
+            "compare",
+            "evaluate",
+            "implement",
         ]
         .iter()
         .filter(|k| text_lower.contains(*k))
@@ -261,9 +278,11 @@ mod tests {
     #[test]
     fn multi_step_task_suggested() {
         let trigger = PlannerAutoTrigger::from_view(&default_config());
-        let result = trigger.analyze(
-            "First, search for all Python files. Then read each file and analyze the code."
-        ).unwrap();
+        let result = trigger
+            .analyze(
+                "First, search for all Python files. Then read each file and analyze the code.",
+            )
+            .unwrap();
 
         assert!(result.complexity.step_count >= 2);
         assert!(result.complexity.score >= 0.3);
@@ -272,12 +291,14 @@ mod tests {
     #[test]
     fn complex_task_required() {
         let trigger = PlannerAutoTrigger::from_view(&default_config());
-        let result = trigger.analyze(
-            "Implement a comprehensive solution: First, analyze the existing codebase. \
+        let result = trigger
+            .analyze(
+                "Implement a comprehensive solution: First, analyze the existing codebase. \
              Then create a new module. After that, write tests for all functions. \
              If tests pass, update the documentation. Finally, create a pull request. \
-             This requires multiple tools and depends on each step completing successfully."
-        ).unwrap();
+             This requires multiple tools and depends on each step completing successfully.",
+            )
+            .unwrap();
 
         assert_eq!(result.recommendation, TriggerRecommendation::Required);
         assert!(result.complexity.score >= 0.6);
@@ -309,12 +330,22 @@ mod tests {
     #[test]
     fn complexity_keywords_detected() {
         let trigger = PlannerAutoTrigger::from_view(&default_config());
-        let result = trigger.analyze(
-            "Analyze and compare multiple implementations thoroughly"
-        ).unwrap();
+        let result = trigger
+            .analyze("Analyze and compare multiple implementations thoroughly")
+            .unwrap();
 
         assert!(!result.complexity.complexity_keywords.is_empty());
-        assert!(result.complexity.complexity_keywords.contains(&"analyze".to_string()));
-        assert!(result.complexity.complexity_keywords.contains(&"multiple".to_string()));
+        assert!(
+            result
+                .complexity
+                .complexity_keywords
+                .contains(&"analyze".to_string())
+        );
+        assert!(
+            result
+                .complexity
+                .complexity_keywords
+                .contains(&"multiple".to_string())
+        );
     }
 }

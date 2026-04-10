@@ -97,6 +97,9 @@ mod hooks;
 mod i18n;
 mod identity;
 mod integrations;
+mod llm {
+    pub use zeroclaw::llm::*;
+}
 mod memory;
 mod migration;
 mod multimodal;
@@ -886,6 +889,18 @@ enum MemoryCommands {
         /// Skip confirmation prompt
         #[arg(long)]
         yes: bool,
+    },
+    /// List observations for a peer (Universal AI Stack)
+    Observations {
+        /// Peer ID to list observations for
+        #[arg(long)]
+        peer_id: String,
+        /// Filter by observation level (explicit, deductive, inductive, contradiction)
+        #[arg(long)]
+        level: Option<String>,
+        /// Maximum number of observations to display
+        #[arg(long, default_value = "50")]
+        limit: usize,
     },
 }
 

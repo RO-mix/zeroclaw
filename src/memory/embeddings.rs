@@ -442,11 +442,7 @@ mod tests {
 
     #[test]
     fn huggingface_endpoint_url() {
-        let p = HuggingFaceEmbedding::new(
-            "hf_test",
-            "sentence-transformers/all-MiniLM-L6-v2",
-            384,
-        );
+        let p = HuggingFaceEmbedding::new("hf_test", "sentence-transformers/all-MiniLM-L6-v2", 384);
         assert_eq!(
             p.endpoint_url(),
             "https://router.huggingface.co/hf-inference/models/sentence-transformers/all-MiniLM-L6-v2/pipeline/feature-extraction"

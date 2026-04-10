@@ -79,7 +79,12 @@ fn test_graph_config() -> GraphConfig {
 async fn grafeo_available() -> bool {
     let client = reqwest::Client::new();
     let url = format!("{}/", grafeo_url());
-    match client.get(&url).timeout(std::time::Duration::from_secs(2)).send().await {
+    match client
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(2))
+        .send()
+        .await
+    {
         Ok(resp) => resp.status().is_success() || resp.status().as_u16() == 404,
         Err(_) => false,
     }
@@ -108,7 +113,11 @@ async fn test_grafeo_health_check() {
     let health = client.health_check().await;
     println!("Grafeo health check: {:?}", health);
 
-    assert!(health.is_ok(), "Grafeo health check failed: {:?}", health.err());
+    assert!(
+        health.is_ok(),
+        "Grafeo health check failed: {:?}",
+        health.err()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -151,7 +160,8 @@ async fn test_grafeo_client_operations() {
 
 #[tokio::test]
 async fn test_schema_manager_initialization() {
-    let manager = SchemaManager::new("open").expect("Failed to create SchemaManager with 'open' schema");
+    let manager =
+        SchemaManager::new("open").expect("Failed to create SchemaManager with 'open' schema");
 
     let entity_types = manager.all_entity_types();
     println!("Entity types: {:?}", entity_types);
@@ -159,12 +169,19 @@ async fn test_schema_manager_initialization() {
 
     let relation_types = manager.all_relation_types();
     println!("Relation types: {:?}", relation_types);
-    assert!(!relation_types.is_empty(), "Schema should have relation types");
+    assert!(
+        !relation_types.is_empty(),
+        "Schema should have relation types"
+    );
 
     // Test planner schema
-    let planner_manager = SchemaManager::new("planner").expect("Failed to create SchemaManager with 'planner' schema");
+    let planner_manager = SchemaManager::new("planner")
+        .expect("Failed to create SchemaManager with 'planner' schema");
     let planner_types = planner_manager.all_entity_types();
-    assert!(planner_types.iter().any(|t| t.name == "Task"), "Planner schema should have Task type");
+    assert!(
+        planner_types.iter().any(|t| t.name == "Task"),
+        "Planner schema should have Task type"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -184,21 +201,33 @@ async fn test_planner_tree_create_and_expand() {
     let deploy = TaskNode::new_and("Deploy application");
 
     let root_id = tree.root().expect("Should have root");
-    tree.add_child(root_id, frontend).expect("Should add frontend");
-    tree.add_child(root_id, backend).expect("Should add backend");
+    tree.add_child(root_id, frontend)
+        .expect("Should add frontend");
+    tree.add_child(root_id, backend)
+        .expect("Should add backend");
     tree.add_child(root_id, deploy).expect("Should add deploy");
 
     // Check tree stats
     let stats = tree.stats();
     println!("Tree stats: {:?}", stats);
-    assert_eq!(stats.total_nodes, 4, "Should have 4 nodes (root + 3 children)");
+    assert_eq!(
+        stats.total_nodes, 4,
+        "Should have 4 nodes (root + 3 children)"
+    );
 
     // Export to JSON
     let json = tree.to_json().expect("Should export to JSON");
-    println!("Tree JSON: {}", serde_json::to_string_pretty(&json).unwrap());
+    println!(
+        "Tree JSON: {}",
+        serde_json::to_string_pretty(&json).unwrap()
+    );
     assert!(json.get("id").is_some(), "JSON should have id");
     assert!(json.get("name").is_some(), "JSON should have name");
-    assert_eq!(json.get("node_type").and_then(|v| v.as_str()), Some("goal"), "Root should be goal type");
+    assert_eq!(
+        json.get("node_type").and_then(|v| v.as_str()),
+        Some("goal"),
+        "Root should be goal type"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -221,7 +250,10 @@ async fn test_planner_checkpoint_persistence() {
 
         let trees = checkpoint.list_trees().expect("Failed to list trees");
         println!("Saved trees: {:?}", trees);
-        assert!(trees.iter().any(|info| info.tree_id == tree_id), "Should find saved tree");
+        assert!(
+            trees.iter().any(|info| info.tree_id == tree_id),
+            "Should find saved tree"
+        );
     }
 
     // Load the tree in a new checkpoint instance
@@ -232,9 +264,20 @@ async fn test_planner_checkpoint_persistence() {
 
         let loaded_json = loaded.unwrap();
         // The loaded JSON is the root node, not the tree metadata
-        assert!(loaded_json.get("id").is_some(), "Loaded tree should have node ID");
-        assert_eq!(loaded_json.get("name").and_then(|v| v.as_str()), Some("Test persistence"), "Loaded tree should have same name");
-        assert_eq!(loaded_json.get("node_type").and_then(|v| v.as_str()), Some("goal"), "Root should be goal type");
+        assert!(
+            loaded_json.get("id").is_some(),
+            "Loaded tree should have node ID"
+        );
+        assert_eq!(
+            loaded_json.get("name").and_then(|v| v.as_str()),
+            Some("Test persistence"),
+            "Loaded tree should have same name"
+        );
+        assert_eq!(
+            loaded_json.get("node_type").and_then(|v| v.as_str()),
+            Some("goal"),
+            "Root should be goal type"
+        );
     }
 }
 
@@ -255,27 +298,62 @@ async fn test_incremental_indexing_tracker() {
     let hash2 = IngestTracker::compute_hash(content2);
 
     // First indexing - should need reindex
-    assert!(tracker.needs_reindex("doc1", content1), "New document should need indexing");
-    assert!(tracker.needs_reindex("doc2", content2), "New document should need indexing");
+    assert!(
+        tracker.needs_reindex("doc1", content1),
+        "New document should need indexing"
+    );
+    assert!(
+        tracker.needs_reindex("doc2", content2),
+        "New document should need indexing"
+    );
 
     // Record indexed (pass hash, not content)
-    tracker.record_indexed("doc1", &hash1, vec!["chunk1".to_string()], vec!["entity1".to_string()]);
-    tracker.record_indexed("doc2", &hash2, vec!["chunk2".to_string()], vec!["entity2".to_string()]);
+    tracker.record_indexed(
+        "doc1",
+        &hash1,
+        vec!["chunk1".to_string()],
+        vec!["entity1".to_string()],
+    );
+    tracker.record_indexed(
+        "doc2",
+        &hash2,
+        vec!["chunk2".to_string()],
+        vec!["entity2".to_string()],
+    );
 
     // Same content - should NOT need reindex
-    assert!(!tracker.needs_reindex("doc1", content1), "Unchanged document should not need reindexing");
-    assert!(!tracker.needs_reindex("doc2", content2), "Unchanged document should not need reindexing");
+    assert!(
+        !tracker.needs_reindex("doc1", content1),
+        "Unchanged document should not need reindexing"
+    );
+    assert!(
+        !tracker.needs_reindex("doc2", content2),
+        "Unchanged document should not need reindexing"
+    );
 
     // Modified content - SHOULD need reindex
-    assert!(tracker.needs_reindex("doc1", content1_modified), "Modified document should need reindexing");
+    assert!(
+        tracker.needs_reindex("doc1", content1_modified),
+        "Modified document should need reindexing"
+    );
 
     // Check document count
-    assert_eq!(tracker.document_count(), 2, "Should have 2 tracked documents");
+    assert_eq!(
+        tracker.document_count(),
+        2,
+        "Should have 2 tracked documents"
+    );
 
     // Get IDs to delete for modified document
     let (chunk_ids, entity_ids) = tracker.get_ids_to_delete("doc1");
-    println!("IDs to delete - chunks: {:?}, entities: {:?}", chunk_ids, entity_ids);
-    assert!(!chunk_ids.is_empty() || !entity_ids.is_empty(), "Should have IDs to delete for existing document");
+    println!(
+        "IDs to delete - chunks: {:?}, entities: {:?}",
+        chunk_ids, entity_ids
+    );
+    assert!(
+        !chunk_ids.is_empty() || !entity_ids.is_empty(),
+        "Should have IDs to delete for existing document"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -320,9 +398,16 @@ async fn test_graph_runtime_initialization() {
     )
     .await;
 
-    println!("GraphRuntime initialization: {:?}", runtime.as_ref().map(|_| "OK"));
+    println!(
+        "GraphRuntime initialization: {:?}",
+        runtime.as_ref().map(|_| "OK")
+    );
 
-    assert!(runtime.is_ok(), "GraphRuntime should initialize: {:?}", runtime.err());
+    assert!(
+        runtime.is_ok(),
+        "GraphRuntime should initialize: {:?}",
+        runtime.err()
+    );
 
     let runtime = runtime.unwrap();
 
@@ -415,15 +500,23 @@ async fn test_planner_auto_trigger() {
     let trigger = PlannerAutoTrigger::new(&config);
 
     // Simple task - should NOT trigger
-    let simple = trigger.analyze("Send an email to John").expect("Analysis should succeed");
+    let simple = trigger
+        .analyze("Send an email to John")
+        .expect("Analysis should succeed");
     println!("Simple task analysis: {:?}", simple);
-    assert_eq!(simple.recommendation, TriggerRecommendation::NotNeeded, "Simple task should not need planner");
+    assert_eq!(
+        simple.recommendation,
+        TriggerRecommendation::NotNeeded,
+        "Simple task should not need planner"
+    );
 
     // Complex task with keywords - SHOULD trigger
     let complex = trigger.analyze("Plan and decompose the following: Build a complete e-commerce platform with user authentication, product catalog, shopping cart, and payment integration").expect("Analysis should succeed");
     println!("Complex task analysis: {:?}", complex);
-    assert!(complex.recommendation != TriggerRecommendation::NotNeeded,
-        "Complex task should trigger planner");
+    assert!(
+        complex.recommendation != TriggerRecommendation::NotNeeded,
+        "Complex task should trigger planner"
+    );
 
     // Multi-step task - SHOULD suggest
     let multi_step = trigger.analyze("First, create the database schema. Then, implement the API endpoints. After that, build the frontend. Finally, deploy to production.").expect("Analysis should succeed");

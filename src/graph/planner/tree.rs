@@ -259,14 +259,15 @@ impl PlannerTree {
 
         // Leaf node - return its status
         if children.is_empty() {
-            return self.get_node(node_id).map(|n| n.status).unwrap_or(TaskStatus::Pending);
+            return self
+                .get_node(node_id)
+                .map(|n| n.status)
+                .unwrap_or(TaskStatus::Pending);
         }
 
         // Recursively rollup children
-        let child_statuses: Vec<TaskStatus> = children
-            .iter()
-            .map(|&c| self.rollup_node(c))
-            .collect();
+        let child_statuses: Vec<TaskStatus> =
+            children.iter().map(|&c| self.rollup_node(c)).collect();
 
         let node_type = self.get_node(node_id).map(|n| n.node_type);
 
@@ -386,7 +387,9 @@ impl PlannerTree {
 
     /// Export tree to JSON.
     pub fn to_json(&self) -> GraphResult<serde_json::Value> {
-        let root = self.root.ok_or_else(|| GraphError::planner("No root node"))?;
+        let root = self
+            .root
+            .ok_or_else(|| GraphError::planner("No root node"))?;
         Ok(self.node_to_json(root))
     }
 
@@ -451,10 +454,7 @@ impl PlannerTree {
             TaskNodeType::Action => "box",
         };
 
-        let label = format!(
-            "{}\\n[{:?}]\\n{:?}",
-            node.name, node.node_type, node.status
-        );
+        let label = format!("{}\\n[{:?}]\\n{:?}", node.name, node.node_type, node.status);
 
         dot.push_str(&format!(
             "  \"{}\" [label=\"{}\", shape={}, style=filled, fillcolor={}];\n",
@@ -510,8 +510,12 @@ mod tests {
 
         let root = tree.set_root(TaskNode::new_goal("Goal"));
         let and_node = tree.add_child(root, TaskNode::new_and("AND")).unwrap();
-        let a1 = tree.add_child(and_node, TaskNode::new_action("A1", "t1")).unwrap();
-        let a2 = tree.add_child(and_node, TaskNode::new_action("A2", "t2")).unwrap();
+        let a1 = tree
+            .add_child(and_node, TaskNode::new_action("A1", "t1"))
+            .unwrap();
+        let a2 = tree
+            .add_child(and_node, TaskNode::new_action("A2", "t2"))
+            .unwrap();
 
         // Both pending -> AND is pending
         assert_eq!(tree.rollup_status(), Some(TaskStatus::Pending));
@@ -531,8 +535,12 @@ mod tests {
 
         let root = tree.set_root(TaskNode::new_goal("Goal"));
         let or_node = tree.add_child(root, TaskNode::new_or("OR")).unwrap();
-        let a1 = tree.add_child(or_node, TaskNode::new_action("A1", "t1")).unwrap();
-        let a2 = tree.add_child(or_node, TaskNode::new_action("A2", "t2")).unwrap();
+        let a1 = tree
+            .add_child(or_node, TaskNode::new_action("A1", "t1"))
+            .unwrap();
+        let a2 = tree
+            .add_child(or_node, TaskNode::new_action("A2", "t2"))
+            .unwrap();
 
         // Both pending -> OR is pending
         assert_eq!(tree.rollup_status(), Some(TaskStatus::Pending));
@@ -553,8 +561,12 @@ mod tests {
 
         let root = tree.set_root(TaskNode::new_goal("Goal"));
         let and_node = tree.add_child(root, TaskNode::new_and("AND")).unwrap();
-        let a1 = tree.add_child(and_node, TaskNode::new_action("A1", "t1")).unwrap();
-        let _a2 = tree.add_child(and_node, TaskNode::new_action("A2", "t2")).unwrap();
+        let a1 = tree
+            .add_child(and_node, TaskNode::new_action("A1", "t1"))
+            .unwrap();
+        let _a2 = tree
+            .add_child(and_node, TaskNode::new_action("A2", "t2"))
+            .unwrap();
 
         // First action should be a1
         assert_eq!(tree.next_action(), Some(a1));
@@ -585,8 +597,12 @@ mod tests {
 
         let root = tree.set_root(TaskNode::new_goal("Goal"));
         let and_node = tree.add_child(root, TaskNode::new_and("AND")).unwrap();
-        let a1 = tree.add_child(and_node, TaskNode::new_action("A1", "t1")).unwrap();
-        let _a2 = tree.add_child(and_node, TaskNode::new_action("A2", "t2")).unwrap();
+        let a1 = tree
+            .add_child(and_node, TaskNode::new_action("A1", "t1"))
+            .unwrap();
+        let _a2 = tree
+            .add_child(and_node, TaskNode::new_action("A2", "t2"))
+            .unwrap();
 
         tree.set_status(a1, TaskStatus::Success);
 
@@ -602,7 +618,8 @@ mod tests {
         let mut tree = PlannerTree::new("Test", 10, 3);
 
         let root = tree.set_root(TaskNode::new_goal("Goal"));
-        tree.add_child(root, TaskNode::new_action("Action", "tool")).unwrap();
+        tree.add_child(root, TaskNode::new_action("Action", "tool"))
+            .unwrap();
 
         let json = tree.to_json().unwrap();
         assert!(json.get("name").is_some());
@@ -614,7 +631,8 @@ mod tests {
         let mut tree = PlannerTree::new("Test", 10, 3);
 
         let root = tree.set_root(TaskNode::new_goal("Goal"));
-        tree.add_child(root, TaskNode::new_action("Action", "tool")).unwrap();
+        tree.add_child(root, TaskNode::new_action("Action", "tool"))
+            .unwrap();
 
         let dot = tree.to_dot();
         assert!(dot.contains("digraph"));

@@ -1,0 +1,332 @@
+# Court Case Schema v1
+# Domain-specific schema for legal case modeling in ZeroClaw
+#
+# Based on court_model graph builder with 7 entity types and 7 relation types.
+# Designed for Russian legal documents but applicable to other jurisdictions.
+
+id: court_v1
+name: Court Case Schema
+version: "1.0.0"
+description: |
+  Schema for modeling court cases, legal documents, and proceedings.
+  Supports entity extraction from legal texts and relationship mapping.
+
+entity_types:
+  - name: Person
+    description: "A person involved in the case (plaintiff, defendant, judge, witness, representative)"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Full name of the person"
+    optional_properties:
+      - name: role
+        prop_type: string
+        description: "Role in the case (истец, ответчик, судья, представитель, свидетель)"
+      - name: organization
+        prop_type: string
+        description: "Organization the person represents or works for"
+      - name: position
+        prop_type: string
+        description: "Position/title of the person"
+
+  - name: Organization
+    description: "An organization (court, company, government body)"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Official name of the organization"
+    optional_properties:
+      - name: org_type
+        prop_type: string
+        description: "Type of organization (суд, компания, госорган)"
+      - name: inn
+        prop_type: string
+        description: "Tax identification number (ИНН)"
+      - name: ogrn
+        prop_type: string
+        description: "Primary state registration number (ОГРН)"
+      - name: address
+        prop_type: string
+        description: "Legal address"
+
+  - name: Document
+    description: "A legal document (claim, decision, ruling, protocol)"
+    required_properties:
+      - name: title
+        prop_type: string
+        description: "Document title or description"
+      - name: doc_type
+        prop_type: string
+        description: "Type of document (исковое заявление, решение, определение, протокол)"
+    optional_properties:
+      - name: date
+        prop_type: datetime
+        description: "Document date"
+      - name: number
+        prop_type: string
+        description: "Document number/reference"
+      - name: court
+        prop_type: string
+        description: "Court that issued the document"
+      - name: case_number
+        prop_type: string
+        description: "Case number"
+
+  - name: LegalNorm
+    description: "A legal norm, statute, or regulation"
+    required_properties:
+      - name: reference
+        prop_type: string
+        description: "Full reference (e.g., 'ст. 15 ГК РФ')"
+    optional_properties:
+      - name: code
+        prop_type: string
+        description: "Legal code (ГК РФ, АПК РФ, УК РФ)"
+      - name: article
+        prop_type: string
+        description: "Article number"
+      - name: paragraph
+        prop_type: string
+        description: "Paragraph/clause number"
+      - name: text
+        prop_type: string
+        description: "Text of the norm (if extracted)"
+
+  - name: Fact
+    description: "A factual claim or circumstance"
+    required_properties:
+      - name: description
+        prop_type: string
+        description: "Description of the fact"
+    optional_properties:
+      - name: date
+        prop_type: datetime
+        description: "Date when the fact occurred"
+      - name: disputed
+        prop_type: boolean
+        description: "Whether the fact is disputed by parties"
+      - name: established
+        prop_type: boolean
+        description: "Whether the fact is established by the court"
+
+  - name: Evidence
+    description: "Evidence supporting or refuting a fact"
+    required_properties:
+      - name: description
+        prop_type: string
+        description: "Description of the evidence"
+    optional_properties:
+      - name: evidence_type
+        prop_type: string
+        description: "Type of evidence (документ, показания, экспертиза)"
+      - name: source
+        prop_type: string
+        description: "Source of the evidence"
+      - name: admissible
+        prop_type: boolean
+        description: "Whether evidence is admissible"
+
+  - name: Claim
+    description: "A legal claim, argument, or petition"
+    required_properties:
+      - name: description
+        prop_type: string
+        description: "Description of the claim"
+    optional_properties:
+      - name: claim_type
+        prop_type: string
+        description: "Type of claim (основное требование, встречный иск)"
+      - name: amount
+        prop_type: float
+        description: "Monetary amount if applicable"
+      - name: satisfied
+        prop_type: boolean
+        description: "Whether the claim was satisfied"
+
+relation_types:
+  - name: PRECEDES
+    description: "Document A precedes Document B chronologically"
+    source_types: [Document]
+    target_types: [Document]
+    properties:
+      - name: days_between
+        prop_type: integer
+        description: "Number of days between documents"
+
+  - name: PROVES
+    description: "Evidence or Fact proves another Fact or Claim"
+    source_types: [Evidence, Fact]
+    target_types: [Fact, Claim]
+    properties:
+      - name: strength
+        prop_type: string
+        description: "Strength of proof (прямое, косвенное)"
+
+  - name: CITES
+    description: "Document or Claim cites a LegalNorm"
+    source_types: [Document, Claim]
+    target_types: [LegalNorm]
+    properties:
+      - name: context
+        prop_type: string
+        description: "Context of citation"
+
+  - name: REPRESENTS
+    description: "Person represents another Person or Organization"
+    source_types: [Person]
+    target_types: [Person, Organization]
+    properties:
+      - name: basis
+        prop_type: string
+        description: "Legal basis for representation (доверенность, ордер)"
+
+  - name: WORKS_FOR
+    description: "Person works for Organization"
+    source_types: [Person]
+    target_types: [Organization]
+    properties:
+      - name: position
+        prop_type: string
+        description: "Position in the organization"
+
+  - name: CONTRADICTS
+    description: "Fact contradicts another Fact"
+    source_types: [Fact]
+    target_types: [Fact]
+    properties:
+      - name: resolution
+        prop_type: string
+        description: "How contradiction was resolved"
+
+  - name: SUPPORTS
+    description: "Fact or Evidence supports a Claim"
+    source_types: [Fact, Evidence]
+    target_types: [Claim]
+    properties:
+      - name: relevance
+        prop_type: string
+        description: "Relevance to the claim"
+
+extraction_hints:
+  - entity_type: Person
+    keywords:
+      - "истец"
+      - "ответчик"
+      - "судья"
+      - "представитель"
+      - "свидетель"
+      - "эксперт"
+      - "третье лицо"
+      - "заявитель"
+      - "должник"
+      - "кредитор"
+    patterns:
+      - "[А-ЯЁ][а-яё]+\\s+[А-ЯЁ]\\.[А-ЯЁ]\\."
+      - "[А-ЯЁ][а-яё]+\\s+[А-ЯЁ][а-яё]+\\s+[А-ЯЁ][а-яё]+"
+    examples:
+      - "Иванов И.И."
+      - "Петров Петр Петрович"
+      - "представитель истца Сидоров С.С."
+
+  - entity_type: Organization
+    keywords:
+      - "ООО"
+      - "ОАО"
+      - "ЗАО"
+      - "АО"
+      - "ПАО"
+      - "ИП"
+      - "ФГУП"
+      - "суд"
+      - "арбитражный суд"
+      - "районный суд"
+    patterns:
+      - "ООО\\s*[«\"]?[^»\"]+[»\"]?"
+      - "АО\\s*[«\"]?[^»\"]+[»\"]?"
+      - "[А-Яа-я]+\\s+арбитражный\\s+суд"
+    examples:
+      - "ООО «Рога и Копыта»"
+      - "Арбитражный суд города Москвы"
+
+  - entity_type: LegalNorm
+    keywords:
+      - "статья"
+      - "пункт"
+      - "часть"
+      - "ГК РФ"
+      - "АПК РФ"
+      - "ГПК РФ"
+      - "УК РФ"
+      - "КоАП"
+      - "закон"
+      - "постановление"
+    patterns:
+      - "ст\\.?\\s*\\d+"
+      - "статья\\s+\\d+"
+      - "п\\.?\\s*\\d+\\s+ст\\.?\\s*\\d+"
+      - "ч\\.?\\s*\\d+\\s+ст\\.?\\s*\\d+"
+    examples:
+      - "ст. 15 ГК РФ"
+      - "пункт 1 статьи 395 ГК РФ"
+      - "часть 1 статьи 110 АПК РФ"
+
+  - entity_type: Document
+    keywords:
+      - "исковое заявление"
+      - "решение"
+      - "определение"
+      - "постановление"
+      - "протокол"
+      - "акт"
+      - "договор"
+      - "соглашение"
+      - "претензия"
+      - "отзыв"
+    patterns:
+      - "решение\\s+от\\s+\\d{2}\\.\\d{2}\\.\\d{4}"
+      - "определение\\s+от\\s+\\d{2}\\.\\d{2}\\.\\d{4}"
+      - "дело\\s*№?\\s*[А-Яа-я0-9-/]+"
+    examples:
+      - "решение от 15.03.2024"
+      - "дело № А40-12345/2024"
+
+  - entity_type: Fact
+    keywords:
+      - "установлено"
+      - "факт"
+      - "обстоятельство"
+      - "имело место"
+      - "подтверждается"
+    examples:
+      - "Факт поставки товара подтверждается товарной накладной"
+      - "Установлено, что ответчик не исполнил обязательства"
+
+  - entity_type: Evidence
+    keywords:
+      - "доказательство"
+      - "документ"
+      - "показания"
+      - "экспертиза"
+      - "заключение"
+      - "справка"
+      - "выписка"
+    examples:
+      - "товарная накладная № 123"
+      - "заключение эксперта"
+      - "показания свидетеля"
+
+  - entity_type: Claim
+    keywords:
+      - "требование"
+      - "просит"
+      - "взыскать"
+      - "признать"
+      - "обязать"
+      - "расторгнуть"
+      - "иск"
+    patterns:
+      - "взыскать\\s+[\\d\\s]+\\s*руб"
+      - "просит\\s+суд"
+    examples:
+      - "взыскать 1 000 000 рублей"
+      - "признать договор недействительным"

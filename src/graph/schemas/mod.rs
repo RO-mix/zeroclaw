@@ -2,11 +2,18 @@
 //!
 //! Defines entity types, relation types, and their properties for different
 //! graph schemas (OpenSchema for knowledge graphs, PlannerSchema for AND/OR trees).
+//!
+//! # Domain Schemas
+//!
+//! Custom domain schemas can be loaded from YAML files using [`DomainSchema`].
+//! See [`domain_schema`] module for the YAML format.
 
+mod domain_schema;
 mod manager;
 mod open_schema;
 mod planner_schema;
 
+pub use domain_schema::{DomainSchema, DomainSchemaWrapper, ExtractionHint};
 pub use manager::SchemaManager;
 pub use open_schema::OpenSchema;
 pub use planner_schema::PlannerSchema;
@@ -30,7 +37,8 @@ pub trait GraphSchema: Send + Sync {
     fn relation_types(&self) -> &[RelationTypeDef];
 
     /// Validate an entity against this schema.
-    fn validate_entity(&self, entity_type: &str, properties: &serde_json::Value) -> GraphResult<()>;
+    fn validate_entity(&self, entity_type: &str, properties: &serde_json::Value)
+    -> GraphResult<()>;
 
     /// Validate a relation against this schema.
     fn validate_relation(

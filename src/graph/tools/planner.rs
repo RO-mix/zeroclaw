@@ -66,7 +66,10 @@ impl PlannerTool {
         let graph_config = runtime.config.clone();
         let grafeo_config = runtime.grafeo_config().clone();
         let checkpoint_dir = runtime.checkpoint_dir();
-        let workspace_dir = checkpoint_dir.parent().unwrap_or(&checkpoint_dir).to_path_buf();
+        let workspace_dir = checkpoint_dir
+            .parent()
+            .unwrap_or(&checkpoint_dir)
+            .to_path_buf();
 
         let checkpoint = TreeCheckpoint::new(&checkpoint_dir.join("planner.db"))
             .ok()
@@ -166,9 +169,7 @@ impl PlannerTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("Missing 'tree_id' parameter"))?;
 
-        let node_id = args
-            .get("node_id")
-            .and_then(|v| v.as_str());
+        let node_id = args.get("node_id").and_then(|v| v.as_str());
 
         let decomposition = args
             .get("decomposition")
@@ -183,9 +184,11 @@ impl PlannerTool {
         let parent_node = if let Some(_nid) = node_id {
             // Find node by ID in the tree
             // For simplicity, we'll use root if not found
-            tree.root().ok_or_else(|| anyhow::anyhow!("Tree has no root"))?
+            tree.root()
+                .ok_or_else(|| anyhow::anyhow!("Tree has no root"))?
         } else {
-            tree.root().ok_or_else(|| anyhow::anyhow!("Tree has no root"))?
+            tree.root()
+                .ok_or_else(|| anyhow::anyhow!("Tree has no root"))?
         };
 
         // Parse decomposition
@@ -209,7 +212,10 @@ impl PlannerTool {
         let mut added = 0;
         for child in children {
             let name = child.get("name").and_then(|v| v.as_str()).unwrap_or("Task");
-            let child_type = child.get("type").and_then(|v| v.as_str()).unwrap_or("action");
+            let child_type = child
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("action");
 
             let node = match child_type {
                 "and" => TaskNode::new_and(name),
@@ -376,14 +382,14 @@ impl PlannerTool {
         if can_retry {
             tree.set_status(action_id, TaskStatus::Pending);
 
-        // Save checkpoint
-        if self.graph_config.planner.checkpoint_enabled {
-            if let Some(checkpoint) = self.get_checkpoint() {
-                checkpoint.lock().unwrap().save(tree)?;
+            // Save checkpoint
+            if self.graph_config.planner.checkpoint_enabled {
+                if let Some(checkpoint) = self.get_checkpoint() {
+                    checkpoint.lock().unwrap().save(tree)?;
+                }
             }
-        }
 
-        let node = tree.get_node(action_id);
+            let node = tree.get_node(action_id);
             let retry_count = node.map(|n| n.retry_count).unwrap_or(0);
 
             Ok(ToolResult {

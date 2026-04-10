@@ -103,7 +103,10 @@ mod tests {
     #[test]
     fn error_display() {
         let err = GraphError::connection("failed to connect");
-        assert_eq!(err.to_string(), "Grafeo connection error: failed to connect");
+        assert_eq!(
+            err.to_string(),
+            "Grafeo connection error: failed to connect"
+        );
 
         let err = GraphError::query("invalid cypher");
         assert_eq!(err.to_string(), "Grafeo query error: invalid cypher");

@@ -41,7 +41,8 @@ impl PlannerSchema {
                     PropertyDef {
                         name: "status".to_string(),
                         prop_type: PropertyType::String,
-                        description: "Status: pending, running, success, failed, skipped".to_string(),
+                        description: "Status: pending, running, success, failed, skipped"
+                            .to_string(),
                     },
                 ],
                 optional_properties: vec![
@@ -132,13 +133,11 @@ impl PlannerSchema {
                 description: "Task has child task".to_string(),
                 source_types: vec!["Task".to_string()],
                 target_types: vec!["Task".to_string()],
-                properties: vec![
-                    PropertyDef {
-                        name: "order".to_string(),
-                        prop_type: PropertyType::Integer,
-                        description: "Child order (for AND nodes)".to_string(),
-                    },
-                ],
+                properties: vec![PropertyDef {
+                    name: "order".to_string(),
+                    prop_type: PropertyType::Integer,
+                    description: "Child order (for AND nodes)".to_string(),
+                }],
             },
             RelationTypeDef {
                 name: "DEPENDS_ON".to_string(),
@@ -180,7 +179,11 @@ impl GraphSchema for PlannerSchema {
         &self.relation_types
     }
 
-    fn validate_entity(&self, entity_type: &str, properties: &serde_json::Value) -> GraphResult<()> {
+    fn validate_entity(
+        &self,
+        entity_type: &str,
+        properties: &serde_json::Value,
+    ) -> GraphResult<()> {
         // Check entity type is known
         let known_types: Vec<_> = self.entity_types.iter().map(|t| t.name.as_str()).collect();
         if !known_types.contains(&entity_type) {
@@ -203,9 +206,7 @@ impl GraphSchema for PlannerSchema {
             let node_type = properties
                 .get("node_type")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    GraphError::schema("Task requires 'node_type' property")
-                })?;
+                .ok_or_else(|| GraphError::schema("Task requires 'node_type' property"))?;
 
             if !Self::valid_node_types().contains(&node_type) {
                 return Err(GraphError::schema(format!(
@@ -218,9 +219,7 @@ impl GraphSchema for PlannerSchema {
             let status = properties
                 .get("status")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    GraphError::schema("Task requires 'status' property")
-                })?;
+                .ok_or_else(|| GraphError::schema("Task requires 'status' property"))?;
 
             if !Self::valid_statuses().contains(&status) {
                 return Err(GraphError::schema(format!(
@@ -253,7 +252,9 @@ impl GraphSchema for PlannerSchema {
             })?;
 
         // Check source type constraint
-        if !rel_def.source_types.is_empty() && !rel_def.source_types.contains(&source_type.to_string()) {
+        if !rel_def.source_types.is_empty()
+            && !rel_def.source_types.contains(&source_type.to_string())
+        {
             return Err(GraphError::schema(format!(
                 "Relation '{}' cannot have source type '{}'. Allowed: {:?}",
                 relation_type, source_type, rel_def.source_types
@@ -261,7 +262,9 @@ impl GraphSchema for PlannerSchema {
         }
 
         // Check target type constraint
-        if !rel_def.target_types.is_empty() && !rel_def.target_types.contains(&target_type.to_string()) {
+        if !rel_def.target_types.is_empty()
+            && !rel_def.target_types.contains(&target_type.to_string())
+        {
             return Err(GraphError::schema(format!(
                 "Relation '{}' cannot have target type '{}'. Allowed: {:?}",
                 relation_type, target_type, rel_def.target_types
@@ -291,7 +294,11 @@ mod tests {
         assert!(task.is_some());
 
         let task = task.unwrap();
-        let req_props: Vec<_> = task.required_properties.iter().map(|p| p.name.as_str()).collect();
+        let req_props: Vec<_> = task
+            .required_properties
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
         assert!(req_props.contains(&"name"));
         assert!(req_props.contains(&"node_type"));
         assert!(req_props.contains(&"status"));
@@ -366,8 +373,16 @@ mod tests {
         let schema = PlannerSchema::new();
 
         // HAS_ROOT must have PlanTree as source
-        assert!(schema.validate_relation("HAS_ROOT", "PlanTree", "Task").is_ok());
-        assert!(schema.validate_relation("HAS_ROOT", "Task", "Task").is_err());
+        assert!(
+            schema
+                .validate_relation("HAS_ROOT", "PlanTree", "Task")
+                .is_ok()
+        );
+        assert!(
+            schema
+                .validate_relation("HAS_ROOT", "Task", "Task")
+                .is_err()
+        );
     }
 
     #[test]
@@ -375,8 +390,16 @@ mod tests {
         let schema = PlannerSchema::new();
 
         // HAS_ROOT must have Task as target
-        assert!(schema.validate_relation("HAS_ROOT", "PlanTree", "Task").is_ok());
-        assert!(schema.validate_relation("HAS_ROOT", "PlanTree", "PlanTree").is_err());
+        assert!(
+            schema
+                .validate_relation("HAS_ROOT", "PlanTree", "Task")
+                .is_ok()
+        );
+        assert!(
+            schema
+                .validate_relation("HAS_ROOT", "PlanTree", "PlanTree")
+                .is_err()
+        );
     }
 
     #[test]

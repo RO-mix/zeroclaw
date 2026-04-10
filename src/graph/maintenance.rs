@@ -54,8 +54,8 @@ impl MaintenanceTask {
     /// Suggested cron expression for this task.
     pub fn suggested_schedule(&self) -> &'static str {
         match self {
-            Self::CommunityDetection => "0 3 * * *",    // Daily at 3 AM
-            Self::MemoryDistillation => "0 4 * * *",    // Daily at 4 AM
+            Self::CommunityDetection => "0 3 * * *",   // Daily at 3 AM
+            Self::MemoryDistillation => "0 4 * * *",   // Daily at 4 AM
             Self::StaleDataCleanup => "0 5 * * 0",     // Weekly on Sunday at 5 AM
             Self::IndexOptimization => "0 2 * * 0",    // Weekly on Sunday at 2 AM
             Self::PlannerCheckpoint => "*/15 * * * *", // Every 15 minutes
@@ -134,10 +134,7 @@ impl MaintenanceExecutor {
         let communities = client.run_louvain().await?;
 
         // Extract community count from result
-        let count = communities
-            .as_array()
-            .map(|arr| arr.len())
-            .unwrap_or(0);
+        let count = communities.as_array().map(|arr| arr.len()).unwrap_or(0);
 
         Ok(MaintenanceResult {
             success: true,
@@ -168,10 +165,7 @@ impl MaintenanceExecutor {
 
         match client.execute_cypher(query, None).await {
             Ok(result) => {
-                let count = result
-                    .get("count")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0) as usize;
+                let count = result.get("count").and_then(|v| v.as_i64()).unwrap_or(0) as usize;
 
                 Ok(MaintenanceResult {
                     success: true,
@@ -214,10 +208,7 @@ impl MaintenanceExecutor {
 
         match client.execute_cypher(&query, None).await {
             Ok(result) => {
-                let count = result
-                    .get("count")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0) as usize;
+                let count = result.get("count").and_then(|v| v.as_i64()).unwrap_or(0) as usize;
 
                 if count > 0 {
                     // Actually delete stale nodes (in production, might want confirmation)
@@ -353,35 +344,45 @@ pub fn generate_maintenance_cron_jobs() -> Vec<MaintenanceCronJob> {
             id: "graph_community_detection".to_string(),
             name: "Graph Community Detection".to_string(),
             task: MaintenanceTask::CommunityDetection,
-            schedule: MaintenanceTask::CommunityDetection.suggested_schedule().to_string(),
+            schedule: MaintenanceTask::CommunityDetection
+                .suggested_schedule()
+                .to_string(),
             enabled: true,
         },
         MaintenanceCronJob {
             id: "graph_memory_distillation".to_string(),
             name: "Graph Memory Distillation".to_string(),
             task: MaintenanceTask::MemoryDistillation,
-            schedule: MaintenanceTask::MemoryDistillation.suggested_schedule().to_string(),
+            schedule: MaintenanceTask::MemoryDistillation
+                .suggested_schedule()
+                .to_string(),
             enabled: true,
         },
         MaintenanceCronJob {
             id: "graph_stale_cleanup".to_string(),
             name: "Graph Stale Data Cleanup".to_string(),
             task: MaintenanceTask::StaleDataCleanup,
-            schedule: MaintenanceTask::StaleDataCleanup.suggested_schedule().to_string(),
+            schedule: MaintenanceTask::StaleDataCleanup
+                .suggested_schedule()
+                .to_string(),
             enabled: true,
         },
         MaintenanceCronJob {
             id: "graph_index_optimization".to_string(),
             name: "Graph Index Optimization".to_string(),
             task: MaintenanceTask::IndexOptimization,
-            schedule: MaintenanceTask::IndexOptimization.suggested_schedule().to_string(),
+            schedule: MaintenanceTask::IndexOptimization
+                .suggested_schedule()
+                .to_string(),
             enabled: true,
         },
         MaintenanceCronJob {
             id: "graph_planner_checkpoint".to_string(),
             name: "Planner Tree Checkpoint".to_string(),
             task: MaintenanceTask::PlannerCheckpoint,
-            schedule: MaintenanceTask::PlannerCheckpoint.suggested_schedule().to_string(),
+            schedule: MaintenanceTask::PlannerCheckpoint
+                .suggested_schedule()
+                .to_string(),
             enabled: true,
         },
     ]
@@ -408,8 +409,14 @@ mod tests {
 
     #[test]
     fn maintenance_task_names() {
-        assert_eq!(MaintenanceTask::CommunityDetection.name(), "community_detection");
-        assert_eq!(MaintenanceTask::MemoryDistillation.name(), "memory_distillation");
+        assert_eq!(
+            MaintenanceTask::CommunityDetection.name(),
+            "community_detection"
+        );
+        assert_eq!(
+            MaintenanceTask::MemoryDistillation.name(),
+            "memory_distillation"
+        );
     }
 
     #[test]

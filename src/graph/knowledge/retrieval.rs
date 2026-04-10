@@ -129,13 +129,14 @@ impl RetrievalFunnel {
         }
 
         // Layer 3: Sort by score and take final top-k
-        results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        results.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         results.truncate(self.config.final_top_k);
 
-        debug!(
-            final_count = results.len(),
-            "Layer 3: Final selection"
-        );
+        debug!(final_count = results.len(), "Layer 3: Final selection");
 
         Ok(results)
     }

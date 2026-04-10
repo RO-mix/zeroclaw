@@ -28,13 +28,11 @@ impl OpenSchema {
             EntityTypeDef {
                 name: "Entity".to_string(),
                 description: "Generic entity (base type)".to_string(),
-                required_properties: vec![
-                    PropertyDef {
-                        name: "name".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Entity name".to_string(),
-                    },
-                ],
+                required_properties: vec![PropertyDef {
+                    name: "name".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Entity name".to_string(),
+                }],
                 optional_properties: vec![
                     PropertyDef {
                         name: "description".to_string(),
@@ -51,13 +49,11 @@ impl OpenSchema {
             EntityTypeDef {
                 name: "Person".to_string(),
                 description: "A person or individual".to_string(),
-                required_properties: vec![
-                    PropertyDef {
-                        name: "name".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Person's name".to_string(),
-                    },
-                ],
+                required_properties: vec![PropertyDef {
+                    name: "name".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Person's name".to_string(),
+                }],
                 optional_properties: vec![
                     PropertyDef {
                         name: "title".to_string(),
@@ -74,13 +70,11 @@ impl OpenSchema {
             EntityTypeDef {
                 name: "Organization".to_string(),
                 description: "A company, institution, or group".to_string(),
-                required_properties: vec![
-                    PropertyDef {
-                        name: "name".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Organization name".to_string(),
-                    },
-                ],
+                required_properties: vec![PropertyDef {
+                    name: "name".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Organization name".to_string(),
+                }],
                 optional_properties: vec![
                     PropertyDef {
                         name: "type".to_string(),
@@ -97,31 +91,25 @@ impl OpenSchema {
             EntityTypeDef {
                 name: "Concept".to_string(),
                 description: "An abstract concept or idea".to_string(),
-                required_properties: vec![
-                    PropertyDef {
-                        name: "name".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Concept name".to_string(),
-                    },
-                ],
-                optional_properties: vec![
-                    PropertyDef {
-                        name: "domain".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Knowledge domain".to_string(),
-                    },
-                ],
+                required_properties: vec![PropertyDef {
+                    name: "name".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Concept name".to_string(),
+                }],
+                optional_properties: vec![PropertyDef {
+                    name: "domain".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Knowledge domain".to_string(),
+                }],
             },
             EntityTypeDef {
                 name: "Event".to_string(),
                 description: "An event or occurrence".to_string(),
-                required_properties: vec![
-                    PropertyDef {
-                        name: "name".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Event name".to_string(),
-                    },
-                ],
+                required_properties: vec![PropertyDef {
+                    name: "name".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Event name".to_string(),
+                }],
                 optional_properties: vec![
                     PropertyDef {
                         name: "date".to_string(),
@@ -138,31 +126,25 @@ impl OpenSchema {
             EntityTypeDef {
                 name: "Location".to_string(),
                 description: "A physical or virtual location".to_string(),
-                required_properties: vec![
-                    PropertyDef {
-                        name: "name".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Location name".to_string(),
-                    },
-                ],
-                optional_properties: vec![
-                    PropertyDef {
-                        name: "type".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Location type (city, country, etc.)".to_string(),
-                    },
-                ],
+                required_properties: vec![PropertyDef {
+                    name: "name".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Location name".to_string(),
+                }],
+                optional_properties: vec![PropertyDef {
+                    name: "type".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Location type (city, country, etc.)".to_string(),
+                }],
             },
             EntityTypeDef {
                 name: "Document".to_string(),
                 description: "A document or text source".to_string(),
-                required_properties: vec![
-                    PropertyDef {
-                        name: "name".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Document title".to_string(),
-                    },
-                ],
+                required_properties: vec![PropertyDef {
+                    name: "name".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Document title".to_string(),
+                }],
                 optional_properties: vec![
                     PropertyDef {
                         name: "url".to_string(),
@@ -179,13 +161,11 @@ impl OpenSchema {
             EntityTypeDef {
                 name: "Chunk".to_string(),
                 description: "A text chunk from a document".to_string(),
-                required_properties: vec![
-                    PropertyDef {
-                        name: "name".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Chunk identifier".to_string(),
-                    },
-                ],
+                required_properties: vec![PropertyDef {
+                    name: "name".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Chunk identifier".to_string(),
+                }],
                 optional_properties: vec![
                     PropertyDef {
                         name: "content".to_string(),
@@ -202,13 +182,11 @@ impl OpenSchema {
             EntityTypeDef {
                 name: "Community".to_string(),
                 description: "A cluster of related entities (from Louvain)".to_string(),
-                required_properties: vec![
-                    PropertyDef {
-                        name: "name".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Community name/summary".to_string(),
-                    },
-                ],
+                required_properties: vec![PropertyDef {
+                    name: "name".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Community name/summary".to_string(),
+                }],
                 optional_properties: vec![
                     PropertyDef {
                         name: "summary".to_string(),
@@ -239,13 +217,11 @@ impl OpenSchema {
                 description: "Employment relation".to_string(),
                 source_types: vec!["Person".to_string()],
                 target_types: vec!["Organization".to_string()],
-                properties: vec![
-                    PropertyDef {
-                        name: "role".to_string(),
-                        prop_type: PropertyType::String,
-                        description: "Job role".to_string(),
-                    },
-                ],
+                properties: vec![PropertyDef {
+                    name: "role".to_string(),
+                    prop_type: PropertyType::String,
+                    description: "Job role".to_string(),
+                }],
             },
             RelationTypeDef {
                 name: "KNOWS".to_string(),
@@ -312,7 +288,11 @@ impl GraphSchema for OpenSchema {
         &self.relation_types
     }
 
-    fn validate_entity(&self, entity_type: &str, properties: &serde_json::Value) -> GraphResult<()> {
+    fn validate_entity(
+        &self,
+        entity_type: &str,
+        properties: &serde_json::Value,
+    ) -> GraphResult<()> {
         // OpenSchema is permissive - just check that name exists
         if !properties.get("name").is_some_and(|v| v.is_string()) {
             return Err(GraphError::schema(format!(
@@ -390,6 +370,10 @@ mod tests {
 
         // Any relation type between any entity types is allowed
         assert!(schema.validate_relation("CUSTOM", "Foo", "Bar").is_ok());
-        assert!(schema.validate_relation("WORKS_FOR", "Person", "Organization").is_ok());
+        assert!(
+            schema
+                .validate_relation("WORKS_FOR", "Person", "Organization")
+                .is_ok()
+        );
     }
 }

@@ -6,6 +6,6 @@ pub mod auto_trigger;
 pub mod checkpoint;
 pub mod tree;
 
-pub use auto_trigger::{PlannerAutoTrigger, TriggerRecommendation, TaskComplexity};
+pub use auto_trigger::{PlannerAutoTrigger, TaskComplexity, TriggerRecommendation};
 pub use checkpoint::{TreeCheckpoint, TreeInfo};
 pub use tree::{PlannerTree, TaskNode, TaskNodeType, TaskStatus};
