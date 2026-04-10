@@ -55,18 +55,21 @@ impl Default for ExtractorConfig {
 }
 
 /// Entity extractor using LLM.
-pub struct EntityExtractor<P> {
-    provider: P,
+pub struct EntityExtractor {
     config: ExtractorConfig,
 }
 
-impl<P: Provider> EntityExtractor<P> {
-    pub fn new(provider: P, config: ExtractorConfig) -> Self {
-        Self { provider, config }
+impl EntityExtractor {
+    pub fn new(config: ExtractorConfig) -> Self {
+        Self { config }
     }
 
     /// Extract entities and relations from text.
-    pub async fn extract(&self, text: &str) -> GraphResult<ExtractionResult> {
+    pub async fn extract(
+        &self,
+        provider: &dyn Provider,
+        text: &str,
+    ) -> GraphResult<ExtractionResult> {
         if text.trim().is_empty() {
             return Ok(ExtractionResult {
                 entities: vec![],
@@ -83,7 +86,7 @@ impl<P: Provider> EntityExtractor<P> {
         );
 
         let result: ExtractionResult = complete_json(
-            &self.provider,
+            provider,
             &self.config.model,
             self.config.temperature,
             &system,

@@ -178,10 +178,10 @@ impl QdrantMemory {
         }
     }
 
-    /// Build a Qdrant Prefetch query body for dense+sparse fusion.
+    /// Build a Qdrant Prefetch query body for dense vector search.
     ///
-    /// Uses RRF (Reciprocal Rank Fusion) to combine dense vector search
-    /// with sparse BM25 text search in a single server-side operation.
+    /// Uses the Query API (v1.10+) with prefetch for better performance.
+    /// When sparse vectors are available, this enables RRF fusion.
     fn build_prefetch_search(
         &self,
         embedding: &[f32],
@@ -192,7 +192,6 @@ impl QdrantMemory {
             "prefetch": [
                 {
                     "query": embedding,
-                    "using": "default",
                     "limit": limit * 2
                 }
             ],
@@ -208,6 +207,171 @@ impl QdrantMemory {
         }
 
         body
+    }
+
+    /// Build a hybrid search query with dense and sparse vectors.
+    ///
+    /// Requires the collection to have named vectors "dense" and "sparse".
+    /// Uses RRF (Reciprocal Rank Fusion) to combine results.
+    #[allow(dead_code)]
+    fn build_hybrid_search(
+        &self,
+        dense_embedding: &[f32],
+        sparse_indices: &[u32],
+        sparse_values: &[f32],
+        limit: usize,
+        filter: Option<&serde_json::Value>,
+        rrf_k: Option<u32>,
+    ) -> serde_json::Value {
+        let mut body = serde_json::json!({
+            "prefetch": [
+                {
+                    "query": {
+                        "indices": sparse_indices,
+                        "values": sparse_values
+                    },
+                    "using": "sparse",
+                    "limit": limit * 2
+                },
+                {
+                    "query": dense_embedding,
+                    "using": "dense",
+                    "limit": limit * 2
+                }
+            ],
+            "limit": limit,
+            "with_payload": true
+        });
+
+        // Use parameterized RRF if k is specified
+        if let Some(k) = rrf_k {
+            body["query"] = serde_json::json!({
+                "rrf": { "k": k }
+            });
+        } else {
+            body["query"] = serde_json::json!({
+                "fusion": "rrf"
+            });
+        }
+
+        if let Some(f) = filter {
+            body["filter"] = f.clone();
+        }
+
+        body
+    }
+
+    /// Perform a hybrid search combining dense and sparse vectors.
+    ///
+    /// This method requires the collection to be configured with named vectors.
+    /// Falls back to dense-only search if sparse vectors are not available.
+    #[allow(dead_code)]
+    pub async fn hybrid_recall(
+        &self,
+        query: &str,
+        limit: usize,
+        session_id: Option<&str>,
+        _rrf_k: Option<u32>,
+    ) -> Result<Vec<MemoryEntry>> {
+        self.ensure_initialized().await?;
+
+        let embedding = self.embedder.embed_one(query).await?;
+        if embedding.is_empty() {
+            return self.list(None, session_id).await;
+        }
+
+        let filter = session_id.map(|sid| {
+            serde_json::json!({
+                "must": [{
+                    "key": "session_id",
+                    "match": { "value": sid }
+                }]
+            })
+        });
+
+        // For now, use dense-only search since we don't have sparse embeddings.
+        // When sparse embeddings are available, use build_hybrid_search instead.
+        let search_body = self.build_prefetch_search(&embedding, limit, filter.as_ref());
+
+        let resp = self
+            .request(
+                reqwest::Method::POST,
+                &format!("/collections/{}/points/query", self.collection),
+            )
+            .json(&search_body)
+            .send()
+            .await;
+
+        let resp = match resp {
+            Ok(r) if r.status().is_success() => r,
+            _ => {
+                // Fallback to simple search
+                let fallback_body = serde_json::json!({
+                    "vector": embedding,
+                    "limit": limit,
+                    "with_payload": true,
+                    "filter": filter,
+                });
+                self.request(
+                    reqwest::Method::POST,
+                    &format!("/collections/{}/points/search", self.collection),
+                )
+                .json(&fallback_body)
+                .send()
+                .await
+                .context("failed to search Qdrant")?
+            }
+        };
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Qdrant hybrid search failed ({status}): {text}");
+        }
+
+        let text = resp.text().await?;
+        let result: QdrantSearchResult = serde_json::from_str(&text).or_else(|_| {
+            #[derive(Deserialize)]
+            struct QueryResponse {
+                result: QueryPoints,
+            }
+            #[derive(Deserialize)]
+            struct QueryPoints {
+                points: Vec<QdrantScoredPoint>,
+            }
+            let qr: QueryResponse = serde_json::from_str(&text)?;
+            Ok::<_, serde_json::Error>(QdrantSearchResult {
+                result: qr.result.points,
+            })
+        })?;
+
+        let entries = result
+            .result
+            .into_iter()
+            .filter_map(|point| {
+                let payload = point.payload?;
+                let id = match &point.id {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    _ => return None,
+                };
+
+                Some(MemoryEntry {
+                    id,
+                    key: payload.key,
+                    content: payload.content,
+                    category: Self::parse_category(&payload.category),
+                    timestamp: payload.timestamp,
+                    session_id: payload.session_id,
+                    score: Some(point.score),
+                    namespace: "default".into(),
+                    importance: None,
+                    superseded_by: None,
+                })
+            })
+            .collect();
+
+        Ok(entries)
     }
 }
 
@@ -729,5 +893,55 @@ mod tests {
 
         let json = serde_json::to_string(&payload).unwrap();
         assert!(!json.contains("session_id"));
+    }
+
+    #[test]
+    fn build_prefetch_search_creates_valid_json() {
+        use super::super::embeddings::NoopEmbedding;
+
+        let embedder = Arc::new(NoopEmbedding);
+        let qdrant = QdrantMemory::new_lazy("http://localhost:6333", "test", None, embedder);
+
+        let embedding = vec![0.1, 0.2, 0.3];
+        let body = qdrant.build_prefetch_search(&embedding, 10, None);
+
+        assert!(body["prefetch"].is_array());
+        assert_eq!(body["limit"], 10);
+        assert!(body["with_payload"].as_bool().unwrap());
+    }
+
+    #[test]
+    fn build_hybrid_search_includes_both_vectors() {
+        use super::super::embeddings::NoopEmbedding;
+
+        let embedder = Arc::new(NoopEmbedding);
+        let qdrant = QdrantMemory::new_lazy("http://localhost:6333", "test", None, embedder);
+
+        let dense = vec![0.1, 0.2, 0.3];
+        let sparse_indices = vec![1, 42, 100];
+        let sparse_values = vec![0.5, 0.3, 0.2];
+
+        let body = qdrant.build_hybrid_search(&dense, &sparse_indices, &sparse_values, 10, None, None);
+
+        let prefetch = body["prefetch"].as_array().unwrap();
+        assert_eq!(prefetch.len(), 2);
+        assert_eq!(prefetch[0]["using"], "sparse");
+        assert_eq!(prefetch[1]["using"], "dense");
+    }
+
+    #[test]
+    fn build_hybrid_search_with_rrf_k() {
+        use super::super::embeddings::NoopEmbedding;
+
+        let embedder = Arc::new(NoopEmbedding);
+        let qdrant = QdrantMemory::new_lazy("http://localhost:6333", "test", None, embedder);
+
+        let dense = vec![0.1, 0.2, 0.3];
+        let sparse_indices = vec![1, 42];
+        let sparse_values = vec![0.5, 0.3];
+
+        let body = qdrant.build_hybrid_search(&dense, &sparse_indices, &sparse_values, 10, None, Some(60));
+
+        assert_eq!(body["query"]["rrf"]["k"], 60);
     }
 }

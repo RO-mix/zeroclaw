@@ -56,27 +56,24 @@ pub struct RepairResult {
 }
 
 /// Repair manager for self-correction.
-pub struct RepairManager<P> {
-    provider: P,
+pub struct RepairManager {
     distiller: Arc<MemoryDistiller>,
     config: RepairConfig,
 }
 
-impl<P: Provider> RepairManager<P> {
-    pub fn new(provider: P, client: Arc<GrafeoClient>, config: RepairConfig) -> Self {
+impl RepairManager {
+    pub fn new(client: Arc<GrafeoClient>, config: RepairConfig) -> Self {
         let distiller = Arc::new(MemoryDistiller::new(client));
-        Self {
-            provider,
-            distiller,
-            config,
-        }
+        Self { distiller, config }
     }
 
     /// Attempt to repair a failed action.
     ///
     /// Queries past error resolutions and uses LLM to suggest an alternative approach.
+    /// `provider` is passed as a parameter to avoid trait object conflicts.
     pub async fn repair(
         &self,
+        provider: &dyn Provider,
         error_type: &str,
         error_message: &str,
         context: &str,
@@ -113,7 +110,7 @@ impl<P: Provider> RepairManager<P> {
         );
 
         let suggestion: RepairSuggestion = complete_json(
-            &self.provider,
+            provider,
             &self.config.model,
             self.config.temperature,
             system,

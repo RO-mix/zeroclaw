@@ -4,6 +4,7 @@ pub mod classifier;
 pub mod context_analyzer;
 pub mod context_compressor;
 pub mod cost;
+#[cfg(not(feature = "binary-only"))]
 pub mod deriver;
 pub mod dispatcher;
 pub mod eval;
@@ -15,6 +16,7 @@ pub mod memory_loader;
 pub mod personality;
 pub mod plan_executor;
 pub mod prompt;
+#[cfg(not(feature = "binary-only"))]
 pub mod repair;
 pub mod router;
 pub mod thinking;

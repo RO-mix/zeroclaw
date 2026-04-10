@@ -1,10 +1,26 @@
 //! Entity resolution and deduplication (Universal AI Stack P3).
+//!
+//! Provides entity matching, merging, and batch deduplication for the knowledge graph.
 
-use tracing::{debug, info};
+use serde::{Deserialize, Serialize};
+use tracing::{debug, info, warn};
 
 use crate::graph::client::{GrafeoClient, GraphEntity};
 use crate::graph::config_traits::{EntityResolutionView, MergeStrategyView};
 use crate::graph::error::GraphResult;
+
+/// Result of a merge operation.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MergeResult {
+    /// Number of entities merged.
+    pub merged_count: usize,
+    /// Number of entities skipped (duplicates found but not merged).
+    pub skipped_count: usize,
+    /// Number of relations transferred.
+    pub relations_transferred: usize,
+    /// Entity types processed.
+    pub entity_types: Vec<String>,
+}
 
 /// Entity resolver for deduplication.
 pub struct EntityResolver {
@@ -130,83 +146,263 @@ impl EntityResolver {
         client: &GrafeoClient,
         entity_type: &str,
         limit: usize,
-    ) -> GraphResult<usize> {
+    ) -> GraphResult<MergeResult> {
         if !self.config.enabled {
-            return Ok(0);
+            return Ok(MergeResult::default());
         }
 
         let candidates = client
             .find_duplicate_candidates(entity_type, self.config.similarity_threshold, limit)
             .await?;
 
-        let mut merged_count = 0;
+        let mut result = MergeResult {
+            entity_types: vec![entity_type.to_string()],
+            ..Default::default()
+        };
+
         for (entity_a, entity_b, score) in candidates {
             if score >= self.config.similarity_threshold {
                 match self.config.strategy {
                     MergeStrategyView::Update => {
-                        self.merge_entities(client, &entity_a, &entity_b).await?;
-                        merged_count += 1;
+                        let relations = self
+                            .merge_entities(client, &entity_a, &entity_b)
+                            .await?;
+                        result.merged_count += 1;
+                        result.relations_transferred += relations;
                     }
                     MergeStrategyView::Skip => {
                         debug!(
                             a = %entity_a.id,
                             b = %entity_b.id,
+                            score,
                             "Skipping duplicate pair"
                         );
+                        result.skipped_count += 1;
                     }
                     MergeStrategyView::CreateNew => {}
                 }
             }
         }
 
-        info!(entity_type, merged_count, "Batch deduplication complete");
-        Ok(merged_count)
+        info!(
+            entity_type,
+            merged = result.merged_count,
+            skipped = result.skipped_count,
+            relations = result.relations_transferred,
+            "Batch deduplication complete"
+        );
+        Ok(result)
+    }
+
+    /// Deduplicate all entity types in the graph.
+    pub async fn deduplicate_all(
+        &self,
+        client: &GrafeoClient,
+        limit_per_type: usize,
+    ) -> GraphResult<MergeResult> {
+        if !self.config.enabled {
+            return Ok(MergeResult::default());
+        }
+
+        let entity_types = self.get_entity_types(client).await?;
+        let mut total_result = MergeResult::default();
+
+        for entity_type in &entity_types {
+            match self.deduplicate_batch(client, entity_type, limit_per_type).await {
+                Ok(batch_result) => {
+                    total_result.merged_count += batch_result.merged_count;
+                    total_result.skipped_count += batch_result.skipped_count;
+                    total_result.relations_transferred += batch_result.relations_transferred;
+                    total_result.entity_types.push(entity_type.clone());
+                }
+                Err(e) => {
+                    warn!(entity_type, error = %e, "Failed to deduplicate entity type");
+                }
+            }
+        }
+
+        info!(
+            types = total_result.entity_types.len(),
+            merged = total_result.merged_count,
+            skipped = total_result.skipped_count,
+            "Full deduplication complete"
+        );
+        Ok(total_result)
+    }
+
+    /// Get all entity types (labels) in the graph.
+    async fn get_entity_types(&self, client: &GrafeoClient) -> GraphResult<Vec<String>> {
+        let query = r#"
+            CALL db.labels()
+            YIELD label
+            WHERE label <> 'CommunitySummary' AND label <> 'Community'
+            RETURN label
+        "#;
+
+        let result = client.execute_cypher(query, None).await?;
+
+        let mut types = Vec::new();
+        if let Some(data) = result
+            .get("results")
+            .and_then(|r| r.get(0))
+            .and_then(|r| r.get("data"))
+            .and_then(|d| d.as_array())
+        {
+            for item in data {
+                if let Some(label) = item
+                    .get("row")
+                    .and_then(|r| r.get(0))
+                    .and_then(|v| v.as_str())
+                {
+                    types.push(label.to_string());
+                }
+            }
+        }
+
+        debug!(count = types.len(), "Found entity types");
+        Ok(types)
     }
 
     /// Merge entity B into entity A, transferring relations and deleting B.
+    /// Returns the number of relations transferred.
     async fn merge_entities(
         &self,
         client: &GrafeoClient,
         target: &GraphEntity,
         source: &GraphEntity,
-    ) -> GraphResult<()> {
-        let query = r#"
-            MATCH (source {id: $source_id})
+    ) -> GraphResult<usize> {
+        let merged_props = merge_properties(&target.properties, &source.properties);
+        let merged_chunks = merge_chunks(&target.source_chunk_ids, &source.source_chunk_ids);
+
+        // Step 1: Update target properties
+        let update_query = r#"
             MATCH (target {id: $target_id})
-            
-            // Transfer incoming relations
-            OPTIONAL MATCH (other)-[r_in]->(source)
-            WHERE other.id <> target.id
-            FOREACH (_ IN CASE WHEN r_in IS NOT NULL THEN [1] ELSE [] END |
-                MERGE (other)-[new_r_in:MERGED_RELATION]->(target)
-            )
-            
-            // Transfer outgoing relations
-            OPTIONAL MATCH (source)-[r_out]->(other)
-            WHERE other.id <> target.id
-            FOREACH (_ IN CASE WHEN r_out IS NOT NULL THEN [1] ELSE [] END |
-                MERGE (target)-[new_r_out:MERGED_RELATION]->(other)
-            )
-            
-            // Delete source and its relations
-            DETACH DELETE source
-            
+            SET target.properties = $merged_props,
+                target.source_chunk_ids = $merged_chunks,
+                target.merged_from = coalesce(target.merged_from, []) + [$source_id]
             RETURN target.id
         "#;
 
-        let params = serde_json::json!({
+        let update_params = serde_json::json!({
+            "target_id": target.id,
+            "source_id": source.id,
+            "merged_props": serde_json::to_string(&merged_props)?,
+            "merged_chunks": serde_json::to_string(&merged_chunks)?,
+        });
+
+        client.execute_cypher(update_query, Some(update_params)).await?;
+
+        // Step 2: Transfer incoming relations (create new, then delete old)
+        let transfer_incoming = r#"
+            MATCH (other)-[r]->(source {id: $source_id})
+            WHERE other.id <> $target_id
+            WITH other, source, type(r) as relType, properties(r) as relProps
+            MATCH (target {id: $target_id})
+            MERGE (other)-[new_r:RELATES_TO]->(target)
+            SET new_r = relProps, new_r.original_type = relType
+            RETURN count(new_r) as transferred
+        "#;
+
+        let transfer_in_params = serde_json::json!({
             "source_id": source.id,
             "target_id": target.id,
         });
 
-        client.execute_cypher(query, Some(params)).await?;
+        let in_result = client.execute_cypher(transfer_incoming, Some(transfer_in_params)).await?;
+        let incoming = in_result
+            .get("results")
+            .and_then(|r| r.get(0))
+            .and_then(|r| r.get("data"))
+            .and_then(|d| d.get(0))
+            .and_then(|d| d.get("row"))
+            .and_then(|r| r.get(0))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize;
+
+        // Step 3: Transfer outgoing relations
+        let transfer_outgoing = r#"
+            MATCH (source {id: $source_id})-[r]->(other)
+            WHERE other.id <> $target_id
+            WITH source, other, type(r) as relType, properties(r) as relProps
+            MATCH (target {id: $target_id})
+            MERGE (target)-[new_r:RELATES_TO]->(other)
+            SET new_r = relProps, new_r.original_type = relType
+            RETURN count(new_r) as transferred
+        "#;
+
+        let transfer_out_params = serde_json::json!({
+            "source_id": source.id,
+            "target_id": target.id,
+        });
+
+        let out_result = client.execute_cypher(transfer_outgoing, Some(transfer_out_params)).await?;
+        let outgoing = out_result
+            .get("results")
+            .and_then(|r| r.get(0))
+            .and_then(|r| r.get("data"))
+            .and_then(|d| d.get(0))
+            .and_then(|d| d.get("row"))
+            .and_then(|r| r.get(0))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize;
+
+        // Step 4: Delete source entity and its relations
+        let delete_query = r#"
+            MATCH (source {id: $source_id})
+            DETACH DELETE source
+        "#;
+
+        let delete_params = serde_json::json!({
+            "source_id": source.id,
+        });
+
+        client.execute_cypher(delete_query, Some(delete_params)).await?;
+
+        let total = incoming + outgoing;
         debug!(
             target_id = %target.id,
             source_id = %source.id,
+            incoming,
+            outgoing,
             "Entities merged"
         );
-        Ok(())
+        Ok(total)
     }
+
+    /// Find and report potential duplicates without merging.
+    pub async fn find_duplicates(
+        &self,
+        client: &GrafeoClient,
+        entity_type: &str,
+        limit: usize,
+    ) -> GraphResult<Vec<DuplicateCandidate>> {
+        let candidates = client
+            .find_duplicate_candidates(entity_type, self.config.similarity_threshold, limit)
+            .await?;
+
+        Ok(candidates
+            .into_iter()
+            .map(|(a, b, score)| DuplicateCandidate {
+                entity_a_id: a.id,
+                entity_a_name: a.name,
+                entity_b_id: b.id,
+                entity_b_name: b.name,
+                similarity: score,
+                entity_type: entity_type.to_string(),
+            })
+            .collect())
+    }
+}
+
+/// A candidate duplicate pair for review.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateCandidate {
+    pub entity_a_id: String,
+    pub entity_a_name: String,
+    pub entity_b_id: String,
+    pub entity_b_name: String,
+    pub similarity: f32,
+    pub entity_type: String,
 }
 
 impl Default for EntityResolver {
@@ -215,21 +411,38 @@ impl Default for EntityResolver {
     }
 }
 
-/// Merge two JSON property objects (new values override old).
+/// Merge two JSON property objects with smart value handling.
+///
+/// - Arrays are concatenated and deduplicated
+/// - Objects are recursively merged
+/// - Scalars from `new` override `existing`
 fn merge_properties(existing: &serde_json::Value, new: &serde_json::Value) -> serde_json::Value {
     match (existing, new) {
         (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
             let mut merged = a.clone();
             for (k, v) in b {
-                merged.insert(k.clone(), v.clone());
+                if let Some(existing_val) = a.get(k) {
+                    merged.insert(k.clone(), merge_properties(existing_val, v));
+                } else {
+                    merged.insert(k.clone(), v.clone());
+                }
             }
             serde_json::Value::Object(merged)
+        }
+        (serde_json::Value::Array(a), serde_json::Value::Array(b)) => {
+            let mut merged = a.clone();
+            for item in b {
+                if !merged.contains(item) {
+                    merged.push(item.clone());
+                }
+            }
+            serde_json::Value::Array(merged)
         }
         _ => new.clone(),
     }
 }
 
-/// Merge chunk ID lists, deduplicating.
+/// Merge chunk ID lists, deduplicating while preserving order.
 fn merge_chunks(existing: &[String], new: &[String]) -> Vec<String> {
     let mut combined: Vec<String> = existing.to_vec();
     for chunk in new {
@@ -238,6 +451,60 @@ fn merge_chunks(existing: &[String], new: &[String]) -> Vec<String> {
         }
     }
     combined
+}
+
+/// Compute name similarity using Levenshtein distance (fallback for local use).
+#[allow(dead_code)]
+fn name_similarity(a: &str, b: &str) -> f32 {
+    let a_lower = a.to_lowercase();
+    let b_lower = b.to_lowercase();
+
+    if a_lower == b_lower {
+        return 1.0;
+    }
+
+    let len_a = a_lower.chars().count();
+    let len_b = b_lower.chars().count();
+    let max_len = len_a.max(len_b);
+
+    if max_len == 0 {
+        return 1.0;
+    }
+
+    let distance = levenshtein_distance(&a_lower, &b_lower);
+    1.0 - (distance as f32 / max_len as f32)
+}
+
+/// Levenshtein distance between two strings.
+#[allow(dead_code)]
+fn levenshtein_distance(a: &str, b: &str) -> usize {
+    let a_chars: Vec<char> = a.chars().collect();
+    let b_chars: Vec<char> = b.chars().collect();
+    let len_a = a_chars.len();
+    let len_b = b_chars.len();
+
+    if len_a == 0 {
+        return len_b;
+    }
+    if len_b == 0 {
+        return len_a;
+    }
+
+    let mut prev_row: Vec<usize> = (0..=len_b).collect();
+    let mut curr_row: Vec<usize> = vec![0; len_b + 1];
+
+    for (i, ca) in a_chars.iter().enumerate() {
+        curr_row[0] = i + 1;
+        for (j, cb) in b_chars.iter().enumerate() {
+            let cost = if ca == cb { 0 } else { 1 };
+            curr_row[j + 1] = (prev_row[j + 1] + 1)
+                .min(curr_row[j] + 1)
+                .min(prev_row[j] + cost);
+        }
+        std::mem::swap(&mut prev_row, &mut curr_row);
+    }
+
+    prev_row[len_b]
 }
 
 #[cfg(test)]
@@ -275,5 +542,66 @@ mod tests {
         };
         let resolver = EntityResolver::from_view(&config);
         assert!(!resolver.should_merge());
+    }
+
+    #[test]
+    fn merge_properties_combines_objects() {
+        let existing = serde_json::json!({
+            "name": "Alice",
+            "age": 30,
+            "tags": ["developer"]
+        });
+        let new = serde_json::json!({
+            "age": 31,
+            "city": "NYC",
+            "tags": ["engineer"]
+        });
+
+        let merged = merge_properties(&existing, &new);
+
+        assert_eq!(merged["name"], "Alice");
+        assert_eq!(merged["age"], 31);
+        assert_eq!(merged["city"], "NYC");
+        let tags = merged["tags"].as_array().unwrap();
+        assert!(tags.contains(&serde_json::json!("developer")));
+        assert!(tags.contains(&serde_json::json!("engineer")));
+    }
+
+    #[test]
+    fn merge_chunks_deduplicates() {
+        let existing = vec!["chunk1".to_string(), "chunk2".to_string()];
+        let new = vec!["chunk2".to_string(), "chunk3".to_string()];
+
+        let merged = merge_chunks(&existing, &new);
+
+        assert_eq!(merged.len(), 3);
+        assert!(merged.contains(&"chunk1".to_string()));
+        assert!(merged.contains(&"chunk2".to_string()));
+        assert!(merged.contains(&"chunk3".to_string()));
+    }
+
+    #[test]
+    fn name_similarity_exact_match() {
+        assert!((name_similarity("Alice", "alice") - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn name_similarity_partial_match() {
+        let sim = name_similarity("Alice", "Alicia");
+        assert!(sim > 0.7);
+        assert!(sim < 1.0);
+    }
+
+    #[test]
+    fn name_similarity_no_match() {
+        let sim = name_similarity("Alice", "Bob");
+        assert!(sim < 0.5);
+    }
+
+    #[test]
+    fn levenshtein_distance_basic() {
+        assert_eq!(levenshtein_distance("kitten", "sitting"), 3);
+        assert_eq!(levenshtein_distance("", "abc"), 3);
+        assert_eq!(levenshtein_distance("abc", "abc"), 0);
     }
 }

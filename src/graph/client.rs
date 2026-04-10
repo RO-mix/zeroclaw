@@ -312,6 +312,64 @@ impl GrafeoClient {
         }
     }
 
+    /// Get relationships for an entity up to a specified depth.
+    ///
+    /// Returns tuples of (relation_type, target_name, target_id).
+    pub async fn get_entity_relations(
+        &self,
+        entity_id: &str,
+        depth: usize,
+    ) -> GraphResult<Vec<(String, String, String)>> {
+        let query = format!(
+            r#"
+            MATCH (n {{id: $id}})-[r*1..{}]->(m)
+            UNWIND r as rel
+            WITH DISTINCT type(rel) as relType, endNode(rel) as target
+            RETURN relType, target.name as targetName, target.id as targetId
+            "#,
+            depth
+        );
+
+        let params = serde_json::json!({ "id": entity_id });
+        let result = self.execute_cypher(&query, Some(params)).await?;
+
+        let mut relations = Vec::new();
+        if let Some(data) = result
+            .get("results")
+            .and_then(|r| r.get(0))
+            .and_then(|r| r.get("data"))
+            .and_then(|d| d.as_array())
+        {
+            for item in data {
+                if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
+                    let rel_type = row
+                        .first()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("RELATES_TO")
+                        .to_string();
+                    let target_name = row
+                        .get(1)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let target_id = row
+                        .get(2)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    relations.push((rel_type, target_name, target_id));
+                }
+            }
+        }
+
+        debug!(
+            entity_id,
+            count = relations.len(),
+            "Found entity relations"
+        );
+        Ok(relations)
+    }
+
     /// Perform hybrid search using Grafeo's built-in capabilities.
     ///
     /// Combines vector similarity and text search for optimal retrieval.

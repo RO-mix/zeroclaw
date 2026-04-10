@@ -49,19 +49,19 @@ pub struct SpecialistResult {
 }
 
 /// Deduction specialist — derives logical necessities from explicit facts.
-pub struct DeductionSpecialist<P> {
-    provider: P,
+pub struct DeductionSpecialist {
     config: SpecialistConfig,
 }
 
-impl<P: Provider> DeductionSpecialist<P> {
-    pub fn new(provider: P, config: SpecialistConfig) -> Self {
-        Self { provider, config }
+impl DeductionSpecialist {
+    pub fn new(config: SpecialistConfig) -> Self {
+        Self { config }
     }
 
     /// Run deduction on explicit observations, optionally guided by surprisal hints.
     pub async fn run<S: ObservationStore>(
         &self,
+        provider: &dyn Provider,
         store: &S,
         peer_id: &str,
         hints: Option<&[String]>,
@@ -96,7 +96,7 @@ impl<P: Provider> DeductionSpecialist<P> {
         let user = format!("Explicit facts:\n- {facts_block}{hint_block}");
 
         let result: DerivationResult = complete_json(
-            &self.provider,
+            provider,
             &self.config.model,
             self.config.temperature,
             &system,
@@ -126,19 +126,19 @@ impl<P: Provider> DeductionSpecialist<P> {
 }
 
 /// Induction specialist — finds patterns across observations.
-pub struct InductionSpecialist<P> {
-    provider: P,
+pub struct InductionSpecialist {
     config: SpecialistConfig,
 }
 
-impl<P: Provider> InductionSpecialist<P> {
-    pub fn new(provider: P, config: SpecialistConfig) -> Self {
-        Self { provider, config }
+impl InductionSpecialist {
+    pub fn new(config: SpecialistConfig) -> Self {
+        Self { config }
     }
 
     /// Run induction on all observations to find patterns.
     pub async fn run<S: ObservationStore>(
         &self,
+        provider: &dyn Provider,
         store: &S,
         peer_id: &str,
         hints: Option<&[String]>,
@@ -174,7 +174,7 @@ impl<P: Provider> InductionSpecialist<P> {
         let user = format!("Observations:\n{obs_block}{hint_block}");
 
         let result: DerivationResult = complete_json(
-            &self.provider,
+            provider,
             &self.config.model,
             self.config.temperature,
             &system,

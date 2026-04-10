@@ -29,8 +29,8 @@ pub fn extract_json_object(text: &str) -> Option<&str> {
 /// Ask the model for JSON matching `T`'s schema, with bounded parse retries.
 ///
 /// On failure, the previous parse error is appended so the model can self-correct.
-pub async fn complete_json<P, T>(
-    provider: &P,
+pub async fn complete_json<T>(
+    provider: &dyn Provider,
     model: &str,
     temperature: f64,
     system_instructions: &str,
@@ -38,7 +38,6 @@ pub async fn complete_json<P, T>(
     max_retries: u32,
 ) -> anyhow::Result<T>
 where
-    P: Provider + ?Sized,
     T: DeserializeOwned + JsonSchema,
 {
     let schema = serde_json::to_string_pretty(&schemars::schema_for!(T))

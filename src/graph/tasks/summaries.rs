@@ -13,6 +13,9 @@ use crate::llm::complete_json;
 use crate::providers::traits::Provider;
 use schemars::JsonSchema;
 
+#[allow(unused_imports)]
+use std::marker::PhantomData;
+
 /// A community summary stored in the graph.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommunitySummary {
@@ -51,23 +54,22 @@ impl Default for SummaryConfig {
 }
 
 /// Community summarizer using LLM.
-pub struct CommunitySummarizer<P> {
-    provider: P,
+pub struct CommunitySummarizer {
     client: Arc<GrafeoClient>,
     config: SummaryConfig,
 }
 
-impl<P: Provider> CommunitySummarizer<P> {
-    pub fn new(provider: P, client: Arc<GrafeoClient>, config: SummaryConfig) -> Self {
-        Self {
-            provider,
-            client,
-            config,
-        }
+impl CommunitySummarizer {
+    pub fn new(client: Arc<GrafeoClient>, config: SummaryConfig) -> Self {
+        Self { client, config }
     }
 
     /// Summarize a single community by its ID.
-    pub async fn summarize_community(&self, community_id: &str) -> GraphResult<CommunitySummary> {
+    pub async fn summarize_community(
+        &self,
+        provider: &dyn Provider,
+        community_id: &str,
+    ) -> GraphResult<CommunitySummary> {
         let entities = self.fetch_community_entities(community_id).await?;
 
         if entities.is_empty() {
@@ -90,7 +92,7 @@ impl<P: Provider> CommunitySummarizer<P> {
         let user = format!("Community entities:\n{entity_list}");
 
         let response: SummaryResponse = complete_json(
-            &self.provider,
+            provider,
             &self.config.model,
             self.config.temperature,
             system,
@@ -116,12 +118,15 @@ impl<P: Provider> CommunitySummarizer<P> {
     }
 
     /// Summarize all communities in the graph.
-    pub async fn summarize_all(&self) -> GraphResult<Vec<CommunitySummary>> {
+    pub async fn summarize_all(
+        &self,
+        provider: &dyn Provider,
+    ) -> GraphResult<Vec<CommunitySummary>> {
         let community_ids = self.fetch_community_ids().await?;
         let mut summaries = Vec::new();
 
         for cid in community_ids {
-            match self.summarize_community(&cid).await {
+            match self.summarize_community(provider, &cid).await {
                 Ok(s) => summaries.push(s),
                 Err(e) => {
                     debug!(community_id = %cid, error = %e, "Failed to summarize community");

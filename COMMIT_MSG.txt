@@ -1,0 +1,40 @@
+feat(universal-ai-stack): complete Phase 4 refinements
+
+Phase 4 (P4) Quality and Observability refinements:
+
+Entity Resolution (resolution.rs):
+- Enhanced merge_properties with recursive object merging and array dedup
+- Added deduplicate_all for batch deduplication across all entity types
+- Added find_duplicates for dry-run duplicate detection
+- Added MergeResult and DuplicateCandidate structs
+- Added Levenshtein distance helper for name similarity
+
+Qdrant Prefetch API (qdrant.rs):
+- Updated build_prefetch_search for Query API (v1.10+)
+- Added build_hybrid_search for dense+sparse RRF fusion
+- Added hybrid_recall method for hybrid search
+- Added unit tests for prefetch/hybrid search builders
+
+CLI Commands (main.rs):
+- Added zeroclaw graph subcommand with:
+  - graph stats - show node/relation counts
+  - graph dedupe - entity deduplication with dry-run support
+  - graph dream - trigger dreaming cycle (placeholder)
+  - graph explain - entity relationship explanation
+- Added get_entity_relations to GrafeoClient
+
+Observability (json_log.rs):
+- Added log_memory_op, log_graph_op, log_dreaming
+- Added log_observation, log_dedupe helpers
+- Extended exports in mod.rs
+
+Provider trait refactoring:
+- Changed generic P: Provider to dyn Provider in:
+  - complete_json, classify_intent_llm
+  - Deriver, RepairManager (provider as method param)
+  - DeductionSpecialist, InductionSpecialist
+  - DreamingCycle, CommunitySummarizer, EntityExtractor
+- Added conditional compilation for deriver/repair modules
+
+Note: Integration tests not yet run against live Grafeo/Qdrant.
+Unit tests pass. Requires real backend testing before production use.

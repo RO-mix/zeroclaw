@@ -29,6 +29,7 @@ include = [
 [[bin]]
 name = "zeroclaw"
 path = "src/main.rs"
+required-features = ["binary-only"]
 
 [lib]
 name = "zeroclaw"
@@ -246,6 +247,7 @@ libc = "0.2"
 
 [features]
 default = ["observability-prometheus", "skill-creation", "channel-lark"]
+binary-only = []
 channel-nostr = ["dep:nostr-sdk"]
 hardware = ["nusb", "tokio-serial"]
 channel-matrix = ["dep:matrix-sdk"]

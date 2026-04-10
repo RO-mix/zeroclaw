@@ -82,14 +82,11 @@ pub fn classify_intent_heuristic(query: &str) -> QueryIntent {
 }
 
 /// LLM-based classification using structured JSON (small temperature).
-pub async fn classify_intent_llm<P>(
-    provider: &P,
+pub async fn classify_intent_llm(
+    provider: &dyn Provider,
     model: &str,
     query: &str,
-) -> anyhow::Result<QueryIntent>
-where
-    P: Provider + ?Sized,
-{
+) -> anyhow::Result<QueryIntent> {
     let sys = "You classify user queries into exactly one intent label. Be concise in rationale.";
     let user = format!("User query:\n{query}");
     let parsed: IntentClassification = complete_json(provider, model, 0.1, sys, &user, 3).await?;

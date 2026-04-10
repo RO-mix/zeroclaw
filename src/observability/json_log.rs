@@ -124,6 +124,69 @@ pub fn log_error(error_type: &str, message: &str, context: Option<&str>) {
         .emit_warn();
 }
 
+/// Log a memory operation.
+pub fn log_memory_op(operation: &str, key: &str, success: bool, duration_ms: u64) {
+    let msg = format!("Memory {}: {}", operation, key);
+    let event = AgentLogEvent::new("memory", msg)
+        .with_metadata(serde_json::json!({
+            "operation": operation,
+            "key": key,
+            "success": success,
+        }))
+        .with_duration(duration_ms);
+
+    if success {
+        event.emit();
+    } else {
+        event.emit_warn();
+    }
+}
+
+/// Log a graph operation.
+pub fn log_graph_op(operation: &str, entity_count: usize, duration_ms: u64) {
+    AgentLogEvent::new("graph", format!("Graph {}: {} entities", operation, entity_count))
+        .with_metadata(serde_json::json!({
+            "operation": operation,
+            "entity_count": entity_count,
+        }))
+        .with_duration(duration_ms)
+        .emit();
+}
+
+/// Log a dreaming cycle event.
+pub fn log_dreaming(phase: &str, observations_created: usize, duration_ms: u64) {
+    AgentLogEvent::new("dreaming", format!("Dreaming {}: {} observations", phase, observations_created))
+        .with_metadata(serde_json::json!({
+            "phase": phase,
+            "observations_created": observations_created,
+        }))
+        .with_duration(duration_ms)
+        .emit();
+}
+
+/// Log an observation event.
+pub fn log_observation(peer_id: &str, level: &str, content: &str) {
+    AgentLogEvent::new("observation", format!("[{}] {}", level, content))
+        .with_metadata(serde_json::json!({
+            "peer_id": peer_id,
+            "level": level,
+            "content": content,
+        }))
+        .emit();
+}
+
+/// Log a deduplication event.
+pub fn log_dedupe(entity_type: &str, merged: usize, skipped: usize, duration_ms: u64) {
+    AgentLogEvent::new("dedupe", format!("Deduplicated {}: {} merged, {} skipped", entity_type, merged, skipped))
+        .with_metadata(serde_json::json!({
+            "entity_type": entity_type,
+            "merged": merged,
+            "skipped": skipped,
+        }))
+        .with_duration(duration_ms)
+        .emit();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,5 +200,27 @@ mod tests {
         let json = serde_json::to_string(&event).unwrap();
         assert!(json.contains("\"event_type\":\"test\""));
         assert!(json.contains("\"duration_ms\":100"));
+    }
+
+    #[test]
+    fn event_without_metadata_serializes() {
+        let event = AgentLogEvent::new("simple", "Simple event");
+        let json = serde_json::to_string(&event).unwrap();
+        assert!(json.contains("\"event_type\":\"simple\""));
+        assert!(!json.contains("\"metadata\""));
+    }
+
+    #[test]
+    fn event_without_duration_serializes() {
+        let event = AgentLogEvent::new("noduration", "No duration");
+        let json = serde_json::to_string(&event).unwrap();
+        assert!(!json.contains("\"duration_ms\""));
+    }
+
+    #[test]
+    fn event_has_timestamp() {
+        let event = AgentLogEvent::new("timed", "Has timestamp");
+        let json = serde_json::to_string(&event).unwrap();
+        assert!(json.contains("\"timestamp\""));
     }
 }

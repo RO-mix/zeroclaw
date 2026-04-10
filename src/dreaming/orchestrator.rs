@@ -38,14 +38,13 @@ pub struct DreamResult {
 }
 
 /// Orchestrates the full dreaming cycle for a peer.
-pub struct DreamingCycle<P> {
-    provider: P,
+pub struct DreamingCycle {
     config: DreamingConfig,
 }
 
-impl<P: Provider + Clone> DreamingCycle<P> {
-    pub fn new(provider: P, config: DreamingConfig) -> Self {
-        Self { provider, config }
+impl DreamingCycle {
+    pub fn new(config: DreamingConfig) -> Self {
+        Self { config }
     }
 
     /// Run the full dreaming cycle for a peer.
@@ -56,6 +55,7 @@ impl<P: Provider + Clone> DreamingCycle<P> {
     /// 2. Induction specialist — find patterns
     pub async fn run<S: ObservationStore>(
         &self,
+        provider: &dyn Provider,
         store: &S,
         peer_id: &str,
     ) -> anyhow::Result<DreamResult> {
@@ -76,13 +76,11 @@ impl<P: Provider + Clone> DreamingCycle<P> {
 
         let hints_ref = hints.as_deref();
 
-        let deduction =
-            DeductionSpecialist::new(self.provider.clone(), self.config.deduction.clone());
-        let deduction_result = deduction.run(store, peer_id, hints_ref).await?;
+        let deduction = DeductionSpecialist::new(self.config.deduction.clone());
+        let deduction_result = deduction.run(provider, store, peer_id, hints_ref).await?;
 
-        let induction =
-            InductionSpecialist::new(self.provider.clone(), self.config.induction.clone());
-        let induction_result = induction.run(store, peer_id, hints_ref).await?;
+        let induction = InductionSpecialist::new(self.config.induction.clone());
+        let induction_result = induction.run(provider, store, peer_id, hints_ref).await?;
 
         let total = deduction_result.created + induction_result.created;
         info!(peer_id, total, "Dreaming cycle complete");

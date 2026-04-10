@@ -50,22 +50,19 @@ impl Default for DeriverConfig {
 }
 
 /// Deriver agent that extracts observations from conversation turns.
-pub struct Deriver<P, O, C> {
-    provider: P,
+pub struct Deriver<O, C> {
     obs_store: O,
     card_store: C,
     config: DeriverConfig,
 }
 
-impl<P, O, C> Deriver<P, O, C>
+impl<O, C> Deriver<O, C>
 where
-    P: Provider,
     O: ObservationStore,
     C: PeerCardStore,
 {
-    pub fn new(provider: P, obs_store: O, card_store: C, config: DeriverConfig) -> Self {
+    pub fn new(obs_store: O, card_store: C, config: DeriverConfig) -> Self {
         Self {
-            provider,
             obs_store,
             card_store,
             config,
@@ -75,8 +72,10 @@ where
     /// Extract observations from a batch of messages for a peer.
     ///
     /// `messages` should be recent conversation turns (user + assistant).
+    /// `provider` is passed as a parameter to avoid trait object conflicts.
     pub async fn derive(
         &self,
+        provider: &dyn Provider,
         peer_id: &str,
         messages: &[String],
         source_ids: &[String],
@@ -96,7 +95,7 @@ where
         );
 
         let result: ExtractionResult = complete_json(
-            &self.provider,
+            provider,
             &self.config.model,
             self.config.temperature,
             &system,

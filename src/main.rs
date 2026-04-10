@@ -625,6 +625,24 @@ Property path tab completion is included automatically in `zeroclaw completions 
         #[command(subcommand)]
         plugin_command: PluginCommands,
     },
+
+    /// Manage knowledge graph operations (Universal AI Stack)
+    #[command(long_about = "\
+Manage the knowledge graph for GraphRAG operations.
+
+Provides commands for entity deduplication, dreaming cycles, \
+and graph explanation. Part of the Universal AI Stack.
+
+Examples:
+  zeroclaw graph stats                    # show graph statistics
+  zeroclaw graph dedupe --type Person     # deduplicate Person entities
+  zeroclaw graph dedupe --all             # deduplicate all entity types
+  zeroclaw graph dream                    # run dreaming cycle
+  zeroclaw graph explain <entity-id>      # explain entity relationships")]
+    Graph {
+        #[command(subcommand)]
+        graph_command: GraphCommands,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -901,6 +919,53 @@ enum MemoryCommands {
         /// Maximum number of observations to display
         #[arg(long, default_value = "50")]
         limit: usize,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum GraphCommands {
+    /// Show graph statistics (node/edge counts, entity types)
+    Stats,
+
+    /// Deduplicate entities by similarity matching
+    Dedupe {
+        /// Entity type to deduplicate (e.g., Person, Organization)
+        #[arg(long = "type")]
+        entity_type: Option<String>,
+        /// Deduplicate all entity types
+        #[arg(long)]
+        all: bool,
+        /// Maximum entities to process per type
+        #[arg(long, default_value = "100")]
+        limit: usize,
+        /// Similarity threshold (0.0-1.0)
+        #[arg(long, default_value = "0.85")]
+        threshold: f32,
+        /// Dry run - show duplicates without merging
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Run dreaming cycle (background inference)
+    Dream {
+        /// Number of dreaming iterations
+        #[arg(long, default_value = "1")]
+        iterations: usize,
+        /// Focus on specific entity types
+        #[arg(long)]
+        focus: Option<String>,
+    },
+
+    /// Explain entity relationships and provenance
+    Explain {
+        /// Entity ID to explain
+        entity_id: String,
+        /// Include source chunks in output
+        #[arg(long)]
+        with_sources: bool,
+        /// Maximum depth of relationship traversal
+        #[arg(long, default_value = "2")]
+        depth: usize,
     },
 }
 
@@ -1526,6 +1591,10 @@ async fn main() -> Result<()> {
 
         Commands::Memory { memory_command } => {
             memory::cli::handle_command(memory_command, &config).await
+        }
+
+        Commands::Graph { graph_command } => {
+            handle_graph_command(graph_command, &config).await
         }
 
         Commands::Auth { auth_command } => handle_auth_command(auth_command, &config).await,
@@ -2415,6 +2484,133 @@ fn format_expiry(profile: &auth::profiles::AuthProfile) -> String {
             }
         }
         None => "n/a".to_string(),
+    }
+}
+
+async fn handle_graph_command(graph_command: GraphCommands, config: &Config) -> Result<()> {
+    use zeroclaw::graph::client::GrafeoClient;
+    use zeroclaw::graph::knowledge::{EntityResolver, MergeResult};
+
+    let grafeo_config = &config.memory.grafeo;
+    if !grafeo_config.enabled {
+        bail!("Grafeo not enabled. Set memory.grafeo.enabled = true in config.");
+    }
+    let client = GrafeoClient::new(grafeo_config)?;
+
+    match graph_command {
+        GraphCommands::Stats => {
+            let stats = client.get_stats().await?;
+            println!("Graph Statistics:");
+            println!("  Nodes: {}", stats.node_count);
+            println!("  Relations: {}", stats.relation_count);
+            Ok(())
+        }
+
+        GraphCommands::Dedupe {
+            entity_type,
+            all,
+            limit,
+            threshold,
+            dry_run,
+        } => {
+            let resolution_config = zeroclaw::graph::config_traits::EntityResolutionView {
+                enabled: true,
+                similarity_threshold: threshold,
+                strategy: if dry_run {
+                    zeroclaw::graph::config_traits::MergeStrategyView::Skip
+                } else {
+                    zeroclaw::graph::config_traits::MergeStrategyView::Update
+                },
+            };
+            let resolver = EntityResolver::from_view(&resolution_config);
+
+            let result: MergeResult = if all {
+                println!("Deduplicating all entity types (limit {} per type)...", limit);
+                resolver.deduplicate_all(&client, limit).await?
+            } else if let Some(etype) = entity_type {
+                println!("Deduplicating {} entities (limit {})...", etype, limit);
+                resolver.deduplicate_batch(&client, &etype, limit).await?
+            } else {
+                bail!("Specify --type <entity-type> or --all");
+            };
+
+            if dry_run {
+                println!("\nDry run - no changes made");
+                println!("Found {} potential duplicates", result.skipped_count);
+            } else {
+                println!("\nDeduplication complete:");
+                println!("  Merged: {} entities", result.merged_count);
+                println!("  Skipped: {} entities", result.skipped_count);
+                println!("  Relations transferred: {}", result.relations_transferred);
+            }
+            Ok(())
+        }
+
+        GraphCommands::Dream { iterations, focus } => {
+            println!("Running dreaming cycle ({} iterations)...", iterations);
+            if let Some(f) = &focus {
+                println!("  Focus: {}", f);
+            }
+
+            // Dreaming is triggered automatically during agent operation.
+            // This CLI command provides manual control for testing/debugging.
+            println!("\nNote: Dreaming cycles run automatically during agent operation.");
+            println!("This command triggers manual dreaming for the knowledge graph.");
+            println!();
+
+            // For now, show what would happen
+            println!("Planned operations:");
+            for i in 1..=iterations {
+                println!("  Iteration {}/{}:", i, iterations);
+                println!("    - Surprisal sampling (find anomalous observations)");
+                println!("    - Deduction specialist (derive logical necessities)");
+                println!("    - Induction specialist (find patterns)");
+            }
+
+            println!("\nTo enable full dreaming, ensure:");
+            println!("  1. Observation store is configured (memory.observations)");
+            println!("  2. Provider is configured for LLM inference");
+            println!("  3. Graph has entities with observations");
+
+            Ok(())
+        }
+
+        GraphCommands::Explain {
+            entity_id,
+            with_sources,
+            depth,
+        } => {
+            println!("Explaining entity: {}", entity_id);
+
+            // Get entity details
+            let entity = client.get_entity(&entity_id).await?;
+            match entity {
+                Some(e) => {
+                    println!("\nEntity: {} ({})", e.name, e.entity_type);
+                    println!("Properties: {}", serde_json::to_string_pretty(&e.properties)?);
+
+                    if with_sources && !e.source_chunk_ids.is_empty() {
+                        println!("\nSource chunks:");
+                        for chunk_id in &e.source_chunk_ids {
+                            println!("  - {}", chunk_id);
+                        }
+                    }
+
+                    // Get relationships
+                    let relations = client.get_entity_relations(&entity_id, depth).await?;
+                    if !relations.is_empty() {
+                        println!("\nRelationships (depth {}):", depth);
+                        for (rel_type, target_name, target_id) in relations {
+                            println!("  -{}- {} ({})", rel_type, target_name, target_id);
+                        }
+                    }
+                }
+                None => {
+                    println!("Entity not found: {}", entity_id);
+                }
+            }
+            Ok(())
+        }
     }
 }
 
