@@ -76,6 +76,7 @@ impl SurprisalSampler {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let take_n = ((scores.len() as f32) * self.config.top_percent).ceil() as usize;
         scores.truncate(take_n.max(1));
 

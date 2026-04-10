@@ -1,4 +1,5 @@
 pub mod dora;
+pub mod json_log;
 pub mod log;
 pub mod multi;
 pub mod noop;
@@ -8,18 +9,21 @@ pub mod otel;
 pub mod prometheus;
 pub mod runtime_trace;
 pub mod traits;
+pub mod vcr;
 pub mod verbose;
 
 #[allow(unused_imports)]
 pub use self::log::LogObserver;
 #[allow(unused_imports)]
 pub use self::multi::MultiObserver;
+pub use json_log::{AgentLogEvent, log_error, log_llm_call, log_retrieval, log_tool_call};
 pub use noop::NoopObserver;
 #[cfg(feature = "observability-otel")]
 pub use otel::OtelObserver;
 #[cfg(feature = "observability-prometheus")]
 pub use prometheus::PrometheusObserver;
 pub use traits::{Observer, ObserverEvent};
+pub use vcr::{Cassette, Recording, Vcr, VcrMode, hash_request};
 #[allow(unused_imports)]
 pub use verbose::VerboseObserver;
 

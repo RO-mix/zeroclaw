@@ -177,6 +177,38 @@ impl QdrantMemory {
             other => MemoryCategory::Custom(other.to_string()),
         }
     }
+
+    /// Build a Qdrant Prefetch query body for dense+sparse fusion.
+    ///
+    /// Uses RRF (Reciprocal Rank Fusion) to combine dense vector search
+    /// with sparse BM25 text search in a single server-side operation.
+    fn build_prefetch_search(
+        &self,
+        embedding: &[f32],
+        limit: usize,
+        filter: Option<&serde_json::Value>,
+    ) -> serde_json::Value {
+        let mut body = serde_json::json!({
+            "prefetch": [
+                {
+                    "query": embedding,
+                    "using": "default",
+                    "limit": limit * 2
+                }
+            ],
+            "query": {
+                "fusion": "rrf"
+            },
+            "limit": limit,
+            "with_payload": true
+        });
+
+        if let Some(f) = filter {
+            body["filter"] = f.clone();
+        }
+
+        body
+    }
 }
 
 /// Qdrant point payload structure
@@ -326,25 +358,41 @@ impl Memory for QdrantMemory {
             })
         });
 
-        let mut search_body = serde_json::json!({
-            "vector": embedding,
-            "limit": limit,
-            "with_payload": true
-        });
-
-        if let Some(f) = filter {
-            search_body["filter"] = f;
-        }
+        // Use Qdrant Prefetch API for dense+sparse fusion when available.
+        // Prefetch allows fetching candidates from multiple sources (dense vector,
+        // sparse BM25) in a single request, then RRF-fusing them server-side.
+        // Fallback: plain dense vector search if prefetch fails.
+        let search_body = self.build_prefetch_search(&embedding, limit, filter.as_ref());
 
         let resp = self
             .request(
                 reqwest::Method::POST,
-                &format!("/collections/{}/points/search", self.collection),
+                &format!("/collections/{}/points/query", self.collection),
             )
             .json(&search_body)
             .send()
-            .await
-            .context("failed to search Qdrant")?;
+            .await;
+
+        // If /query (prefetch) fails (older Qdrant), fall back to /search
+        let resp = match resp {
+            Ok(r) if r.status().is_success() => r,
+            _ => {
+                let fallback_body = serde_json::json!({
+                    "vector": embedding,
+                    "limit": limit,
+                    "with_payload": true,
+                    "filter": filter,
+                });
+                self.request(
+                    reqwest::Method::POST,
+                    &format!("/collections/{}/points/search", self.collection),
+                )
+                .json(&fallback_body)
+                .send()
+                .await
+                .context("failed to search Qdrant")?
+            }
+        };
 
         if !resp.status().is_success() {
             let status = resp.status();
@@ -352,7 +400,23 @@ impl Memory for QdrantMemory {
             anyhow::bail!("Qdrant search failed ({status}): {text}");
         }
 
-        let result: QdrantSearchResult = resp.json().await?;
+        // Try to parse as QueryResponse (prefetch) first, then SearchResult
+        let text = resp.text().await?;
+        let result: QdrantSearchResult = serde_json::from_str(&text).or_else(|_| {
+            // Prefetch returns {"result": {"points": [...]}}
+            #[derive(Deserialize)]
+            struct QueryResponse {
+                result: QueryPoints,
+            }
+            #[derive(Deserialize)]
+            struct QueryPoints {
+                points: Vec<QdrantScoredPoint>,
+            }
+            let qr: QueryResponse = serde_json::from_str(&text)?;
+            Ok::<_, serde_json::Error>(QdrantSearchResult {
+                result: qr.result.points,
+            })
+        })?;
 
         let mut entries: Vec<MemoryEntry> = result
             .result

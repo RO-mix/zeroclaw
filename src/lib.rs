@@ -480,6 +480,18 @@ pub enum MemoryCommands {
         #[arg(long)]
         yes: bool,
     },
+    /// List observations for a peer (Universal AI Stack)
+    Observations {
+        /// Peer ID to list observations for
+        #[arg(long)]
+        peer_id: String,
+        /// Filter by observation level (explicit, deductive, inductive, contradiction)
+        #[arg(long)]
+        level: Option<String>,
+        /// Maximum number of observations to display
+        #[arg(long, default_value = "50")]
+        limit: usize,
+    },
 }
 
 /// Integration subcommands
@@ -490,6 +502,42 @@ pub enum IntegrationCommands {
         /// Integration name
         name: String,
     },
+}
+
+/// Graph subsystem subcommands (Universal AI Stack)
+#[derive(Subcommand, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GraphCommands {
+    /// Run the dreaming cycle for a peer (Surprisal → Deduction → Induction)
+    Dream {
+        /// Peer ID to run dreaming for
+        #[arg(long)]
+        peer_id: String,
+        /// Skip surprisal sampling phase
+        #[arg(long)]
+        no_surprisal: bool,
+    },
+    /// Deduplicate entities of a given type
+    Dedupe {
+        /// Entity type to deduplicate (e.g., "Person", "Organization")
+        #[arg(long)]
+        entity_type: String,
+        /// Similarity threshold (0.0–1.0, default 0.85) — stored as percentage integer
+        #[arg(long, default_value = "85")]
+        threshold_pct: u8,
+        /// Maximum pairs to process
+        #[arg(long, default_value = "100")]
+        limit: usize,
+    },
+    /// Explain retrieval results for a query
+    Explain {
+        /// Query to explain
+        query: String,
+        /// Number of results to show
+        #[arg(long, default_value = "5")]
+        limit: usize,
+    },
+    /// Show graph statistics
+    Stats,
 }
 
 /// Hardware discovery subcommands

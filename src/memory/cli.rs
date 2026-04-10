@@ -21,6 +21,11 @@ pub async fn handle_command(command: crate::MemoryCommands, config: &Config) -> 
         crate::MemoryCommands::Clear { key, category, yes } => {
             handle_clear(config, key, category, yes).await
         }
+        crate::MemoryCommands::Observations {
+            peer_id,
+            level,
+            limit,
+        } => handle_observations(config, &peer_id, level.as_deref(), limit).await,
     }
 }
 
@@ -325,4 +330,44 @@ mod tests {
     fn truncate_content_empty_string() {
         assert_eq!(truncate_content("", 10), "");
     }
+}
+
+/// Handle `zeroclaw memory observations` — list observations for a peer.
+async fn handle_observations(
+    _config: &Config,
+    peer_id: &str,
+    level: Option<&str>,
+    limit: usize,
+) -> Result<()> {
+    use crate::memory::observations::ObservationLevel;
+
+    println!(
+        "Observations for peer {} (filter: {:?}, limit: {}):\n",
+        style(peer_id).cyan(),
+        level,
+        limit
+    );
+
+    // Parse level filter if provided
+    let level_filter: Option<ObservationLevel> = level.and_then(|l| match l.to_lowercase().as_str() {
+        "explicit" => Some(ObservationLevel::Explicit),
+        "deductive" => Some(ObservationLevel::Deductive),
+        "inductive" => Some(ObservationLevel::Inductive),
+        "contradiction" => Some(ObservationLevel::Contradiction),
+        _ => None,
+    });
+
+    // TODO: Wire to actual ObservationStore once implemented
+    // For now, print a placeholder message
+    println!(
+        "  {} Observation store not yet connected.",
+        style("Note:").yellow()
+    );
+    println!("  This command will list observations once the store is wired.");
+
+    if let Some(lf) = level_filter {
+        println!("  Level filter: {:?}", lf);
+    }
+
+    Ok(())
 }
