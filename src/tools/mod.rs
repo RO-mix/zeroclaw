@@ -489,20 +489,25 @@ pub fn all_tools_with_runtime(
     }
 
     // Graph subsystem tools — GraphRAG and Planner
-    // NOTE: Graph tools are currently disabled due to binary/library type conflicts.
-    // The graph module uses `crate::config::schema::*` types which differ between
-    // the library and binary compilation contexts.
     //
-    // To use graph tools, enable them via the CLI:
-    //   zeroclaw graphrag <action>
-    //   zeroclaw planner <action>
+    // NOTE: Graph tools cannot be registered in all_tools_with_runtime due to
+    // Rust's type system treating the library and binary as separate crates.
+    // The `Tool` trait from the library is incompatible with the binary's context.
     //
-    // Or integrate them directly in your code using the library's graph module.
+    // Graph tools are available through:
+    // 1. CLI commands: `zeroclaw graphrag <action>` and `zeroclaw planner <action>`
+    // 2. Direct library usage: `zeroclaw::graph::tools::{GraphRagTool, PlannerTool}`
+    // 3. GraphHook integration for automatic indexing and planner suggestions
+    //
+    // The trait-based config approach (GraphConfigProvider, GrafeoConfigProvider)
+    // successfully resolves config type conflicts, but the Tool trait itself
+    // remains incompatible across crate boundaries.
     if root_config.graph.enabled {
         tracing::info!(
             knowledge_enabled = root_config.graph.knowledge.enabled,
             planner_enabled = root_config.graph.planner.enabled,
-            "Graph subsystem enabled (tools available via CLI)"
+            grafeo_enabled = root_config.memory.grafeo.enabled,
+            "Graph subsystem enabled (tools available via CLI: zeroclaw graphrag, zeroclaw planner)"
         );
     }
 

@@ -5,8 +5,7 @@
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
-use crate::config::schema::GrafeoConfig;
-
+use super::config_traits::{GrafeoConfigProvider, GrafeoConfigSnapshot};
 use super::error::{GraphError, GraphResult};
 
 /// Entity node in the knowledge graph.
@@ -48,7 +47,7 @@ pub enum MatchType {
 
 /// Grafeo client supporting gRPC (preferred) or REST.
 pub struct GrafeoClient {
-    config: GrafeoConfig,
+    config: GrafeoConfigSnapshot,
     http_client: reqwest::Client,
     protocol: Protocol,
 }
@@ -60,8 +59,33 @@ enum Protocol {
 }
 
 impl GrafeoClient {
-    /// Create a new Grafeo client from config.
-    pub fn new(config: &GrafeoConfig) -> GraphResult<Self> {
+    /// Create a new Grafeo client from a config provider.
+    ///
+    /// Accepts any type implementing `GrafeoConfigProvider`, enabling
+    /// dynamic dispatch across binary/library boundaries.
+    pub fn new(config: &dyn GrafeoConfigProvider) -> GraphResult<Self> {
+        if !config.enabled() {
+            return Err(GraphError::NotEnabled);
+        }
+
+        let url = config.url();
+        let protocol = if url.starts_with("grpc://") {
+            Protocol::Grpc
+        } else {
+            Protocol::Rest
+        };
+
+        let http_client = crate::config::build_runtime_proxy_client("graph.grafeo");
+
+        Ok(Self {
+            config: GrafeoConfigSnapshot::from_provider(config),
+            http_client,
+            protocol,
+        })
+    }
+
+    /// Create from a snapshot directly (for internal use).
+    pub fn from_snapshot(config: GrafeoConfigSnapshot) -> GraphResult<Self> {
         if !config.enabled {
             return Err(GraphError::NotEnabled);
         }
@@ -75,7 +99,7 @@ impl GrafeoClient {
         let http_client = crate::config::build_runtime_proxy_client("graph.grafeo");
 
         Ok(Self {
-            config: config.clone(),
+            config,
             http_client,
             protocol,
         })
@@ -635,7 +659,7 @@ mod tests {
 
     #[test]
     fn protocol_detection() {
-        let grpc_config = GrafeoConfig {
+        let grpc_config = GrafeoConfigSnapshot {
             enabled: true,
             url: "grpc://localhost:7688".to_string(),
             namespace: "default".to_string(),
@@ -643,7 +667,7 @@ mod tests {
         let client = GrafeoClient::new(&grpc_config).unwrap();
         assert!(client.is_grpc());
 
-        let rest_config = GrafeoConfig {
+        let rest_config = GrafeoConfigSnapshot {
             enabled: true,
             url: "http://localhost:7474".to_string(),
             namespace: "default".to_string(),
@@ -654,7 +678,7 @@ mod tests {
 
     #[test]
     fn disabled_config_returns_error() {
-        let config = GrafeoConfig {
+        let config = GrafeoConfigSnapshot {
             enabled: false,
             url: "grpc://localhost:7688".to_string(),
             namespace: "default".to_string(),

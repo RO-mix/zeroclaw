@@ -1,18 +1,26 @@
 //! Entity resolution and deduplication.
 
-use crate::config::schema::EntityResolutionConfig;
 use crate::graph::client::{GrafeoClient, GraphEntity};
+use crate::graph::config_traits::{EntityResolutionView, MergeStrategyView};
 use crate::graph::error::GraphResult;
 
 /// Entity resolver for deduplication.
 pub struct EntityResolver {
-    config: EntityResolutionConfig,
+    config: EntityResolutionView,
 }
 
 impl EntityResolver {
-    pub fn new(config: &EntityResolutionConfig) -> Self {
+    /// Create from a view struct.
+    pub fn from_view(config: &EntityResolutionView) -> Self {
         Self {
             config: config.clone(),
+        }
+    }
+
+    /// Create with default configuration.
+    pub fn new() -> Self {
+        Self {
+            config: EntityResolutionView::default(),
         }
     }
 
@@ -39,46 +47,51 @@ impl EntityResolver {
         self.config.enabled
             && matches!(
                 self.config.strategy,
-                crate::config::MergeStrategy::Update | crate::config::MergeStrategy::Skip
+                MergeStrategyView::Update | MergeStrategyView::Skip
             )
+    }
+}
+
+impl Default for EntityResolver {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::schema::MergeStrategy;
 
     #[test]
     fn should_merge_with_update_strategy() {
-        let config = EntityResolutionConfig {
+        let config = EntityResolutionView {
             enabled: true,
             similarity_threshold: 0.85,
-            strategy: MergeStrategy::Update,
+            strategy: MergeStrategyView::Update,
         };
-        let resolver = EntityResolver::new(&config);
+        let resolver = EntityResolver::from_view(&config);
         assert!(resolver.should_merge());
     }
 
     #[test]
     fn should_not_merge_when_disabled() {
-        let config = EntityResolutionConfig {
+        let config = EntityResolutionView {
             enabled: false,
             similarity_threshold: 0.85,
-            strategy: MergeStrategy::Update,
+            strategy: MergeStrategyView::Update,
         };
-        let resolver = EntityResolver::new(&config);
+        let resolver = EntityResolver::from_view(&config);
         assert!(!resolver.should_merge());
     }
 
     #[test]
     fn should_not_merge_with_create_new_strategy() {
-        let config = EntityResolutionConfig {
+        let config = EntityResolutionView {
             enabled: true,
             similarity_threshold: 0.85,
-            strategy: MergeStrategy::CreateNew,
+            strategy: MergeStrategyView::CreateNew,
         };
-        let resolver = EntityResolver::new(&config);
+        let resolver = EntityResolver::from_view(&config);
         assert!(!resolver.should_merge());
     }
 }

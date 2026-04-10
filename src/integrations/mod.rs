@@ -1,9 +1,14 @@
+pub mod graph_hook;
 pub mod honcho;
 pub mod registry;
 
+pub use graph_hook::GraphHook;
 pub use honcho::HonchoPlugin;
 
+use std::path::PathBuf;
+
 use crate::config::Config;
+use crate::graph::config_traits::{GrafeoConfigProvider, GraphConfigProvider};
 use crate::hooks::HookHandler;
 use anyhow::Result;
 
@@ -21,6 +26,32 @@ pub fn create_honcho_hook(config: &Config) -> Option<Box<dyn HookHandler>> {
     }
 }
 
+/// Create Graph hook handler if enabled in config.
+/// Returns None if the graph subsystem is disabled.
+///
+/// Uses trait-based dynamic dispatch to avoid binary/library type conflicts.
+/// Note: Embedding provider is not supported in hooks; use GraphRagTool for embeddings.
+pub fn create_graph_hook(config: &Config, workspace_dir: PathBuf) -> Option<Box<dyn HookHandler>> {
+    if !config.graph.enabled {
+        return None;
+    }
+
+    if !config.memory.grafeo.enabled {
+        tracing::warn!("Graph subsystem enabled but Grafeo is disabled - skipping GraphHook");
+        return None;
+    }
+
+    // Use trait objects to pass config, avoiding type conflicts
+    let graph_config: &dyn GraphConfigProvider = &config.graph;
+    let grafeo_config: &dyn GrafeoConfigProvider = &config.memory.grafeo;
+
+    Some(Box::new(GraphHook::new(
+        graph_config,
+        grafeo_config,
+        workspace_dir,
+    )))
+}
+
 /// Create all enabled integration hooks.
 /// Returns a Vec of hook handlers that should be registered with HookRunner.
 pub fn create_integration_hooks(config: &Config) -> Vec<Box<dyn HookHandler>> {
@@ -30,9 +61,29 @@ pub fn create_integration_hooks(config: &Config) -> Vec<Box<dyn HookHandler>> {
         hooks.push(honcho);
     }
 
-    // Graph hook is disabled for now due to binary/library type conflicts.
-    // The graph subsystem is integrated via tools (GraphRagTool, PlannerTool) instead.
-    // TODO: Re-enable when the type conflict is resolved.
+    // Graph hook uses dynamic dispatch via trait objects to avoid type conflicts.
+    // Note: For full integration, call create_graph_hook() with workspace_dir from
+    // the caller context.
+
+    hooks
+}
+
+/// Create all enabled integration hooks with full context.
+///
+/// This is the preferred method when workspace_dir is available.
+pub fn create_integration_hooks_full(
+    config: &Config,
+    workspace_dir: PathBuf,
+) -> Vec<Box<dyn HookHandler>> {
+    let mut hooks: Vec<Box<dyn HookHandler>> = Vec::new();
+
+    if let Some(honcho) = create_honcho_hook(config) {
+        hooks.push(honcho);
+    }
+
+    if let Some(graph) = create_graph_hook(config, workspace_dir) {
+        hooks.push(graph);
+    }
 
     hooks
 }

@@ -9,19 +9,25 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 
-use crate::config::schema::{GrafeoConfig, GraphConfig};
 use crate::memory::embeddings::EmbeddingProvider;
 
 use super::client::GrafeoClient;
+use super::config_traits::{
+    GrafeoConfigProvider, GrafeoConfigSnapshot, GraphConfigProvider, GraphConfigSnapshot,
+};
 use super::error::{GraphError, GraphResult};
 use super::schemas::SchemaManager;
 
 /// Central runtime for the graph subsystem.
 ///
 /// Coordinates all graph operations and holds shared state.
+/// Uses config snapshots to avoid type conflicts between binary/library crates.
 pub struct GraphRuntime {
-    /// Graph subsystem configuration.
-    pub config: GraphConfig,
+    /// Graph subsystem configuration (snapshot).
+    pub config: GraphConfigSnapshot,
+
+    /// Grafeo configuration (snapshot).
+    grafeo_config: GrafeoConfigSnapshot,
 
     /// Grafeo client for graph database operations.
     client: Arc<GrafeoClient>,
@@ -53,16 +59,64 @@ struct RuntimeState {
 }
 
 impl GraphRuntime {
-    /// Create a new graph runtime.
+    /// Create a new graph runtime using trait objects.
+    ///
+    /// This method accepts any types implementing the config provider traits,
+    /// enabling dynamic dispatch across binary/library boundaries.
     ///
     /// # Arguments
-    /// * `config` - Graph subsystem configuration
-    /// * `grafeo_config` - Grafeo connection configuration
+    /// * `config` - Graph subsystem configuration provider
+    /// * `grafeo_config` - Grafeo connection configuration provider
     /// * `embedding_provider` - Optional embedding provider for vector operations
     /// * `workspace_dir` - Workspace directory for checkpoints
     pub async fn new(
-        config: &GraphConfig,
-        grafeo_config: &GrafeoConfig,
+        config: &dyn GraphConfigProvider,
+        grafeo_config: &dyn GrafeoConfigProvider,
+        embedding_provider: Option<Arc<dyn EmbeddingProvider + Send + Sync>>,
+        workspace_dir: &PathBuf,
+    ) -> GraphResult<Self> {
+        if !config.enabled() {
+            return Err(GraphError::config("Graph subsystem is not enabled"));
+        }
+
+        if !grafeo_config.enabled() {
+            return Err(GraphError::config(
+                "Grafeo is not enabled in memory.grafeo config",
+            ));
+        }
+
+        // Take snapshots of configuration
+        let config_snapshot = GraphConfigSnapshot::from_provider(config);
+        let grafeo_snapshot = GrafeoConfigSnapshot::from_provider(grafeo_config);
+
+        // Create Grafeo client
+        let client = Arc::new(GrafeoClient::from_snapshot(grafeo_snapshot.clone())?);
+
+        // Create schema manager
+        let schema_manager = Arc::new(SchemaManager::new(&config_snapshot.knowledge.schema)?);
+
+        info!(
+            knowledge_enabled = config_snapshot.knowledge.enabled,
+            planner_enabled = config_snapshot.planner.enabled,
+            grafeo_url = %grafeo_snapshot.url,
+            "Graph runtime created"
+        );
+
+        Ok(Self {
+            config: config_snapshot,
+            grafeo_config: grafeo_snapshot,
+            client,
+            schema_manager,
+            embedding_provider,
+            workspace_dir: workspace_dir.clone(),
+            state: RwLock::new(RuntimeState::default()),
+        })
+    }
+
+    /// Create from snapshots directly (for internal use or testing).
+    pub async fn from_snapshots(
+        config: GraphConfigSnapshot,
+        grafeo_config: GrafeoConfigSnapshot,
         embedding_provider: Option<Arc<dyn EmbeddingProvider + Send + Sync>>,
         workspace_dir: &PathBuf,
     ) -> GraphResult<Self> {
@@ -76,27 +130,30 @@ impl GraphRuntime {
             ));
         }
 
-        // Create Grafeo client
-        let client = Arc::new(GrafeoClient::new(grafeo_config)?);
-
-        // Create schema manager
+        let client = Arc::new(GrafeoClient::from_snapshot(grafeo_config.clone())?);
         let schema_manager = Arc::new(SchemaManager::new(&config.knowledge.schema)?);
 
         info!(
             knowledge_enabled = config.knowledge.enabled,
             planner_enabled = config.planner.enabled,
             grafeo_url = %grafeo_config.url,
-            "Graph runtime created"
+            "Graph runtime created from snapshots"
         );
 
         Ok(Self {
-            config: config.clone(),
+            config,
+            grafeo_config,
             client,
             schema_manager,
             embedding_provider,
             workspace_dir: workspace_dir.clone(),
             state: RwLock::new(RuntimeState::default()),
         })
+    }
+
+    /// Get the Grafeo configuration snapshot.
+    pub fn grafeo_config(&self) -> &GrafeoConfigSnapshot {
+        &self.grafeo_config
     }
 
     /// Initialize the runtime (verify connection, create indexes, etc.).

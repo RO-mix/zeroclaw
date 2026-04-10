@@ -9,15 +9,17 @@ use async_trait::async_trait;
 use tokio::sync::{OnceCell, RwLock};
 use tracing::info;
 
-use crate::config::schema::{GrafeoConfig, GraphConfig};
+use crate::graph::config_traits::{
+    GrafeoConfigProvider, GrafeoConfigSnapshot, GraphConfigProvider, GraphConfigSnapshot,
+};
 use crate::graph::planner::{PlannerTree, TaskNode, TaskStatus, TreeCheckpoint};
 use crate::graph::runtime::GraphRuntime;
 use crate::tools::traits::{Tool, ToolResult};
 
 /// Planner tool for hierarchical task decomposition.
 pub struct PlannerTool {
-    graph_config: GraphConfig,
-    grafeo_config: GrafeoConfig,
+    graph_config: GraphConfigSnapshot,
+    grafeo_config: GrafeoConfigSnapshot,
     workspace_dir: PathBuf,
     runtime: OnceCell<Arc<GraphRuntime>>,
     active_trees: RwLock<std::collections::HashMap<String, PlannerTree>>,
@@ -26,9 +28,27 @@ pub struct PlannerTool {
 
 impl PlannerTool {
     /// Create a new PlannerTool with lazy runtime initialization.
+    ///
+    /// Accepts any types implementing the config provider traits.
     pub fn new(
-        graph_config: GraphConfig,
-        grafeo_config: GrafeoConfig,
+        graph_config: &dyn GraphConfigProvider,
+        grafeo_config: &dyn GrafeoConfigProvider,
+        workspace_dir: PathBuf,
+    ) -> Self {
+        Self {
+            graph_config: GraphConfigSnapshot::from_provider(graph_config),
+            grafeo_config: GrafeoConfigSnapshot::from_provider(grafeo_config),
+            workspace_dir,
+            runtime: OnceCell::new(),
+            active_trees: RwLock::new(std::collections::HashMap::new()),
+            checkpoint: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Create from snapshots directly.
+    pub fn from_snapshots(
+        graph_config: GraphConfigSnapshot,
+        grafeo_config: GrafeoConfigSnapshot,
         workspace_dir: PathBuf,
     ) -> Self {
         Self {
@@ -44,6 +64,7 @@ impl PlannerTool {
     /// Create a new PlannerTool with an existing runtime.
     pub fn with_runtime(runtime: Arc<GraphRuntime>) -> Self {
         let graph_config = runtime.config.clone();
+        let grafeo_config = runtime.grafeo_config().clone();
         let checkpoint_dir = runtime.checkpoint_dir();
         let workspace_dir = checkpoint_dir.parent().unwrap_or(&checkpoint_dir).to_path_buf();
 
@@ -53,7 +74,7 @@ impl PlannerTool {
 
         let tool = Self {
             graph_config,
-            grafeo_config: GrafeoConfig::default(),
+            grafeo_config,
             workspace_dir,
             runtime: OnceCell::new(),
             active_trees: RwLock::new(std::collections::HashMap::new()),
@@ -71,9 +92,9 @@ impl PlannerTool {
     async fn get_runtime(&self) -> anyhow::Result<&Arc<GraphRuntime>> {
         self.runtime
             .get_or_try_init(|| async {
-                let runtime = GraphRuntime::new(
-                    &self.graph_config,
-                    &self.grafeo_config,
+                let runtime = GraphRuntime::from_snapshots(
+                    self.graph_config.clone(),
+                    self.grafeo_config.clone(),
                     None, // No embedding provider for planner
                     &self.workspace_dir,
                 )

@@ -34,7 +34,9 @@
 //! ```
 
 pub mod client;
+pub mod config_traits;
 pub mod error;
+pub mod grpc_client;
 pub mod runtime;
 pub mod schemas;
 
@@ -43,6 +45,12 @@ pub mod planner;
 pub mod tasks;
 pub mod tools;
 
-pub use client::{GrafeoClient, GraphEntity, GraphRelation, SearchResult, MatchType};
+pub use client::{GrafeoClient, GraphEntity, GraphRelation, MatchType, SearchResult};
+pub use config_traits::{
+    AutoTriggerConfigView, EntityResolutionView, GrafeoConfigProvider, GrafeoConfigSnapshot,
+    GraphConfigProvider, GraphConfigSnapshot, KnowledgeConfigView, MergeStrategyView,
+    PlannerConfigView, RetrievalConfigView, TasksConfigView,
+};
 pub use error::{GraphError, GraphResult};
+pub use grpc_client::GrpcGrafeoClient;
 pub use runtime::GraphRuntime;

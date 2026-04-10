@@ -9,8 +9,10 @@ use async_trait::async_trait;
 use tokio::sync::OnceCell;
 use tracing::{info, warn};
 
-use crate::config::schema::{GrafeoConfig, GraphConfig};
 use crate::graph::client::{GraphEntity, GraphRelation};
+use crate::graph::config_traits::{
+    GrafeoConfigProvider, GrafeoConfigSnapshot, GraphConfigProvider, GraphConfigSnapshot,
+};
 use crate::graph::knowledge::{EntityExtractor, IngestTracker, RetrievalFunnel};
 use crate::graph::runtime::GraphRuntime;
 use crate::graph::tasks::GraphClusterer;
@@ -19,8 +21,8 @@ use crate::tools::traits::{Tool, ToolResult};
 
 /// GraphRAG tool for knowledge graph operations.
 pub struct GraphRagTool {
-    graph_config: GraphConfig,
-    grafeo_config: GrafeoConfig,
+    graph_config: GraphConfigSnapshot,
+    grafeo_config: GrafeoConfigSnapshot,
     workspace_dir: PathBuf,
     embedding_provider: Option<Arc<dyn EmbeddingProvider + Send + Sync>>,
     runtime: OnceCell<Arc<GraphRuntime>>,
@@ -30,9 +32,29 @@ pub struct GraphRagTool {
 
 impl GraphRagTool {
     /// Create a new GraphRagTool with lazy runtime initialization.
+    ///
+    /// Accepts any types implementing the config provider traits.
     pub fn new(
-        graph_config: GraphConfig,
-        grafeo_config: GrafeoConfig,
+        graph_config: &dyn GraphConfigProvider,
+        grafeo_config: &dyn GrafeoConfigProvider,
+        workspace_dir: PathBuf,
+        embedding_provider: Option<Arc<dyn EmbeddingProvider + Send + Sync>>,
+    ) -> Self {
+        Self {
+            graph_config: GraphConfigSnapshot::from_provider(graph_config),
+            grafeo_config: GrafeoConfigSnapshot::from_provider(grafeo_config),
+            workspace_dir,
+            embedding_provider,
+            runtime: OnceCell::new(),
+            extractor: EntityExtractor::new(),
+            tracker: std::sync::Mutex::new(IngestTracker::new()),
+        }
+    }
+
+    /// Create from snapshots directly.
+    pub fn from_snapshots(
+        graph_config: GraphConfigSnapshot,
+        grafeo_config: GrafeoConfigSnapshot,
         workspace_dir: PathBuf,
         embedding_provider: Option<Arc<dyn EmbeddingProvider + Send + Sync>>,
     ) -> Self {
@@ -50,12 +72,13 @@ impl GraphRagTool {
     /// Create a new GraphRagTool with an existing runtime.
     pub fn with_runtime(runtime: Arc<GraphRuntime>) -> Self {
         let graph_config = runtime.config.clone();
+        let grafeo_config = runtime.grafeo_config().clone();
         let checkpoint_dir = runtime.checkpoint_dir();
         let workspace_dir = checkpoint_dir.parent().unwrap_or(&checkpoint_dir).to_path_buf();
 
         let tool = Self {
             graph_config,
-            grafeo_config: GrafeoConfig::default(),
+            grafeo_config,
             workspace_dir,
             embedding_provider: None,
             runtime: OnceCell::new(),
@@ -73,9 +96,9 @@ impl GraphRagTool {
     async fn get_runtime(&self) -> anyhow::Result<&Arc<GraphRuntime>> {
         self.runtime
             .get_or_try_init(|| async {
-                let runtime = GraphRuntime::new(
-                    &self.graph_config,
-                    &self.grafeo_config,
+                let runtime = GraphRuntime::from_snapshots(
+                    self.graph_config.clone(),
+                    self.grafeo_config.clone(),
                     self.embedding_provider.clone(),
                     &self.workspace_dir,
                 )
@@ -211,7 +234,7 @@ impl GraphRagTool {
         };
 
         // Create retrieval funnel
-        let funnel = RetrievalFunnel::new(&self.graph_config.knowledge.retrieval);
+        let funnel = RetrievalFunnel::from_view(&self.graph_config.knowledge.retrieval);
 
         // Execute retrieval
         let results = funnel

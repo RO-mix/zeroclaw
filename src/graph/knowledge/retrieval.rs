@@ -2,15 +2,15 @@
 
 use tracing::debug;
 
-use crate::config::schema::GraphRetrievalConfig;
 use crate::graph::client::{GrafeoClient, GraphEntity};
+use crate::graph::config_traits::RetrievalConfigView;
 use crate::graph::error::GraphResult;
 
 /// Multi-stage retrieval funnel.
 ///
 /// Combines vector search, score filtering, graph expansion, and topology boosting.
 pub struct RetrievalFunnel {
-    config: GraphRetrievalConfig,
+    config: RetrievalConfigView,
 }
 
 /// Result from the retrieval funnel.
@@ -31,9 +31,17 @@ pub enum RetrievalSource {
 }
 
 impl RetrievalFunnel {
-    pub fn new(config: &GraphRetrievalConfig) -> Self {
+    /// Create from a view struct (preferred for dynamic dispatch).
+    pub fn from_view(config: &RetrievalConfigView) -> Self {
         Self {
             config: config.clone(),
+        }
+    }
+
+    /// Create with default configuration.
+    pub fn new() -> Self {
+        Self {
+            config: RetrievalConfigView::default(),
         }
     }
 
@@ -133,6 +141,12 @@ impl RetrievalFunnel {
     }
 }
 
+impl Default for RetrievalFunnel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,8 +159,8 @@ mod tests {
 
     #[test]
     fn config_defaults() {
-        let config = GraphRetrievalConfig::default();
-        let funnel = RetrievalFunnel::new(&config);
+        let config = RetrievalConfigView::default();
+        let funnel = RetrievalFunnel::from_view(&config);
 
         assert_eq!(funnel.config.vector_top_k, 50);
         assert_eq!(funnel.config.graph_hops, 2);

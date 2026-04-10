@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::schema::PlannerAutoTriggerConfig;
+use crate::graph::config_traits::AutoTriggerConfigView;
 use crate::graph::error::GraphResult;
 
 /// Task complexity analysis result.
@@ -48,13 +48,21 @@ pub struct TriggerResult {
 
 /// Planner auto-trigger analyzer.
 pub struct PlannerAutoTrigger {
-    config: PlannerAutoTriggerConfig,
+    config: AutoTriggerConfigView,
 }
 
 impl PlannerAutoTrigger {
-    pub fn new(config: &PlannerAutoTriggerConfig) -> Self {
+    /// Create from a view struct.
+    pub fn from_view(config: &AutoTriggerConfigView) -> Self {
         Self {
             config: config.clone(),
+        }
+    }
+
+    /// Create with default configuration.
+    pub fn new() -> Self {
+        Self {
+            config: AutoTriggerConfigView::default(),
         }
     }
 
@@ -221,12 +229,18 @@ impl PlannerAutoTrigger {
     }
 }
 
+impl Default for PlannerAutoTrigger {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn default_config() -> PlannerAutoTriggerConfig {
-        PlannerAutoTriggerConfig {
+    fn default_config() -> AutoTriggerConfigView {
+        AutoTriggerConfigView {
             enabled: true,
             suggested_threshold: 0.3,
             required_threshold: 0.6,
@@ -237,7 +251,7 @@ mod tests {
 
     #[test]
     fn simple_task_not_triggered() {
-        let trigger = PlannerAutoTrigger::new(&default_config());
+        let trigger = PlannerAutoTrigger::from_view(&default_config());
         let result = trigger.analyze("Read the file").unwrap();
 
         assert_eq!(result.recommendation, TriggerRecommendation::NotNeeded);
@@ -246,7 +260,7 @@ mod tests {
 
     #[test]
     fn multi_step_task_suggested() {
-        let trigger = PlannerAutoTrigger::new(&default_config());
+        let trigger = PlannerAutoTrigger::from_view(&default_config());
         let result = trigger.analyze(
             "First, search for all Python files. Then read each file and analyze the code."
         ).unwrap();
@@ -257,7 +271,7 @@ mod tests {
 
     #[test]
     fn complex_task_required() {
-        let trigger = PlannerAutoTrigger::new(&default_config());
+        let trigger = PlannerAutoTrigger::from_view(&default_config());
         let result = trigger.analyze(
             "Implement a comprehensive solution: First, analyze the existing codebase. \
              Then create a new module. After that, write tests for all functions. \
@@ -273,11 +287,11 @@ mod tests {
 
     #[test]
     fn disabled_returns_not_needed() {
-        let config = PlannerAutoTriggerConfig {
+        let config = AutoTriggerConfigView {
             enabled: false,
             ..default_config()
         };
-        let trigger = PlannerAutoTrigger::new(&config);
+        let trigger = PlannerAutoTrigger::from_view(&config);
         let result = trigger.analyze("Very complex multi-step task").unwrap();
 
         assert_eq!(result.recommendation, TriggerRecommendation::NotNeeded);
@@ -285,7 +299,7 @@ mod tests {
 
     #[test]
     fn should_auto_invoke_required() {
-        let trigger = PlannerAutoTrigger::new(&default_config());
+        let trigger = PlannerAutoTrigger::from_view(&default_config());
 
         assert!(trigger.should_auto_invoke(&TriggerRecommendation::Required));
         assert!(!trigger.should_auto_invoke(&TriggerRecommendation::Suggested));
@@ -294,7 +308,7 @@ mod tests {
 
     #[test]
     fn complexity_keywords_detected() {
-        let trigger = PlannerAutoTrigger::new(&default_config());
+        let trigger = PlannerAutoTrigger::from_view(&default_config());
         let result = trigger.analyze(
             "Analyze and compare multiple implementations thoroughly"
         ).unwrap();

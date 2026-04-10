@@ -5638,6 +5638,82 @@ impl Default for GraphTasksConfig {
     }
 }
 
+// ── Graph Config Provider Trait Implementations ──────────────────────────────
+
+impl crate::graph::config_traits::GraphConfigProvider for GraphConfig {
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn knowledge_config(&self) -> crate::graph::config_traits::KnowledgeConfigView {
+        crate::graph::config_traits::KnowledgeConfigView {
+            enabled: self.knowledge.enabled,
+            schema: self.knowledge.schema.clone(),
+            resolution: crate::graph::config_traits::EntityResolutionView {
+                enabled: self.knowledge.resolution.enabled,
+                similarity_threshold: self.knowledge.resolution.similarity_threshold,
+                strategy: match self.knowledge.resolution.strategy {
+                    MergeStrategy::Update => {
+                        crate::graph::config_traits::MergeStrategyView::Update
+                    }
+                    MergeStrategy::Skip => crate::graph::config_traits::MergeStrategyView::Skip,
+                    MergeStrategy::CreateNew => {
+                        crate::graph::config_traits::MergeStrategyView::CreateNew
+                    }
+                },
+            },
+            retrieval: crate::graph::config_traits::RetrievalConfigView {
+                vector_top_k: self.knowledge.retrieval.vector_top_k,
+                score_cutoff: self.knowledge.retrieval.score_cutoff,
+                graph_hops: self.knowledge.retrieval.graph_hops,
+                final_top_k: self.knowledge.retrieval.final_top_k,
+                topology_boost: self.knowledge.retrieval.topology_boost,
+            },
+        }
+    }
+
+    fn planner_config(&self) -> crate::graph::config_traits::PlannerConfigView {
+        crate::graph::config_traits::PlannerConfigView {
+            enabled: self.planner.enabled,
+            max_depth: self.planner.max_depth,
+            max_retries: self.planner.max_retries,
+            checkpoint_enabled: self.planner.checkpoint_enabled,
+            checkpoint_interval_secs: self.planner.checkpoint_interval_secs,
+            export_format: self.planner.export_format.clone(),
+            auto_trigger: crate::graph::config_traits::AutoTriggerConfigView {
+                enabled: self.planner.auto_trigger.enabled,
+                suggested_threshold: self.planner.auto_trigger.suggested_threshold,
+                required_threshold: self.planner.auto_trigger.required_threshold,
+                confirm_suggested: self.planner.auto_trigger.confirm_suggested,
+                auto_invoke_required: self.planner.auto_trigger.auto_invoke_required,
+            },
+        }
+    }
+
+    fn tasks_config(&self) -> crate::graph::config_traits::TasksConfigView {
+        crate::graph::config_traits::TasksConfigView {
+            clustering_enabled: self.tasks.clustering_enabled,
+            clustering_cron: self.tasks.clustering_cron.clone(),
+            distillation_enabled: self.tasks.distillation_enabled,
+            distillation_delay_secs: self.tasks.distillation_delay_secs,
+        }
+    }
+}
+
+impl crate::graph::config_traits::GrafeoConfigProvider for GrafeoConfig {
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn url(&self) -> &str {
+        &self.url
+    }
+
+    fn namespace(&self) -> &str {
+        &self.namespace
+    }
+}
+
 /// Memory policy configuration (`[memory.policy]` section).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, Configurable)]
 #[prefix = "memory.policy"]

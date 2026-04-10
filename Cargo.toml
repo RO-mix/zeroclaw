@@ -134,8 +134,11 @@ async-trait = "0.1"
 # HMAC-SHA256 (Zhipu/GLM JWT auth)
 ring = "0.17"
 
-# Protobuf encode/decode (Lark WS frame codec, WhatsApp storage)
+# Protobuf encode/decode (Lark WS frame codec, WhatsApp storage, Grafeo gRPC)
 prost = { version = "0.14", default-features = false, features = ["derive"], optional = true }
+
+# gRPC client for Grafeo GWP protocol
+tonic = { version = "0.12", default-features = false, features = ["transport", "codegen", "prost"], optional = true }
 
 # LRU cache for bounded sender state
 lru = "0.16"
@@ -271,6 +274,8 @@ skill-creation = []
 whatsapp-web = ["dep:wa-rs", "dep:wa-rs-core", "dep:wa-rs-binary", "dep:wa-rs-proto", "dep:wa-rs-ureq-http", "dep:wa-rs-tokio-transport", "dep:serde-big-array", "dep:prost", "dep:qrcode"]
 # voice-wake = Voice wake word detection via microphone (cpal)
 voice-wake = ["dep:cpal"]
+# graph-grpc = gRPC client for Grafeo GWP protocol (adds tonic/prost)
+graph-grpc = ["dep:tonic", "dep:prost"]
 # WASM plugin system (extism-based)
 plugins-wasm = ["dep:extism"]
 # WebAuthn / FIDO2 hardware key authentication
