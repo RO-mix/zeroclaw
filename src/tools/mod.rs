@@ -47,6 +47,8 @@ pub mod gemini_cli;
 pub mod git_operations;
 pub mod glob_search;
 pub mod google_workspace;
+// Graph tools (PlannerTool, GraphRagTool) are in crate::graph::tools to avoid
+// binary/library type conflicts. Use zeroclaw::graph::tools::* to access them.
 #[cfg(feature = "hardware")]
 pub mod hardware_board_info;
 #[cfg(feature = "hardware")]
@@ -484,6 +486,18 @@ pub fn all_tools_with_runtime(
         tool_arcs.push(Arc::new(HonchoSearchTool::new(honcho_cfg.clone())));
         tool_arcs.push(Arc::new(HonchoPeerCardTool::new(honcho_cfg.clone())));
         tool_arcs.push(Arc::new(HonchoDreamTool::new(honcho_cfg)));
+    }
+
+    // Graph subsystem tools — GraphRAG and Planner
+    // NOTE: These tools require GraphRuntime which is async to initialize.
+    // They are registered separately in the daemon when graph.enabled = true.
+    // See: src/daemon/mod.rs for registration with pre-initialized runtime.
+    if root_config.graph.enabled {
+        tracing::info!(
+            knowledge_enabled = root_config.graph.knowledge.enabled,
+            planner_enabled = root_config.graph.planner.enabled,
+            "Graph subsystem enabled (tools will be registered by daemon)"
+        );
     }
 
     // LLM task tool — always registered when a provider is configured

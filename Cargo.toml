@@ -275,6 +275,8 @@ voice-wake = ["dep:cpal"]
 plugins-wasm = ["dep:extism"]
 # WebAuthn / FIDO2 hardware key authentication
 webauthn = []
+# Graph subsystem E2E tests (requires running Grafeo and Qdrant services)
+graph-e2e = []
 # Meta-feature for CI: all features except those requiring system C libraries
 # not available on standard CI runners (e.g., voice-wake needs libasound2-dev).
 ci-all = [

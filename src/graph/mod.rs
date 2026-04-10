@@ -41,7 +41,8 @@ pub mod schemas;
 pub mod knowledge;
 pub mod planner;
 pub mod tasks;
+pub mod tools;
 
-pub use client::GrafeoClient;
+pub use client::{GrafeoClient, GraphEntity, GraphRelation, SearchResult, MatchType};
 pub use error::{GraphError, GraphResult};
 pub use runtime::GraphRuntime;

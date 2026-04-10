@@ -80,6 +80,10 @@ mod commands;
 mod rag {
     pub use zeroclaw::rag::*;
 }
+mod graph {
+    #[allow(unused_imports)]
+    pub use zeroclaw::graph::*;
+}
 mod config;
 mod cost;
 mod cron;
