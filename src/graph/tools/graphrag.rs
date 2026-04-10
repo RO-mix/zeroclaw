@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use tokio::sync::OnceCell;
 use tracing::{info, warn};
 
-use crate::config::{GrafeoConfig, GraphConfig};
+use crate::config::schema::{GrafeoConfig, GraphConfig};
 use crate::graph::client::{GraphEntity, GraphRelation};
 use crate::graph::knowledge::{EntityExtractor, IngestTracker, RetrievalFunnel};
 use crate::graph::runtime::GraphRuntime;

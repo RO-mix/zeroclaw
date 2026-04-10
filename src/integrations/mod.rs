@@ -30,7 +30,9 @@ pub fn create_integration_hooks(config: &Config) -> Vec<Box<dyn HookHandler>> {
         hooks.push(honcho);
     }
 
-    // Future integrations can be added here
+    // Graph hook is disabled for now due to binary/library type conflicts.
+    // The graph subsystem is integrated via tools (GraphRagTool, PlannerTool) instead.
+    // TODO: Re-enable when the type conflict is resolved.
 
     hooks
 }

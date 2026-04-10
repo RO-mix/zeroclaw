@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use tokio::sync::{OnceCell, RwLock};
 use tracing::info;
 
-use crate::config::{GrafeoConfig, GraphConfig};
+use crate::config::schema::{GrafeoConfig, GraphConfig};
 use crate::graph::planner::{PlannerTree, TaskNode, TaskStatus, TreeCheckpoint};
 use crate::graph::runtime::GraphRuntime;
 use crate::tools::traits::{Tool, ToolResult};

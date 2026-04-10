@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::PlannerAutoTriggerConfig;
+use crate::config::schema::PlannerAutoTriggerConfig;
 use crate::graph::error::GraphResult;
 
 /// Task complexity analysis result.

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 
-use crate::config::{GrafeoConfig, GraphConfig};
+use crate::config::schema::{GrafeoConfig, GraphConfig};
 use crate::memory::embeddings::EmbeddingProvider;
 
 use super::client::GrafeoClient;

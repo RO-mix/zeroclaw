@@ -2,7 +2,7 @@
 
 use tracing::debug;
 
-use crate::config::GraphRetrievalConfig;
+use crate::config::schema::GraphRetrievalConfig;
 use crate::graph::client::{GrafeoClient, GraphEntity};
 use crate::graph::error::GraphResult;
 

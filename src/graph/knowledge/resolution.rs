@@ -1,6 +1,6 @@
 //! Entity resolution and deduplication.
 
-use crate::config::EntityResolutionConfig;
+use crate::config::schema::EntityResolutionConfig;
 use crate::graph::client::{GrafeoClient, GraphEntity};
 use crate::graph::error::GraphResult;
 
@@ -47,7 +47,7 @@ impl EntityResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::MergeStrategy;
+    use crate::config::schema::MergeStrategy;
 
     #[test]
     fn should_merge_with_update_strategy() {

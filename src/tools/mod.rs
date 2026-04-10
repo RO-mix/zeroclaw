@@ -489,14 +489,20 @@ pub fn all_tools_with_runtime(
     }
 
     // Graph subsystem tools — GraphRAG and Planner
-    // NOTE: These tools require GraphRuntime which is async to initialize.
-    // They are registered separately in the daemon when graph.enabled = true.
-    // See: src/daemon/mod.rs for registration with pre-initialized runtime.
+    // NOTE: Graph tools are currently disabled due to binary/library type conflicts.
+    // The graph module uses `crate::config::schema::*` types which differ between
+    // the library and binary compilation contexts.
+    //
+    // To use graph tools, enable them via the CLI:
+    //   zeroclaw graphrag <action>
+    //   zeroclaw planner <action>
+    //
+    // Or integrate them directly in your code using the library's graph module.
     if root_config.graph.enabled {
         tracing::info!(
             knowledge_enabled = root_config.graph.knowledge.enabled,
             planner_enabled = root_config.graph.planner.enabled,
-            "Graph subsystem enabled (tools will be registered by daemon)"
+            "Graph subsystem enabled (tools available via CLI)"
         );
     }
 

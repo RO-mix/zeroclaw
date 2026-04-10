@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
-use crate::config::GrafeoConfig;
+use crate::config::schema::GrafeoConfig;
 
 use super::error::{GraphError, GraphResult};
 
