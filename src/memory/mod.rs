@@ -16,6 +16,8 @@ pub mod lucid;
 pub mod markdown;
 pub mod namespaced;
 pub mod none;
+pub mod observations;
+pub mod peer_card;
 pub mod policy;
 pub mod qdrant;
 pub mod response_cache;
