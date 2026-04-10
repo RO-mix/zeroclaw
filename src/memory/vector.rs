@@ -132,6 +132,40 @@ pub fn hybrid_merge(
     results
 }
 
+/// Reciprocal Rank Fusion (RRF) across multiple ranked ID lists.
+///
+/// Each list should be ordered best-first. Document scores are ignored for fusion;
+/// only rank positions matter, following the standard RRF formula
+/// `sum_i 1/(k + rank_i)` with 1-based ranks per list.
+///
+/// `k` is the RRF smoothing constant (common default: 60).
+pub fn reciprocal_rank_fusion(
+    ranked_lists: &[Vec<(String, f32)>],
+    k: u32,
+    limit: usize,
+) -> Vec<(String, f32)> {
+    use std::collections::HashMap;
+
+    let kf = k as f32;
+    let mut acc: HashMap<String, f32> = HashMap::new();
+
+    for list in ranked_lists {
+        for (rank_idx, (id, _score)) in list.iter().enumerate() {
+            let rank = (rank_idx + 1) as f32;
+            *acc.entry(id.clone()).or_insert(0.0) += 1.0 / (kf + rank);
+        }
+    }
+
+    let mut out: Vec<(String, f32)> = acc.into_iter().collect();
+    out.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    out.truncate(limit);
+    out
+}
+
 #[cfg(test)]
 #[allow(
     clippy::float_cmp,
@@ -399,5 +433,29 @@ mod tests {
         let merged = hybrid_merge(&[("only".into(), 0.8)], &[], 0.7, 0.3, 10);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].id, "only");
+    }
+
+    #[test]
+    fn rrf_two_lists_agreement_boosts() {
+        let a = vec![("y".into(), 1.0), ("x".into(), 0.5)];
+        let b = vec![("y".into(), 1.0), ("z".into(), 0.5)];
+        let fused = reciprocal_rank_fusion(&[a, b], 60, 10);
+        assert_eq!(fused.len(), 3);
+        // y is top-ranked in both lists → highest RRF score
+        assert_eq!(fused[0].0, "y");
+    }
+
+    #[test]
+    fn rrf_empty_lists() {
+        let fused = reciprocal_rank_fusion(&[], 60, 10);
+        assert!(fused.is_empty());
+    }
+
+    #[test]
+    fn rrf_respects_limit() {
+        let lists: Vec<Vec<(String, f32)>> =
+            (0..30).map(|i| vec![(format!("id_{i}"), 1.0)]).collect();
+        let fused = reciprocal_rank_fusion(&lists, 60, 5);
+        assert_eq!(fused.len(), 5);
     }
 }

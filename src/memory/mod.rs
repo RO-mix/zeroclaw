@@ -11,6 +11,7 @@ pub mod honcho;
 pub mod hygiene;
 pub mod importance;
 pub mod knowledge_graph;
+pub mod librarian;
 pub mod lucid;
 pub mod markdown;
 pub mod namespaced;

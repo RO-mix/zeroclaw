@@ -59,6 +59,7 @@ pub mod hooks;
 pub mod i18n;
 pub(crate) mod identity;
 pub mod integrations;
+pub mod llm;
 pub mod memory;
 pub(crate) mod migration;
 pub(crate) mod multimodal;

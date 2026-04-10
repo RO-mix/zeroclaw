@@ -149,7 +149,7 @@ impl PlanExecutor {
             plan_status: overall_status.unwrap_or(TaskStatus::Pending),
             plan_complete: matches!(
                 overall_status,
-                Some(TaskStatus::Success) | Some(TaskStatus::Failed)
+                Some(TaskStatus::Success | TaskStatus::Failed)
             ),
         })
     }

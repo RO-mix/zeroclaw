@@ -10,10 +10,11 @@ pub mod history;
 pub mod history_pruner;
 pub mod loop_;
 pub mod loop_detector;
-pub mod plan_executor;
 pub mod memory_loader;
 pub mod personality;
+pub mod plan_executor;
 pub mod prompt;
+pub mod router;
 pub mod thinking;
 pub mod tool_execution;
 
@@ -25,4 +26,8 @@ pub use agent::{Agent, AgentBuilder, TurnEvent};
 #[allow(unused_imports)]
 pub use loop_::{process_message, process_message_with_mem, run};
 #[allow(unused_imports)]
-pub use plan_executor::{PlanExecutor, PlanDrivenLoop, PlanAction, PlanStatus, PlanStepResult};
+pub use plan_executor::{PlanAction, PlanDrivenLoop, PlanExecutor, PlanStatus, PlanStepResult};
+#[allow(unused_imports)]
+pub use router::{
+    IntentClassification, QueryIntent, classify_intent_heuristic, classify_intent_llm,
+};
