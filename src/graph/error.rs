@@ -49,6 +49,9 @@ pub enum GraphError {
 
     #[error("Invalid operation: {0}")]
     InvalidOperation(String),
+
+    #[error("Service offline: {0}")]
+    Offline(String),
 }
 
 impl GraphError {
@@ -86,6 +89,10 @@ impl GraphError {
 
     pub fn invalid_operation(msg: impl Into<String>) -> Self {
         Self::InvalidOperation(msg.into())
+    }
+
+    pub fn offline(msg: impl Into<String>) -> Self {
+        Self::Offline(msg.into())
     }
 }
 

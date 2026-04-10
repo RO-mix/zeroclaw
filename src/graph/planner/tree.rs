@@ -129,6 +129,7 @@ impl TaskNode {
 }
 
 /// AND/OR planning tree.
+#[derive(Debug)]
 pub struct PlannerTree {
     /// Tree ID.
     pub id: String,

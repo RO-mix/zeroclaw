@@ -10,6 +10,7 @@ pub mod history;
 pub mod history_pruner;
 pub mod loop_;
 pub mod loop_detector;
+pub mod plan_executor;
 pub mod memory_loader;
 pub mod personality;
 pub mod prompt;
@@ -23,3 +24,5 @@ mod tests;
 pub use agent::{Agent, AgentBuilder, TurnEvent};
 #[allow(unused_imports)]
 pub use loop_::{process_message, process_message_with_mem, run};
+#[allow(unused_imports)]
+pub use plan_executor::{PlanExecutor, PlanDrivenLoop, PlanAction, PlanStatus, PlanStepResult};
