@@ -15,6 +15,7 @@ pub mod memory_loader;
 pub mod personality;
 pub mod plan_executor;
 pub mod prompt;
+pub mod repair;
 pub mod router;
 pub mod thinking;
 pub mod tool_execution;

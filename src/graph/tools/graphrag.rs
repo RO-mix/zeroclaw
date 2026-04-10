@@ -13,7 +13,7 @@ use crate::graph::client::{GraphEntity, GraphRelation};
 use crate::graph::config_traits::{
     GrafeoConfigProvider, GrafeoConfigSnapshot, GraphConfigProvider, GraphConfigSnapshot,
 };
-use crate::graph::knowledge::{EntityExtractor, IngestTracker, RetrievalFunnel};
+use crate::graph::knowledge::{IngestTracker, RetrievalFunnel, StatelessExtractor};
 use crate::graph::runtime::GraphRuntime;
 use crate::graph::tasks::GraphClusterer;
 use crate::memory::embeddings::EmbeddingProvider;
@@ -26,7 +26,7 @@ pub struct GraphRagTool {
     workspace_dir: PathBuf,
     embedding_provider: Option<Arc<dyn EmbeddingProvider + Send + Sync>>,
     runtime: OnceCell<Arc<GraphRuntime>>,
-    extractor: EntityExtractor,
+    extractor: StatelessExtractor,
     tracker: std::sync::Mutex<IngestTracker>,
 }
 
@@ -46,7 +46,7 @@ impl GraphRagTool {
             workspace_dir,
             embedding_provider,
             runtime: OnceCell::new(),
-            extractor: EntityExtractor::new(),
+            extractor: StatelessExtractor::new(),
             tracker: std::sync::Mutex::new(IngestTracker::new()),
         }
     }
@@ -64,7 +64,7 @@ impl GraphRagTool {
             workspace_dir,
             embedding_provider,
             runtime: OnceCell::new(),
-            extractor: EntityExtractor::new(),
+            extractor: StatelessExtractor::new(),
             tracker: std::sync::Mutex::new(IngestTracker::new()),
         }
     }
@@ -74,7 +74,10 @@ impl GraphRagTool {
         let graph_config = runtime.config.clone();
         let grafeo_config = runtime.grafeo_config().clone();
         let checkpoint_dir = runtime.checkpoint_dir();
-        let workspace_dir = checkpoint_dir.parent().unwrap_or(&checkpoint_dir).to_path_buf();
+        let workspace_dir = checkpoint_dir
+            .parent()
+            .unwrap_or(&checkpoint_dir)
+            .to_path_buf();
 
         let tool = Self {
             graph_config,
@@ -82,7 +85,7 @@ impl GraphRagTool {
             workspace_dir,
             embedding_provider: None,
             runtime: OnceCell::new(),
-            extractor: EntityExtractor::new(),
+            extractor: StatelessExtractor::new(),
             tracker: std::sync::Mutex::new(IngestTracker::new()),
         };
 
@@ -219,10 +222,7 @@ impl GraphRagTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("Missing 'query' parameter"))?;
 
-        let top_k = args
-            .get("top_k")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(5) as usize;
+        let top_k = args.get("top_k").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
 
         let runtime = self.get_runtime().await?;
 
@@ -238,11 +238,7 @@ impl GraphRagTool {
 
         // Execute retrieval
         let results = funnel
-            .retrieve(
-                runtime.client(),
-                query,
-                embedding.as_deref(),
-            )
+            .retrieve(runtime.client(), query, embedding.as_deref())
             .await?;
 
         // Format results
@@ -279,10 +275,7 @@ impl GraphRagTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("Missing 'entity_id' parameter"))?;
 
-        let hops = args
-            .get("hops")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(2) as usize;
+        let hops = args.get("hops").and_then(|v| v.as_u64()).unwrap_or(2) as usize;
 
         let runtime = self.get_runtime().await?;
         let client = runtime.client();

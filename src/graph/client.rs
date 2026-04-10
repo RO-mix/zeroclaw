@@ -145,12 +145,7 @@ impl GrafeoClient {
             "params": params.unwrap_or(serde_json::json!({})),
         });
 
-        let resp = self
-            .http_client
-            .post(&endpoint)
-            .json(&body)
-            .send()
-            .await?;
+        let resp = self.http_client.post(&endpoint).json(&body).send().await?;
 
         if !resp.status().is_success() {
             let status = resp.status();
@@ -174,12 +169,7 @@ impl GrafeoClient {
             "params": params.unwrap_or(serde_json::json!({})),
         });
 
-        let resp = self
-            .http_client
-            .post(&endpoint)
-            .json(&body)
-            .send()
-            .await?;
+        let resp = self.http_client.post(&endpoint).json(&body).send().await?;
 
         if !resp.status().is_success() {
             let status = resp.status();
@@ -292,9 +282,21 @@ impl GrafeoClient {
         match row {
             Some(row) => {
                 let entity = GraphEntity {
-                    id: row.get(0).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    name: row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    entity_type: row.get(2).and_then(|v| v.as_str()).unwrap_or("Entity").to_string(),
+                    id: row
+                        .get(0)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    name: row
+                        .get(1)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    entity_type: row
+                        .get(2)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Entity")
+                        .to_string(),
                     properties: serde_json::from_str(
                         row.get(3).and_then(|v| v.as_str()).unwrap_or("{}"),
                     )
@@ -357,8 +359,16 @@ impl GrafeoClient {
             for item in data {
                 if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
                     let entity = GraphEntity {
-                        id: row.get(0).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        name: row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        id: row
+                            .get(0)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        name: row
+                            .get(1)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
                         entity_type: row
                             .get(2)
                             .and_then(|v| v.as_str())
@@ -424,8 +434,16 @@ impl GrafeoClient {
             for item in data {
                 if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
                     neighbors.push(GraphEntity {
-                        id: row.get(0).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        name: row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        id: row
+                            .get(0)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        name: row
+                            .get(1)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
                         entity_type: row
                             .get(2)
                             .and_then(|v| v.as_str())
@@ -444,7 +462,12 @@ impl GrafeoClient {
             }
         }
 
-        debug!(entity_id, hops, count = neighbors.len(), "Got k-hop neighbors");
+        debug!(
+            entity_id,
+            hops,
+            count = neighbors.len(),
+            "Got k-hop neighbors"
+        );
         Ok(neighbors)
     }
 
@@ -483,8 +506,16 @@ impl GrafeoClient {
             for item in data {
                 if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
                     neighbors.push(GraphEntity {
-                        id: row.get(0).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        name: row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        id: row
+                            .get(0)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        name: row
+                            .get(1)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
                         entity_type: row
                             .get(2)
                             .and_then(|v| v.as_str())
@@ -560,8 +591,16 @@ impl GrafeoClient {
             for item in data {
                 if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
                     let entity = GraphEntity {
-                        id: row.get(0).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        name: row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        id: row
+                            .get(0)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        name: row
+                            .get(1)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
                         entity_type: row
                             .get(2)
                             .and_then(|v| v.as_str())
@@ -582,8 +621,107 @@ impl GrafeoClient {
             }
         }
 
-        debug!(name, entity_type, count = matches.len(), "Found similar entities");
+        debug!(
+            name,
+            entity_type,
+            count = matches.len(),
+            "Found similar entities"
+        );
         Ok(matches)
+    }
+
+    /// Find candidate duplicate entity pairs for batch deduplication.
+    pub async fn find_duplicate_candidates(
+        &self,
+        entity_type: &str,
+        threshold: f32,
+        limit: usize,
+    ) -> GraphResult<Vec<(GraphEntity, GraphEntity, f32)>> {
+        let query = format!(
+            r#"
+            MATCH (a:{}), (b:{})
+            WHERE a.id < b.id
+              AND grafeo.similarity.text(a.name, b.name) >= $threshold
+            WITH a, b, grafeo.similarity.text(a.name, b.name) as sim
+            ORDER BY sim DESC
+            LIMIT $limit
+            RETURN a.id, a.name, a.properties, a.source_chunk_ids,
+                   b.id, b.name, b.properties, b.source_chunk_ids,
+                   sim
+            "#,
+            entity_type, entity_type
+        );
+
+        let params = serde_json::json!({
+            "threshold": threshold,
+            "limit": limit,
+        });
+
+        let result = self.execute_cypher(&query, Some(params)).await?;
+
+        let mut candidates = Vec::new();
+        if let Some(data) = result
+            .get("results")
+            .and_then(|r| r.get(0))
+            .and_then(|r| r.get("data"))
+            .and_then(|d| d.as_array())
+        {
+            for item in data {
+                if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
+                    let entity_a = GraphEntity {
+                        id: row
+                            .first()
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        name: row
+                            .get(1)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        entity_type: entity_type.to_string(),
+                        properties: serde_json::from_str(
+                            row.get(2).and_then(|v| v.as_str()).unwrap_or("{}"),
+                        )
+                        .unwrap_or(serde_json::json!({})),
+                        source_chunk_ids: serde_json::from_str(
+                            row.get(3).and_then(|v| v.as_str()).unwrap_or("[]"),
+                        )
+                        .unwrap_or_default(),
+                    };
+                    let entity_b = GraphEntity {
+                        id: row
+                            .get(4)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        name: row
+                            .get(5)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        entity_type: entity_type.to_string(),
+                        properties: serde_json::from_str(
+                            row.get(6).and_then(|v| v.as_str()).unwrap_or("{}"),
+                        )
+                        .unwrap_or(serde_json::json!({})),
+                        source_chunk_ids: serde_json::from_str(
+                            row.get(7).and_then(|v| v.as_str()).unwrap_or("[]"),
+                        )
+                        .unwrap_or_default(),
+                    };
+                    let similarity = row.get(8).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                    candidates.push((entity_a, entity_b, similarity));
+                }
+            }
+        }
+
+        debug!(
+            entity_type,
+            count = candidates.len(),
+            "Found duplicate candidates"
+        );
+        Ok(candidates)
     }
 
     /// Delete an entity and its relationships.
@@ -711,10 +849,7 @@ mod tests {
             serde_json::to_string(&MatchType::Vector).unwrap(),
             "\"vector\""
         );
-        assert_eq!(
-            serde_json::to_string(&MatchType::Text).unwrap(),
-            "\"text\""
-        );
+        assert_eq!(serde_json::to_string(&MatchType::Text).unwrap(), "\"text\"");
         assert_eq!(
             serde_json::to_string(&MatchType::Hybrid).unwrap(),
             "\"hybrid\""

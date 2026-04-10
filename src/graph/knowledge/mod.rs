@@ -7,7 +7,7 @@ pub mod resolution;
 pub mod retrieval;
 pub mod tracker;
 
-pub use extractor::EntityExtractor;
+pub use extractor::{EntityExtractor, ExtractorConfig, StatelessExtractor};
 pub use resolution::EntityResolver;
 pub use retrieval::RetrievalFunnel;
 pub use tracker::IngestTracker;
