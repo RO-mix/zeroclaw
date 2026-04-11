@@ -1,0 +1,92 @@
+# Planner Schema - AND/OR planning trees
+#
+# This schema is strict - only defined types are allowed, and relations
+# are validated for proper source/target types.
+# Used for hierarchical task decomposition.
+
+id: planner
+name: Planner Schema
+version: "1.0.0"
+description: |
+  Schema for AND/OR planning trees.
+  Strict validation - only defined types allowed.
+  Used for hierarchical task decomposition.
+
+# Valid node_type values: goal, and, or, action
+# Valid status values: pending, running, success, failed, skipped
+
+entity_types:
+  - name: Task
+    description: "A task node in the planning tree"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Task name/description"
+      - name: node_type
+        prop_type: string
+        description: "Node type: goal, and, or, action"
+      - name: status
+        prop_type: string
+        description: "Status: pending, running, success, failed, skipped"
+    optional_properties:
+      - name: tool_name
+        prop_type: string
+        description: "Tool to execute (for action nodes)"
+      - name: tool_input
+        prop_type: json
+        description: "Tool input parameters"
+      - name: result
+        prop_type: json
+        description: "Execution result"
+      - name: error
+        prop_type: string
+        description: "Error message if failed"
+      - name: retry_count
+        prop_type: integer
+        description: "Number of retry attempts"
+      - name: started_at
+        prop_type: datetime
+        description: "Execution start time"
+      - name: completed_at
+        prop_type: datetime
+        description: "Execution completion time"
+
+  - name: PlanTree
+    description: "Root container for a planning tree"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Tree name/goal"
+      - name: status
+        prop_type: string
+        description: "Overall tree status"
+    optional_properties:
+      - name: created_at
+        prop_type: datetime
+        description: "Creation time"
+      - name: completed_at
+        prop_type: datetime
+        description: "Completion time"
+      - name: context
+        prop_type: json
+        description: "Planning context/metadata"
+
+relation_types:
+  - name: HAS_ROOT
+    description: "Tree has root task"
+    source_types: [PlanTree]
+    target_types: [Task]
+
+  - name: HAS_CHILD
+    description: "Task has child task"
+    source_types: [Task]
+    target_types: [Task]
+    properties:
+      - name: order
+        prop_type: integer
+        description: "Child order (for AND nodes)"
+
+  - name: DEPENDS_ON
+    description: "Task depends on another task"
+    source_types: [Task]
+    target_types: [Task]

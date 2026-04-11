@@ -5225,7 +5225,24 @@ pub struct MemoryConfig {
     pub auto_hydrate: bool,
 
     // ── Retrieval Pipeline ─────────────────────────────────────
-    /// Retrieval stages to execute in order. Valid: "cache", "fts", "vector".
+    // SOTA-MEMORY CHANGE: Added use_retrieval_pipeline and stage_timeout_ms
+    // Branch: feature/sota-memory
+    // Date: 2026-04-11
+    // What: Enable multi-stage retrieval pipeline with cognitive/graph stages
+    // Revert: Remove these two fields and their defaults
+
+    /// Enable retrieval pipeline for memory recall (experimental).
+    /// When true, uses RetrievalPipeline with configured stages.
+    /// When false (default), uses direct memory.recall() for backward compatibility.
+    #[serde(default)]
+    pub use_retrieval_pipeline: bool,
+
+    /// Timeout per retrieval stage in milliseconds.
+    /// External services (Honcho, Grafeo) that exceed this timeout are skipped gracefully.
+    #[serde(default = "default_stage_timeout_ms")]
+    pub stage_timeout_ms: u64,
+
+    /// Retrieval stages to execute in order. Valid: "cache", "fts", "vector", "cognitive", "graph".
     #[serde(default = "default_retrieval_stages")]
     pub retrieval_stages: Vec<String>,
     /// Enable LLM reranking when candidate count exceeds threshold.
@@ -5268,6 +5285,12 @@ pub struct MemoryConfig {
     #[serde(default)]
     pub sqlite_open_timeout_secs: Option<u64>,
 
+    // ── Graph schema for memory ─────────────────────────────────
+    /// Graph schema to use for agent memory when storing in Grafeo.
+    /// Defaults to "agent_memory". Can be any schema loaded from schemas_dir.
+    #[serde(default = "default_memory_graph_schema")]
+    pub graph_schema: String,
+
     // ── Qdrant backend options ─────────────────────────────────
     /// Configuration for Qdrant vector database backend.
     /// Only used when `backend = "qdrant"`.
@@ -5286,6 +5309,10 @@ pub struct MemoryConfig {
     #[serde(default)]
     #[nested]
     pub project: ProjectMemoryConfig,
+}
+
+fn default_memory_graph_schema() -> String {
+    "agent_memory".into()
 }
 
 /// Configuration for project-centric memory backend (`[memory.project]`).
@@ -5437,6 +5464,16 @@ pub struct GraphConfig {
     #[serde(default)]
     pub enabled: bool,
 
+    /// Directory containing schema YAML files.
+    /// Defaults to "schemas" in workspace.
+    #[serde(default = "default_schemas_dir")]
+    pub schemas_dir: String,
+
+    /// Auto-load all YAML schemas from schemas_dir on startup.
+    /// Built-in schemas (open, planner) are used as fallback if not found.
+    #[serde(default = "default_auto_load_schemas")]
+    pub auto_load_schemas: bool,
+
     /// Knowledge graph configuration.
     #[serde(default)]
     #[nested]
@@ -5453,10 +5490,20 @@ pub struct GraphConfig {
     pub tasks: GraphTasksConfig,
 }
 
+fn default_schemas_dir() -> String {
+    "schemas".into()
+}
+
+fn default_auto_load_schemas() -> bool {
+    true
+}
+
 impl Default for GraphConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            schemas_dir: default_schemas_dir(),
+            auto_load_schemas: default_auto_load_schemas(),
             knowledge: GraphKnowledgeConfig::default(),
             planner: GraphPlannerConfig::default(),
             tasks: GraphTasksConfig::default(),
@@ -5752,6 +5799,14 @@ impl crate::graph::config_traits::GraphConfigProvider for GraphConfig {
         self.enabled
     }
 
+    fn schemas_dir(&self) -> &str {
+        &self.schemas_dir
+    }
+
+    fn auto_load_schemas(&self) -> bool {
+        self.auto_load_schemas
+    }
+
     fn knowledge_config(&self) -> crate::graph::config_traits::KnowledgeConfigView {
         crate::graph::config_traits::KnowledgeConfigView {
             enabled: self.knowledge.enabled,
@@ -5840,6 +5895,11 @@ pub struct MemoryPolicyConfig {
 fn default_retrieval_stages() -> Vec<String> {
     vec!["cache".into(), "fts".into(), "vector".into()]
 }
+
+fn default_stage_timeout_ms() -> u64 {
+    500
+}
+
 fn default_rerank_threshold() -> usize {
     5
 }
@@ -5928,6 +5988,8 @@ impl Default for MemoryConfig {
             snapshot_enabled: false,
             snapshot_on_hygiene: false,
             auto_hydrate: true,
+            use_retrieval_pipeline: false,
+            stage_timeout_ms: default_stage_timeout_ms(),
             retrieval_stages: default_retrieval_stages(),
             rerank_enabled: false,
             rerank_threshold: default_rerank_threshold(),
@@ -5938,6 +6000,7 @@ impl Default for MemoryConfig {
             audit_retention_days: default_audit_retention_days(),
             policy: MemoryPolicyConfig::default(),
             sqlite_open_timeout_secs: None,
+            graph_schema: default_memory_graph_schema(),
             qdrant: QdrantConfig::default(),
             grafeo: GrafeoConfig::default(),
             honcho: HonchoConfig::default(),

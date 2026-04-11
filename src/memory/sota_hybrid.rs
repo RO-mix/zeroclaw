@@ -64,6 +64,12 @@ impl Memory for MultiplexMemory {
         self.primary.store(key, content, category, session_id).await
     }
 
+    // SOTA-MEMORY CHANGE: Fixed recall to query both SQLite and Honcho
+    // Branch: feature/sota-memory
+    // Date: 2026-04-11
+    // What: Query both primary (SQLite) and cognitive (Honcho) in parallel, merge results
+    // Why: Previously Honcho was WRITE-ONLY — data went in but never came back
+    // Revert: Remove tokio::join!, just call self.primary.recall()
     async fn recall(
         &self,
         query: &str,
@@ -72,9 +78,43 @@ impl Memory for MultiplexMemory {
         since: Option<&str>,
         until: Option<&str>,
     ) -> anyhow::Result<Vec<MemoryEntry>> {
-        self.primary
-            .recall(query, limit, session_id, since, until)
-            .await
+        // Query both backends in parallel
+        let (primary_result, cognitive_result) = tokio::join!(
+            self.primary.recall(query, limit, session_id, since, until),
+            self.cognitive.recall(query, limit, session_id, since, until)
+        );
+
+        // Primary (SQLite) is required
+        let mut results = primary_result?;
+
+        // Cognitive (Honcho) is optional — graceful degradation
+        match cognitive_result {
+            Ok(cognitive_entries) => {
+                for entry in cognitive_entries {
+                    // Dedupe by key, prefer higher score
+                    if let Some(existing) = results.iter_mut().find(|e| e.key == entry.key) {
+                        if entry.score.unwrap_or(0.0) > existing.score.unwrap_or(0.0) {
+                            *existing = entry;
+                        }
+                    } else {
+                        results.push(entry);
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!("Honcho recall failed (degraded mode): {e}");
+            }
+        }
+
+        // Re-sort by score descending, truncate to limit
+        results.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        results.truncate(limit);
+
+        Ok(results)
     }
 
     async fn get(&self, key: &str) -> anyhow::Result<Option<MemoryEntry>> {

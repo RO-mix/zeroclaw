@@ -1,9 +1,10 @@
 //! Schema manager for registering and accessing graph schemas.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::graph::client::GrafeoClient;
 use crate::graph::error::{GraphError, GraphResult};
@@ -12,7 +13,6 @@ use super::{
     DomainSchema, DomainSchemaWrapper, EntityTypeDef, GraphSchema, OpenSchema, PlannerSchema,
     RelationTypeDef,
 };
-use std::path::Path;
 
 /// Manages graph schemas and provides validation.
 pub struct SchemaManager {
@@ -48,6 +48,80 @@ impl SchemaManager {
             default = default_schema,
             count = manager.schemas.len(),
             "Schema manager created"
+        );
+
+        Ok(manager)
+    }
+
+    /// Create a schema manager with auto-loading from a directory.
+    ///
+    /// Loads all YAML schemas from the specified directory, with built-in
+    /// schemas (open, planner) as fallback if not found in YAML files.
+    ///
+    /// # Arguments
+    ///
+    /// * `default_schema` - Name of the default schema to use
+    /// * `schemas_dir` - Directory containing YAML schema files
+    ///
+    /// # Returns
+    ///
+    /// A configured `SchemaManager` with all loaded schemas.
+    pub fn new_with_dir(default_schema: &str, schemas_dir: &Path) -> GraphResult<Self> {
+        let mut manager = Self {
+            schemas: HashMap::new(),
+            default_schema: default_schema.to_string(),
+        };
+
+        // Load YAML schemas from directory first
+        if schemas_dir.exists() && schemas_dir.is_dir() {
+            match std::fs::read_dir(schemas_dir) {
+                Ok(entries) => {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.extension().map_or(false, |e| e == "yaml" || e == "yml") {
+                            match manager.register_yaml(&path) {
+                                Ok(id) => {
+                                    info!(schema = %id, path = %path.display(), "Loaded schema from YAML");
+                                }
+                                Err(e) => {
+                                    warn!(path = %path.display(), error = %e, "Failed to load schema");
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    warn!(dir = %schemas_dir.display(), error = %e, "Failed to read schemas directory");
+                }
+            }
+        } else {
+            debug!(dir = %schemas_dir.display(), "Schemas directory does not exist, using built-ins only");
+        }
+
+        // Fallback to built-in schemas if YAML versions not found
+        if !manager.schemas.contains_key("open") {
+            debug!("Using built-in OpenSchema (no YAML override found)");
+            manager.register(Arc::new(OpenSchema::new()));
+        }
+        if !manager.schemas.contains_key("planner") {
+            debug!("Using built-in PlannerSchema (no YAML override found)");
+            manager.register(Arc::new(PlannerSchema::new()));
+        }
+
+        // Validate default schema exists
+        if !manager.schemas.contains_key(default_schema) {
+            return Err(GraphError::schema(format!(
+                "Unknown default schema: {}. Available: {:?}",
+                default_schema,
+                manager.schemas.keys().collect::<Vec<_>>()
+            )));
+        }
+
+        info!(
+            default = default_schema,
+            count = manager.schemas.len(),
+            dir = %schemas_dir.display(),
+            "Schema manager created with directory auto-loading"
         );
 
         Ok(manager)
@@ -297,5 +371,84 @@ entity_types:
         // Missing required property
         let props = serde_json::json!({});
         assert!(manager.validate_entity("custom", "Widget", &props).is_err());
+    }
+
+    #[test]
+    fn new_with_dir_nonexistent_uses_builtins() {
+        let manager = SchemaManager::new_with_dir("open", Path::new("/nonexistent/path")).unwrap();
+        assert!(manager.get("open").is_some());
+        assert!(manager.get("planner").is_some());
+    }
+
+    #[test]
+    fn new_with_dir_loads_yaml_schemas() {
+        use std::io::Write;
+        let temp_dir = std::env::temp_dir().join("zeroclaw_schema_test");
+        let _ = std::fs::create_dir_all(&temp_dir);
+
+        // Create a test schema YAML
+        let yaml = r#"
+id: test_dir_schema
+name: Test Directory Schema
+version: "1.0.0"
+entity_types:
+  - name: TestNode
+    required_properties:
+      - name: name
+        prop_type: string
+relation_types: []
+"#;
+        let schema_path = temp_dir.join("test_dir_schema.yaml");
+        let mut file = std::fs::File::create(&schema_path).unwrap();
+        file.write_all(yaml.as_bytes()).unwrap();
+
+        // Load with directory
+        let manager = SchemaManager::new_with_dir("open", &temp_dir).unwrap();
+
+        // Should have both built-ins and the loaded schema
+        assert!(manager.get("open").is_some());
+        assert!(manager.get("planner").is_some());
+        assert!(manager.get("test_dir_schema").is_some());
+
+        // Cleanup
+        let _ = std::fs::remove_file(&schema_path);
+        let _ = std::fs::remove_dir(&temp_dir);
+    }
+
+    #[test]
+    fn new_with_dir_yaml_overrides_builtin() {
+        use std::io::Write;
+        let temp_dir = std::env::temp_dir().join("zeroclaw_schema_override_test");
+        let _ = std::fs::create_dir_all(&temp_dir);
+
+        // Create a YAML that overrides the "open" schema
+        let yaml = r#"
+id: open
+name: Custom Open Schema
+version: "2.0.0"
+description: "Overridden open schema"
+entity_types:
+  - name: CustomEntity
+    required_properties:
+      - name: name
+        prop_type: string
+relation_types: []
+"#;
+        let schema_path = temp_dir.join("open.yaml");
+        let mut file = std::fs::File::create(&schema_path).unwrap();
+        file.write_all(yaml.as_bytes()).unwrap();
+
+        // Load with directory - should use YAML version
+        let manager = SchemaManager::new_with_dir("open", &temp_dir).unwrap();
+
+        let open_schema = manager.get("open").unwrap();
+        // The YAML version should have CustomEntity, not Entity
+        let entity_names: Vec<_> = open_schema.entity_types().iter().map(|e| e.name.as_str()).collect();
+        assert!(entity_names.contains(&"CustomEntity"));
+        assert!(!entity_names.contains(&"Entity")); // Built-in has Entity
+
+        // Cleanup
+        let _ = std::fs::remove_file(&schema_path);
+        let _ = std::fs::remove_dir(&temp_dir);
     }
 }

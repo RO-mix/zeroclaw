@@ -1,18 +1,38 @@
 use super::traits::{Tool, ToolResult};
-use crate::memory::Memory;
+use crate::memory::{Memory, RetrievalPipeline};
 use async_trait::async_trait;
 use serde_json::json;
 use std::fmt::Write;
 use std::sync::Arc;
 
+// SOTA-MEMORY CHANGE: Added optional pipeline support
+// Branch: feature/sota-memory
+// Date: 2026-04-11
+// What: memory_recall tool can use RetrievalPipeline for consistent recall path
+// Revert: Remove pipeline field and with_pipeline constructor
+
 /// Let the agent search its own memory
 pub struct MemoryRecallTool {
     memory: Arc<dyn Memory>,
+    /// Optional retrieval pipeline for multi-stage recall.
+    /// When set, uses the same pipeline as agent context loading.
+    pipeline: Option<Arc<RetrievalPipeline>>,
 }
 
 impl MemoryRecallTool {
     pub fn new(memory: Arc<dyn Memory>) -> Self {
-        Self { memory }
+        Self {
+            memory,
+            pipeline: None,
+        }
+    }
+
+    /// Create with a retrieval pipeline for consistent recall behavior.
+    pub fn with_pipeline(memory: Arc<dyn Memory>, pipeline: Arc<RetrievalPipeline>) -> Self {
+        Self {
+            memory,
+            pipeline: Some(pipeline),
+        }
     }
 }
 
@@ -114,7 +134,14 @@ impl Tool for MemoryRecallTool {
             .and_then(serde_json::Value::as_u64)
             .map_or(5, |v| v as usize);
 
-        match self.memory.recall(query, limit, None, since, until).await {
+        // SOTA-MEMORY: Use pipeline if available, else direct memory
+        let recall_result = if let Some(ref pipeline) = self.pipeline {
+            pipeline.recall(query, limit, None, None, since, until).await
+        } else {
+            self.memory.recall(query, limit, None, since, until).await
+        };
+
+        match recall_result {
             Ok(entries) if entries.is_empty() => Ok(ToolResult {
                 success: true,
                 output: "No memories found.".into(),

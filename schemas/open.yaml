@@ -1,0 +1,179 @@
+# Open Schema - General-purpose knowledge graph schema
+# 
+# This schema is permissive - it defines common entity types but allows
+# any type to be created. Validation is minimal (only requires 'name' property).
+# Suitable for general-purpose knowledge extraction.
+
+id: open
+name: Open Schema
+version: "1.0.0"
+description: |
+  General-purpose schema for knowledge graphs.
+  Permissive - allows any entity/relation types.
+  Only requires 'name' property on entities.
+
+entity_types:
+  - name: Entity
+    description: "Generic entity (base type)"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Entity name"
+    optional_properties:
+      - name: description
+        prop_type: string
+        description: "Entity description"
+      - name: aliases
+        prop_type: string_array
+        description: "Alternative names"
+
+  - name: Person
+    description: "A person or individual"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Person's name"
+    optional_properties:
+      - name: title
+        prop_type: string
+        description: "Job title or role"
+      - name: organization
+        prop_type: string
+        description: "Associated organization"
+
+  - name: Organization
+    description: "A company, institution, or group"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Organization name"
+    optional_properties:
+      - name: type
+        prop_type: string
+        description: "Organization type (company, nonprofit, etc.)"
+      - name: industry
+        prop_type: string
+        description: "Industry or sector"
+
+  - name: Concept
+    description: "An abstract concept or idea"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Concept name"
+    optional_properties:
+      - name: domain
+        prop_type: string
+        description: "Knowledge domain"
+
+  - name: Event
+    description: "An event or occurrence"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Event name"
+    optional_properties:
+      - name: date
+        prop_type: datetime
+        description: "Event date"
+      - name: location
+        prop_type: string
+        description: "Event location"
+
+  - name: Location
+    description: "A physical or virtual location"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Location name"
+    optional_properties:
+      - name: type
+        prop_type: string
+        description: "Location type (city, country, etc.)"
+
+  - name: Document
+    description: "A document or text source"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Document title"
+    optional_properties:
+      - name: url
+        prop_type: string
+        description: "Document URL"
+      - name: content_hash
+        prop_type: string
+        description: "Content hash for change detection"
+
+  - name: Chunk
+    description: "A text chunk from a document"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Chunk identifier"
+    optional_properties:
+      - name: content
+        prop_type: string
+        description: "Chunk text content"
+      - name: position
+        prop_type: integer
+        description: "Position in document"
+
+  - name: Community
+    description: "A cluster of related entities (from Louvain clustering)"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Community name/summary"
+    optional_properties:
+      - name: summary
+        prop_type: string
+        description: "LLM-generated summary"
+      - name: member_count
+        prop_type: integer
+        description: "Number of member entities"
+
+relation_types:
+  - name: RELATED_TO
+    description: "Generic relation between any entities"
+    source_types: []
+    target_types: []
+
+  - name: WORKS_FOR
+    description: "Employment relation"
+    source_types: [Person]
+    target_types: [Organization]
+    properties:
+      - name: role
+        prop_type: string
+        description: "Job role"
+
+  - name: KNOWS
+    description: "Personal acquaintance"
+    source_types: [Person]
+    target_types: [Person]
+
+  - name: LOCATED_IN
+    description: "Location containment"
+    source_types: []
+    target_types: [Location]
+
+  - name: PART_OF
+    description: "Part-whole relation"
+    source_types: []
+    target_types: []
+
+  - name: MENTIONS
+    description: "Document mentions entity"
+    source_types: [Document, Chunk]
+    target_types: []
+
+  - name: HAS_CHUNK
+    description: "Document contains chunk"
+    source_types: [Document]
+    target_types: [Chunk]
+
+  - name: MEMBER_OF
+    description: "Entity belongs to community"
+    source_types: []
+    target_types: [Community]

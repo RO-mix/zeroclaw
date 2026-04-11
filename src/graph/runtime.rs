@@ -92,8 +92,16 @@ impl GraphRuntime {
         // Create Grafeo client
         let client = Arc::new(GrafeoClient::from_snapshot(grafeo_snapshot.clone())?);
 
-        // Create schema manager
-        let schema_manager = Arc::new(SchemaManager::new(&config_snapshot.knowledge.schema)?);
+        // Create schema manager - use directory loading if enabled
+        let schema_manager = if config_snapshot.auto_load_schemas {
+            let schemas_path = workspace_dir.join(&config_snapshot.schemas_dir);
+            Arc::new(SchemaManager::new_with_dir(
+                &config_snapshot.knowledge.schema,
+                &schemas_path,
+            )?)
+        } else {
+            Arc::new(SchemaManager::new(&config_snapshot.knowledge.schema)?)
+        };
 
         info!(
             knowledge_enabled = config_snapshot.knowledge.enabled,
@@ -131,7 +139,17 @@ impl GraphRuntime {
         }
 
         let client = Arc::new(GrafeoClient::from_snapshot(grafeo_config.clone())?);
-        let schema_manager = Arc::new(SchemaManager::new(&config.knowledge.schema)?);
+
+        // Create schema manager - use directory loading if enabled
+        let schema_manager = if config.auto_load_schemas {
+            let schemas_path = workspace_dir.join(&config.schemas_dir);
+            Arc::new(SchemaManager::new_with_dir(
+                &config.knowledge.schema,
+                &schemas_path,
+            )?)
+        } else {
+            Arc::new(SchemaManager::new(&config.knowledge.schema)?)
+        };
 
         info!(
             knowledge_enabled = config.knowledge.enabled,

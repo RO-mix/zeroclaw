@@ -1,0 +1,224 @@
+# Agent Memory Schema - Cognitive memory graph for AI agents
+#
+# Based on grafeo-memory concepts. Used for storing and retrieving
+# agent memories with entity extraction and relationship tracking.
+#
+# Memory types:
+# - semantic: Facts and knowledge (default)
+# - episodic: Events and interactions
+# - procedural: Instructions and rules
+#
+# Observation levels:
+# - explicit: Direct facts from messages
+# - deductive: Logical necessities derived from facts
+# - inductive: Patterns inferred across observations
+# - contradiction: Conflicting statements detected
+
+id: agent_memory
+name: Agent Memory Schema
+version: "1.0.0"
+description: |
+  Schema for agent's cognitive memory graph.
+  Based on grafeo-memory concepts.
+  Supports semantic, episodic, and procedural memory types.
+
+entity_types:
+  - name: Memory
+    description: "A memory entry from conversation or interaction"
+    required_properties:
+      - name: text
+        prop_type: string
+        description: "Memory content text"
+    optional_properties:
+      - name: memory_type
+        prop_type: string
+        description: "Memory type: semantic | episodic | procedural"
+      - name: importance
+        prop_type: float
+        description: "Importance score (0.0-1.0)"
+      - name: created_at
+        prop_type: datetime
+        description: "Creation timestamp"
+      - name: session_id
+        prop_type: string
+        description: "Session identifier"
+      - name: user_id
+        prop_type: string
+        description: "User/peer identifier"
+      - name: namespace
+        prop_type: string
+        description: "Memory namespace for isolation"
+      - name: category
+        prop_type: string
+        description: "Memory category (core, daily, conversation)"
+
+  - name: Entity
+    description: "Extracted entity from memory (person, place, concept, etc.)"
+    required_properties:
+      - name: name
+        prop_type: string
+        description: "Entity name"
+    optional_properties:
+      - name: entity_type
+        prop_type: string
+        description: "Type of entity (Person, Organization, Concept, etc.)"
+      - name: confidence
+        prop_type: float
+        description: "Extraction confidence score"
+      - name: aliases
+        prop_type: string_array
+        description: "Alternative names for the entity"
+
+  - name: Observation
+    description: "Derived fact about user or context"
+    required_properties:
+      - name: content
+        prop_type: string
+        description: "Observation content"
+    optional_properties:
+      - name: level
+        prop_type: string
+        description: "Derivation level: explicit | deductive | inductive | contradiction"
+      - name: peer_id
+        prop_type: string
+        description: "Peer this observation is about"
+      - name: confidence
+        prop_type: float
+        description: "Confidence in the observation"
+      - name: created_at
+        prop_type: datetime
+        description: "When the observation was made"
+
+  - name: Summary
+    description: "Consolidated memory summary from multiple memories"
+    required_properties:
+      - name: text
+        prop_type: string
+        description: "Summary text"
+    optional_properties:
+      - name: source_count
+        prop_type: integer
+        description: "Number of source memories"
+      - name: period_start
+        prop_type: datetime
+        description: "Start of summarized period"
+      - name: period_end
+        prop_type: datetime
+        description: "End of summarized period"
+      - name: user_id
+        prop_type: string
+        description: "User this summary is for"
+
+  - name: PeerCard
+    description: "Compact profile facts about a user/peer"
+    required_properties:
+      - name: peer_id
+        prop_type: string
+        description: "Peer identifier"
+    optional_properties:
+      - name: facts
+        prop_type: string_array
+        description: "List of profile facts (max 40)"
+      - name: updated_at
+        prop_type: datetime
+        description: "Last update timestamp"
+      - name: fact_count
+        prop_type: integer
+        description: "Number of facts"
+
+relation_types:
+  - name: HAS_ENTITY
+    description: "Memory contains extracted entity"
+    source_types: [Memory]
+    target_types: [Entity]
+    properties:
+      - name: mention_count
+        prop_type: integer
+        description: "How many times entity is mentioned"
+
+  - name: RELATES_TO
+    description: "Entity relates to another entity"
+    source_types: [Entity]
+    target_types: [Entity]
+    properties:
+      - name: relation_type
+        prop_type: string
+        description: "Type of relationship"
+      - name: confidence
+        prop_type: float
+        description: "Confidence in the relationship"
+
+  - name: DERIVED_FROM
+    description: "Summary or observation derived from memories"
+    source_types: [Summary, Observation]
+    target_types: [Memory]
+
+  - name: SUPPORTS
+    description: "Memory supports an observation"
+    source_types: [Memory]
+    target_types: [Observation]
+    properties:
+      - name: strength
+        prop_type: string
+        description: "Support strength: strong | moderate | weak"
+
+  - name: CONTRADICTS
+    description: "Observation contradicts another observation"
+    source_types: [Observation]
+    target_types: [Observation]
+    properties:
+      - name: resolution
+        prop_type: string
+        description: "How contradiction was resolved"
+
+  - name: SUPERSEDES
+    description: "Newer observation supersedes older one"
+    source_types: [Observation]
+    target_types: [Observation]
+
+  - name: HAS_HISTORY
+    description: "Memory has change history entry"
+    source_types: [Memory]
+    target_types: [Memory]
+    properties:
+      - name: action
+        prop_type: string
+        description: "Change action: ADD | UPDATE | DELETE"
+      - name: timestamp
+        prop_type: datetime
+        description: "When the change occurred"
+
+  - name: ABOUT_PEER
+    description: "Observation or memory is about a specific peer"
+    source_types: [Observation, Memory, PeerCard]
+    target_types: [Entity]
+
+extraction_hints:
+  - entity_type: Entity
+    keywords:
+      - "user"
+      - "preference"
+      - "likes"
+      - "dislikes"
+      - "works"
+      - "lives"
+      - "prefers"
+      - "wants"
+      - "needs"
+    examples:
+      - "User prefers dark mode"
+      - "Alice works at Acme Corp"
+      - "The project deadline is Friday"
+
+  - entity_type: Observation
+    keywords:
+      - "always"
+      - "never"
+      - "usually"
+      - "tends to"
+      - "pattern"
+      - "habit"
+      - "preference"
+    examples:
+      - "User tends to ask follow-up questions"
+      - "User always prefers concise answers"

@@ -1,7 +1,7 @@
 use crate::agent::dispatcher::{
     NativeToolDispatcher, ParsedToolCall, ToolDispatcher, ToolExecutionResult, XmlToolDispatcher,
 };
-use crate::agent::memory_loader::{DefaultMemoryLoader, MemoryLoader};
+use crate::agent::memory_loader::{DefaultMemoryLoader, MemoryLoader, PipelinedMemoryLoader};
 use crate::agent::prompt::{PromptContext, SystemPromptBuilder};
 use crate::config::Config;
 use crate::hooks::HookResult;
@@ -608,6 +608,27 @@ impl Agent {
             None
         };
 
+        // SOTA-MEMORY CHANGE: Use PipelinedMemoryLoader when use_retrieval_pipeline is enabled
+        // Branch: feature/sota-memory
+        // Date: 2026-04-11
+        // Revert: Remove this conditional, always use DefaultMemoryLoader
+        let memory_loader: Box<dyn MemoryLoader> = if config.memory.use_retrieval_pipeline {
+            tracing::info!(
+                "SOTA memory: Using PipelinedMemoryLoader with stages: {:?}",
+                config.memory.retrieval_stages
+            );
+            Box::new(PipelinedMemoryLoader::new(
+                memory.clone(),
+                config.memory.retrieval_stages.clone(),
+                config.memory.stage_timeout_ms,
+                config.memory.fts_early_return_score,
+                5,
+                config.memory.min_relevance_score,
+            ))
+        } else {
+            Box::new(DefaultMemoryLoader::new(5, config.memory.min_relevance_score))
+        };
+
         Agent::builder()
             .provider(provider)
             .tools(tools)
@@ -615,10 +636,7 @@ impl Agent {
             .observer(observer)
             .response_cache(response_cache)
             .tool_dispatcher(tool_dispatcher)
-            .memory_loader(Box::new(DefaultMemoryLoader::new(
-                5,
-                config.memory.min_relevance_score,
-            )))
+            .memory_loader(memory_loader)
             .prompt_builder(SystemPromptBuilder::with_defaults())
             .config(config.agent.clone())
             .model_name(model_name)

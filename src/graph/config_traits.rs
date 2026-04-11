@@ -151,6 +151,12 @@ pub trait GraphConfigProvider: Send + Sync + Debug {
     /// Whether the graph subsystem is enabled.
     fn enabled(&self) -> bool;
 
+    /// Directory containing schema YAML files.
+    fn schemas_dir(&self) -> &str;
+
+    /// Whether to auto-load schemas from schemas_dir.
+    fn auto_load_schemas(&self) -> bool;
+
     /// Get knowledge graph configuration.
     fn knowledge_config(&self) -> KnowledgeConfigView;
 
@@ -174,12 +180,27 @@ pub trait GrafeoConfigProvider: Send + Sync + Debug {
 }
 
 /// Combined view of all graph configuration (for convenience).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct GraphConfigSnapshot {
     pub enabled: bool,
+    pub schemas_dir: String,
+    pub auto_load_schemas: bool,
     pub knowledge: KnowledgeConfigView,
     pub planner: PlannerConfigView,
     pub tasks: TasksConfigView,
+}
+
+impl Default for GraphConfigSnapshot {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            schemas_dir: "schemas".to_string(),
+            auto_load_schemas: true,
+            knowledge: KnowledgeConfigView::default(),
+            planner: PlannerConfigView::default(),
+            tasks: TasksConfigView::default(),
+        }
+    }
 }
 
 impl GraphConfigSnapshot {
@@ -187,6 +208,8 @@ impl GraphConfigSnapshot {
     pub fn from_provider(provider: &dyn GraphConfigProvider) -> Self {
         Self {
             enabled: provider.enabled(),
+            schemas_dir: provider.schemas_dir().to_string(),
+            auto_load_schemas: provider.auto_load_schemas(),
             knowledge: provider.knowledge_config(),
             planner: provider.planner_config(),
             tasks: provider.tasks_config(),
@@ -229,6 +252,14 @@ impl GrafeoConfigSnapshot {
 impl GraphConfigProvider for GraphConfigSnapshot {
     fn enabled(&self) -> bool {
         self.enabled
+    }
+
+    fn schemas_dir(&self) -> &str {
+        &self.schemas_dir
+    }
+
+    fn auto_load_schemas(&self) -> bool {
+        self.auto_load_schemas
     }
 
     fn knowledge_config(&self) -> KnowledgeConfigView {

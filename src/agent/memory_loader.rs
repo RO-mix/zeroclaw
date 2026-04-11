@@ -1,6 +1,8 @@
-use crate::memory::{self, Memory, decay};
+use crate::memory::{self, decay, Memory, RetrievalConfig, RetrievalPipeline};
 use async_trait::async_trait;
 use std::fmt::Write;
+use std::sync::Arc;
+use std::time::Duration;
 
 #[async_trait]
 pub trait MemoryLoader: Send + Sync {
@@ -46,6 +48,175 @@ impl MemoryLoader for DefaultMemoryLoader {
         let mut entries = memory
             .recall(user_message, self.limit, session_id, None, None)
             .await?;
+        if entries.is_empty() {
+            return Ok(String::new());
+        }
+
+        // Apply time decay: older non-Core memories score lower
+        decay::apply_time_decay(&mut entries, decay::DEFAULT_HALF_LIFE_DAYS);
+
+        let mut context = String::from("[Memory context]\n");
+        for entry in entries {
+            if memory::is_assistant_autosave_key(&entry.key) {
+                continue;
+            }
+            if memory::should_skip_autosave_content(&entry.content) {
+                continue;
+            }
+            if let Some(score) = entry.score {
+                if score < self.min_relevance_score {
+                    continue;
+                }
+            }
+            let _ = writeln!(context, "- {}: {}", entry.key, entry.content);
+        }
+
+        // If all entries were below threshold, return empty
+        if context == "[Memory context]\n" {
+            return Ok(String::new());
+        }
+
+        context.push_str("[/Memory context]\n\n");
+        Ok(context)
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// SOTA-MEMORY CHANGE: Added PipelinedMemoryLoader
+// Branch: feature/sota-memory
+// Date: 2026-04-11
+// What: Memory loader that uses RetrievalPipeline with multi-stage retrieval
+// Why: Enable cognitive/graph stages and RRF fusion for better recall
+// Revert: Remove this struct and its impl
+// ═══════════════════════════════════════════════════════════════════
+
+/// Memory loader that uses the multi-stage RetrievalPipeline.
+///
+/// Supports stages: cache, fts, vector, cognitive, graph.
+/// Falls back to direct memory.recall() if pipeline fails.
+pub struct PipelinedMemoryLoader {
+    pipeline: Arc<RetrievalPipeline>,
+    fallback_memory: Arc<dyn Memory>,
+    limit: usize,
+    min_relevance_score: f64,
+}
+
+impl PipelinedMemoryLoader {
+    /// Create a new pipelined memory loader.
+    ///
+    /// # Arguments
+    /// * `memory` - The underlying memory backend
+    /// * `stages` - Retrieval stages to execute (e.g., ["cache", "fts", "vector", "cognitive"])
+    /// * `stage_timeout_ms` - Timeout per stage in milliseconds
+    /// * `limit` - Max entries to return
+    /// * `min_relevance_score` - Minimum score threshold
+    pub fn new(
+        memory: Arc<dyn Memory>,
+        stages: Vec<String>,
+        stage_timeout_ms: u64,
+        fts_early_return_score: f64,
+        limit: usize,
+        min_relevance_score: f64,
+    ) -> Self {
+        let config = RetrievalConfig {
+            stages,
+            fts_early_return_score,
+            cache_max_entries: 256,
+            cache_ttl: Duration::from_secs(300),
+            stage_timeout_ms,
+            cognitive_memory: None,
+            grafeo_url: None,
+            use_rrf_fusion: true,
+            rrf_k: 60,
+        };
+
+        Self {
+            pipeline: Arc::new(RetrievalPipeline::new(memory.clone(), config)),
+            fallback_memory: memory,
+            limit: limit.max(1),
+            min_relevance_score,
+        }
+    }
+
+    /// Create with cognitive and graph backends configured.
+    pub fn with_backends(
+        memory: Arc<dyn Memory>,
+        stages: Vec<String>,
+        stage_timeout_ms: u64,
+        fts_early_return_score: f64,
+        limit: usize,
+        min_relevance_score: f64,
+        cognitive_memory: Option<Arc<dyn Memory>>,
+        grafeo_url: Option<String>,
+    ) -> Self {
+        let config = RetrievalConfig {
+            stages,
+            fts_early_return_score,
+            cache_max_entries: 256,
+            cache_ttl: Duration::from_secs(300),
+            stage_timeout_ms,
+            cognitive_memory,
+            grafeo_url,
+            use_rrf_fusion: true,
+            rrf_k: 60,
+        };
+
+        Self {
+            pipeline: Arc::new(RetrievalPipeline::new(memory.clone(), config)),
+            fallback_memory: memory,
+            limit: limit.max(1),
+            min_relevance_score,
+        }
+    }
+
+    /// Create from MemoryConfig settings.
+    pub fn from_config(memory: Arc<dyn Memory>, config: &crate::config::MemoryConfig) -> Self {
+        Self::new(
+            memory,
+            config.retrieval_stages.clone(),
+            config.stage_timeout_ms,
+            config.fts_early_return_score,
+            5, // default limit
+            config.min_relevance_score,
+        )
+    }
+
+    /// Get a reference to the underlying pipeline.
+    pub fn pipeline(&self) -> &Arc<RetrievalPipeline> {
+        &self.pipeline
+    }
+
+    /// Invalidate the pipeline's cache.
+    pub fn invalidate_cache(&self) {
+        self.pipeline.invalidate_cache();
+    }
+}
+
+#[async_trait]
+impl MemoryLoader for PipelinedMemoryLoader {
+    async fn load_context(
+        &self,
+        memory: &dyn Memory,
+        user_message: &str,
+        session_id: Option<&str>,
+    ) -> anyhow::Result<String> {
+        // Try pipeline first
+        let entries_result = self
+            .pipeline
+            .recall(user_message, self.limit, session_id, None, None, None)
+            .await;
+
+        let mut entries = match entries_result {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::warn!("Pipeline recall failed, falling back to direct: {e}");
+                // Graceful degradation: fall back to direct memory recall
+                memory
+                    .recall(user_message, self.limit, session_id, None, None)
+                    .await?
+            }
+        };
+
         if entries.is_empty() {
             return Ok(String::new());
         }
