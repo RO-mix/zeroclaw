@@ -162,7 +162,7 @@ impl GrafeoClient {
         query: &str,
         params: Option<serde_json::Value>,
     ) -> GraphResult<serde_json::Value> {
-        let endpoint = format!("{}/db/data/cypher", self.rest_url());
+        let endpoint = format!("{}/cypher", self.rest_url());
 
         let body = serde_json::json!({
             "query": query,
@@ -184,7 +184,7 @@ impl GrafeoClient {
     /// Create an entity node in the graph.
     pub async fn create_entity(&self, entity: &GraphEntity) -> GraphResult<String> {
         let props = serde_json::to_string(&entity.properties)?;
-        let chunks = serde_json::to_string(&entity.source_chunk_ids)?;
+        let chunks = entity.source_chunk_ids.join("|");
 
         let query = format!(
             r#"
@@ -208,13 +208,10 @@ impl GrafeoClient {
 
         let result = self.execute_cypher(&query, Some(params)).await?;
 
-        // Extract the created ID from result
+        // Grafeo returns {"columns":["id"],"rows":[["entity-id"]]}
         let id = result
-            .get("results")
+            .get("rows")
             .and_then(|r| r.get(0))
-            .and_then(|r| r.get("data"))
-            .and_then(|d| d.get(0))
-            .and_then(|d| d.get("row"))
             .and_then(|r| r.get(0))
             .and_then(|v| v.as_str())
             .unwrap_or(&entity.id)
@@ -246,12 +243,10 @@ impl GrafeoClient {
 
         let result = self.execute_cypher(&query, Some(params)).await?;
 
+        // Grafeo returns {"columns":["id"],"rows":[["relation-id"]]}
         let id = result
-            .get("results")
+            .get("rows")
             .and_then(|r| r.get(0))
-            .and_then(|r| r.get("data"))
-            .and_then(|d| d.get(0))
-            .and_then(|d| d.get("row"))
             .and_then(|r| r.get(0))
             .and_then(|v| v.as_str())
             .unwrap_or(&relation.id)
@@ -272,12 +267,8 @@ impl GrafeoClient {
         let params = serde_json::json!({ "id": id });
         let result = self.execute_cypher(query, Some(params)).await?;
 
-        let row = result
-            .get("results")
-            .and_then(|r| r.get(0))
-            .and_then(|r| r.get("data"))
-            .and_then(|d| d.get(0))
-            .and_then(|d| d.get("row"));
+        // Grafeo returns {"columns":[...],"rows":[[...]]}
+        let row = result.get("rows").and_then(|r| r.get(0));
 
         match row {
             Some(row) => {
@@ -301,10 +292,16 @@ impl GrafeoClient {
                         row.get(3).and_then(|v| v.as_str()).unwrap_or("{}"),
                     )
                     .unwrap_or(serde_json::json!({})),
-                    source_chunk_ids: serde_json::from_str(
-                        row.get(4).and_then(|v| v.as_str()).unwrap_or("[]"),
-                    )
-                    .unwrap_or_default(),
+                    source_chunk_ids: row
+                        .get(4)
+                        .and_then(|v| v.as_str())
+                        .map(|s| {
+                            s.split('|')
+                                .filter(|s| !s.is_empty())
+                                .map(String::from)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                 };
                 Ok(Some(entity))
             }
@@ -334,14 +331,10 @@ impl GrafeoClient {
         let result = self.execute_cypher(&query, Some(params)).await?;
 
         let mut relations = Vec::new();
-        if let Some(data) = result
-            .get("results")
-            .and_then(|r| r.get(0))
-            .and_then(|r| r.get("data"))
-            .and_then(|d| d.as_array())
-        {
-            for item in data {
-                if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
+        // Grafeo returns {"columns":[...],"rows":[[...], [...]]}
+        if let Some(rows) = result.get("rows").and_then(|r| r.as_array()) {
+            for row in rows {
+                if let Some(row) = row.as_array() {
                     let rel_type = row
                         .first()
                         .and_then(|v| v.as_str())
@@ -362,11 +355,7 @@ impl GrafeoClient {
             }
         }
 
-        debug!(
-            entity_id,
-            count = relations.len(),
-            "Found entity relations"
-        );
+        debug!(entity_id, count = relations.len(), "Found entity relations");
         Ok(relations)
     }
 
@@ -408,14 +397,10 @@ impl GrafeoClient {
         let result = self.execute_cypher(query, Some(params)).await?;
 
         let mut results = Vec::new();
-        if let Some(data) = result
-            .get("results")
-            .and_then(|r| r.get(0))
-            .and_then(|r| r.get("data"))
-            .and_then(|d| d.as_array())
-        {
-            for item in data {
-                if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
+        // Grafeo returns {"columns":[...],"rows":[[...], [...]]}
+        if let Some(rows) = result.get("rows").and_then(|r| r.as_array()) {
+            for row in rows {
+                if let Some(row) = row.as_array() {
                     let entity = GraphEntity {
                         id: row
                             .get(0)
@@ -483,14 +468,10 @@ impl GrafeoClient {
         let result = self.execute_cypher(&query, Some(params)).await?;
 
         let mut neighbors = Vec::new();
-        if let Some(data) = result
-            .get("results")
-            .and_then(|r| r.get(0))
-            .and_then(|r| r.get("data"))
-            .and_then(|d| d.as_array())
-        {
-            for item in data {
-                if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
+        // Grafeo returns {"columns":[...],"rows":[[...], [...]]}
+        if let Some(rows) = result.get("rows").and_then(|r| r.as_array()) {
+            for row in rows {
+                if let Some(row) = row.as_array() {
                     neighbors.push(GraphEntity {
                         id: row
                             .get(0)
@@ -555,14 +536,10 @@ impl GrafeoClient {
         let result = self.execute_cypher(&query, Some(params)).await?;
 
         let mut neighbors = Vec::new();
-        if let Some(data) = result
-            .get("results")
-            .and_then(|r| r.get(0))
-            .and_then(|r| r.get("data"))
-            .and_then(|d| d.as_array())
-        {
-            for item in data {
-                if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
+        // Grafeo returns {"columns":[...],"rows":[[...], [...]]}
+        if let Some(rows) = result.get("rows").and_then(|r| r.as_array()) {
+            for row in rows {
+                if let Some(row) = row.as_array() {
                     neighbors.push(GraphEntity {
                         id: row
                             .get(0)
@@ -640,14 +617,10 @@ impl GrafeoClient {
         let result = self.execute_cypher(&query, Some(params)).await?;
 
         let mut matches = Vec::new();
-        if let Some(data) = result
-            .get("results")
-            .and_then(|r| r.get(0))
-            .and_then(|r| r.get("data"))
-            .and_then(|d| d.as_array())
-        {
-            for item in data {
-                if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
+        // Grafeo returns {"columns":[...],"rows":[[...], [...]]}
+        if let Some(rows) = result.get("rows").and_then(|r| r.as_array()) {
+            for row in rows {
+                if let Some(row) = row.as_array() {
                     let entity = GraphEntity {
                         id: row
                             .get(0)
@@ -718,14 +691,10 @@ impl GrafeoClient {
         let result = self.execute_cypher(&query, Some(params)).await?;
 
         let mut candidates = Vec::new();
-        if let Some(data) = result
-            .get("results")
-            .and_then(|r| r.get(0))
-            .and_then(|r| r.get("data"))
-            .and_then(|d| d.as_array())
-        {
-            for item in data {
-                if let Some(row) = item.get("row").and_then(|r| r.as_array()) {
+        // Grafeo returns {"columns":[...],"rows":[[...], [...]]}
+        if let Some(rows) = result.get("rows").and_then(|r| r.as_array()) {
+            for row in rows {
+                if let Some(row) = row.as_array() {
                     let entity_a = GraphEntity {
                         id: row
                             .first()
@@ -807,12 +776,8 @@ impl GrafeoClient {
 
         let result = self.execute_cypher(query, None).await?;
 
-        let row = result
-            .get("results")
-            .and_then(|r| r.get(0))
-            .and_then(|r| r.get("data"))
-            .and_then(|d| d.get(0))
-            .and_then(|d| d.get("row"));
+        // Grafeo returns {"columns":["nodeCount","relCount"],"rows":[[0,0]]}
+        let row = result.get("rows").and_then(|r| r.get(0));
 
         let (node_count, relation_count) = match row {
             Some(row) => {

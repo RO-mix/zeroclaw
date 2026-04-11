@@ -195,7 +195,10 @@ mod tests {
 
     #[test]
     fn compute_surprisal_with_neighbors() {
-        let config = SurprisalConfig { k: 2, top_percent: 0.5 };
+        let config = SurprisalConfig {
+            k: 2,
+            top_percent: 0.5,
+        };
         let sampler = SurprisalSampler::new(config);
 
         let emb = vec![1.0, 0.0, 0.0];

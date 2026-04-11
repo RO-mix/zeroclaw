@@ -921,7 +921,8 @@ mod tests {
         let sparse_indices = vec![1, 42, 100];
         let sparse_values = vec![0.5, 0.3, 0.2];
 
-        let body = qdrant.build_hybrid_search(&dense, &sparse_indices, &sparse_values, 10, None, None);
+        let body =
+            qdrant.build_hybrid_search(&dense, &sparse_indices, &sparse_values, 10, None, None);
 
         let prefetch = body["prefetch"].as_array().unwrap();
         assert_eq!(prefetch.len(), 2);
@@ -940,7 +941,8 @@ mod tests {
         let sparse_indices = vec![1, 42];
         let sparse_values = vec![0.5, 0.3];
 
-        let body = qdrant.build_hybrid_search(&dense, &sparse_indices, &sparse_values, 10, None, Some(60));
+        let body =
+            qdrant.build_hybrid_search(&dense, &sparse_indices, &sparse_values, 10, None, Some(60));
 
         assert_eq!(body["query"]["rrf"]["k"], 60);
     }

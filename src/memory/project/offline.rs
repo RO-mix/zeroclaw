@@ -23,7 +23,7 @@ pub enum OfflineOperation {
         subgraph: String,
         timestamp: DateTime<Utc>,
     },
-    
+
     /// Create a relation between entities.
     CreateRelation {
         relation_id: String,
@@ -34,14 +34,14 @@ pub enum OfflineOperation {
         subgraph: String,
         timestamp: DateTime<Utc>,
     },
-    
+
     /// Delete an entity.
     DeleteEntity {
         entity_id: String,
         subgraph: String,
         timestamp: DateTime<Utc>,
     },
-    
+
     /// Store a document chunk.
     StoreDocument {
         key: String,
@@ -171,17 +171,15 @@ impl OfflineQueue {
     /// Enqueue an operation for later sync.
     pub fn enqueue(&self, op: OfflineOperation) -> Result<()> {
         self.ensure_open()?;
-        
-        let json = serde_json::to_string(&op)
-            .context("Failed to serialize operation")?;
-        
+
+        let json = serde_json::to_string(&op).context("Failed to serialize operation")?;
+
         let mut file_guard = self.file.lock().unwrap();
         if let Some(file) = file_guard.as_mut() {
-            writeln!(file, "{}", json)
-                .context("Failed to write to offline queue")?;
+            writeln!(file, "{}", json).context("Failed to write to offline queue")?;
             file.flush()?;
         }
-        
+
         tracing::debug!(op = ?op, "Queued offline operation");
         Ok(())
     }
@@ -191,7 +189,7 @@ impl OfflineQueue {
         if !self.path.exists() {
             return false;
         }
-        
+
         match std::fs::metadata(&self.path) {
             Ok(meta) => meta.len() > 0,
             Err(_) => false,
@@ -203,7 +201,7 @@ impl OfflineQueue {
         if !self.path.exists() {
             return 0;
         }
-        
+
         match File::open(&self.path) {
             Ok(file) => BufReader::new(file).lines().count(),
             Err(_) => 0,
@@ -215,19 +213,18 @@ impl OfflineQueue {
         if !self.path.exists() {
             return Ok(Vec::new());
         }
-        
-        let file = File::open(&self.path)
-            .context("Failed to open offline queue")?;
-        
+
+        let file = File::open(&self.path).context("Failed to open offline queue")?;
+
         let reader = BufReader::new(file);
         let mut operations = Vec::new();
-        
+
         for (line_num, line) in reader.lines().enumerate() {
             let line = line.context("Failed to read line")?;
             if line.trim().is_empty() {
                 continue;
             }
-            
+
             match serde_json::from_str::<OfflineOperation>(&line) {
                 Ok(op) => operations.push(op),
                 Err(e) => {
@@ -239,7 +236,7 @@ impl OfflineQueue {
                 }
             }
         }
-        
+
         Ok(operations)
     }
 
@@ -250,12 +247,11 @@ impl OfflineQueue {
             let mut file_guard = self.file.lock().unwrap();
             *file_guard = None;
         }
-        
+
         if self.path.exists() {
-            std::fs::remove_file(&self.path)
-                .context("Failed to remove offline queue file")?;
+            std::fs::remove_file(&self.path).context("Failed to remove offline queue file")?;
         }
-        
+
         Ok(())
     }
 
@@ -279,12 +275,14 @@ mod tests {
             serde_json::json!({"role": "plaintiff"}),
             "knowledge",
         );
-        
+
         let json = serde_json::to_string(&op).unwrap();
         let parsed: OfflineOperation = serde_json::from_str(&json).unwrap();
-        
+
         match parsed {
-            OfflineOperation::CreateEntity { entity_id, name, .. } => {
+            OfflineOperation::CreateEntity {
+                entity_id, name, ..
+            } => {
                 assert_eq!(entity_id, "e1");
                 assert_eq!(name, "John Doe");
             }
@@ -297,12 +295,12 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let queue_path = tmp.path().join("offline.jsonl");
         let queue = OfflineQueue::new(queue_path);
-        
+
         assert!(!queue.has_pending());
-        
+
         let op = OfflineOperation::store_document("doc1", "content", "documents");
         queue.enqueue(op).unwrap();
-        
+
         assert!(queue.has_pending());
         assert_eq!(queue.pending_count(), 1);
     }
@@ -312,11 +310,23 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let queue_path = tmp.path().join("offline.jsonl");
         let queue = OfflineQueue::new(queue_path);
-        
-        queue.enqueue(OfflineOperation::store_document("doc1", "c1", "documents")).unwrap();
-        queue.enqueue(OfflineOperation::store_document("doc2", "c2", "documents")).unwrap();
-        queue.enqueue(OfflineOperation::create_entity("e1", "Person", "John", serde_json::json!({}), "knowledge")).unwrap();
-        
+
+        queue
+            .enqueue(OfflineOperation::store_document("doc1", "c1", "documents"))
+            .unwrap();
+        queue
+            .enqueue(OfflineOperation::store_document("doc2", "c2", "documents"))
+            .unwrap();
+        queue
+            .enqueue(OfflineOperation::create_entity(
+                "e1",
+                "Person",
+                "John",
+                serde_json::json!({}),
+                "knowledge",
+            ))
+            .unwrap();
+
         let ops = queue.read_all().unwrap();
         assert_eq!(ops.len(), 3);
     }
@@ -326,12 +336,14 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let queue_path = tmp.path().join("offline.jsonl");
         let queue = OfflineQueue::new(queue_path.clone());
-        
-        queue.enqueue(OfflineOperation::store_document("doc1", "c1", "documents")).unwrap();
+
+        queue
+            .enqueue(OfflineOperation::store_document("doc1", "c1", "documents"))
+            .unwrap();
         assert!(queue.has_pending());
-        
+
         queue.clear().unwrap();
-        
+
         assert!(!queue.has_pending());
         assert!(!queue_path.exists());
     }
@@ -341,7 +353,7 @@ mod tests {
         let before = Utc::now();
         let op = OfflineOperation::delete_entity("e1", "knowledge");
         let after = Utc::now();
-        
+
         let ts = op.timestamp();
         assert!(ts >= before && ts <= after);
     }

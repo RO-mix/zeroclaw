@@ -24,7 +24,8 @@
 mod client;
 
 pub use client::{
-    DocumentChunk, DocumentResult, IngestionClient, IngestionConfig, IngestOptions, JobStatus,
+    DocumentChunk, DocumentInfo, DocumentResult, IngestOptions, IngestProgress, IngestResponse,
+    IngestionClient, IngestionConfig, JobStatus, NamespaceInfo, ProjectIngestOptions,
 };
 
 // Include generated proto code when graph-grpc feature is enabled

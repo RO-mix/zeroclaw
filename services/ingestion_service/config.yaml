@@ -1,0 +1,59 @@
+server:
+  port: 8888
+  grpc_port: 50052
+  api_key: "textnet-secret-key"
+
+redis:
+  url: "redis://localhost:6380/0"
+
+inference_hub:
+  url: "host.docker.internal:50051"
+
+storage:
+  upload_dir: "/app/data/uploads"
+  results_dir: "/app/data/results"
+  retention_days: 7
+
+# Qdrant vector database
+qdrant:
+  url: "http://localhost:6333"
+  collection_prefix: "project_"
+  default_vector_size: 1024
+  distance: "Cosine"
+
+# Grafeo graph database
+grafeo:
+  url: "http://localhost:7687"
+  timeout: 30
+
+# Graph building settings
+graph:
+  schema: "default"
+  lightweight_model: "gpt-4o-mini"
+  heavy_model: "gpt-4o"
+  use_llm_by_default: false
+  complexity_threshold_simple: 500
+  complexity_threshold_medium: 2000
+
+# Caching
+cache:
+  entity_cache_path: "/app/data/entity_cache.db"
+  embedding_cache_path: "/app/data/embedding_cache.db"
+  query_cache_ttl: 300
+  max_cache_size_mb: 500
+
+# Metrics and observability
+metrics:
+  enabled: true
+  latency_buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0]
+  track_quality: true
+
+# Reliability settings
+reliability:
+  lock_ttl: 300
+  lock_timeout: 30
+  saga_retention_hours: 24
+  retry_max_attempts: 3
+  retry_base_delay: 1.0
+  circuit_breaker_threshold: 5
+  circuit_breaker_timeout: 60

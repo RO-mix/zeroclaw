@@ -62,17 +62,17 @@ impl NamespaceManager {
     ) -> String {
         let user_hash = self.hash_user_id(user_id);
         let project_safe = Self::sanitize(project_id, 64);
-        
+
         let name = match subgraph {
             Some(sg) => {
                 let sg_safe = Self::sanitize(sg, 32);
-                format!("{}_{}_{}_{}",self.prefix, user_hash, project_safe, sg_safe)
+                format!("{}_{}_{}_{}", self.prefix, user_hash, project_safe, sg_safe)
             }
             None => {
-                format!("{}_{}_{}",self.prefix, user_hash, project_safe)
+                format!("{}_{}_{}", self.prefix, user_hash, project_safe)
             }
         };
-        
+
         Self::truncate(&name, 240)
     }
 
@@ -84,8 +84,8 @@ impl NamespaceManager {
     pub fn grafeo_namespace(&self, user_id: &str, project_id: &str) -> String {
         let user_hash = self.hash_user_id(user_id);
         let project_safe = Self::sanitize(project_id, 64);
-        
-        format!("{}_{}_{}",self.prefix, user_hash, project_safe)
+
+        format!("{}_{}_{}", self.prefix, user_hash, project_safe)
     }
 
     /// Generate a Grafeo node label for a subgraph.
@@ -125,7 +125,7 @@ impl NamespaceManager {
                 }
             })
             .collect();
-        
+
         let trimmed = sanitized.trim_matches('_');
         Self::truncate(trimmed, max_len)
     }
@@ -148,7 +148,7 @@ mod tests {
     fn test_qdrant_collection_name_format() {
         let mgr = NamespaceManager::new("zc");
         let name = mgr.qdrant_collection("user123", "project-abc", Some("knowledge"));
-        
+
         assert!(name.starts_with("zc_"));
         assert!(name.contains("knowledge"));
         assert!(name.len() <= 240);
@@ -158,7 +158,7 @@ mod tests {
     fn test_qdrant_collection_without_subgraph() {
         let mgr = NamespaceManager::new("zc");
         let name = mgr.qdrant_collection("user123", "project-abc", None);
-        
+
         assert!(name.starts_with("zc_"));
         assert!(!name.contains("knowledge"));
     }
@@ -167,7 +167,7 @@ mod tests {
     fn test_grafeo_namespace_sanitization() {
         let mgr = NamespaceManager::new("zc");
         let ns = mgr.grafeo_namespace("user@email.com", "Project With Spaces!");
-        
+
         assert!(!ns.contains('@'));
         assert!(!ns.contains(' '));
         assert!(!ns.contains('!'));
@@ -179,7 +179,7 @@ mod tests {
         let mgr = NamespaceManager::new("zc");
         let h1 = mgr.hash_user_id("user123");
         let h2 = mgr.hash_user_id("user123");
-        
+
         assert_eq!(h1, h2);
         assert_eq!(h1.len(), 8);
     }
@@ -189,7 +189,7 @@ mod tests {
         let mgr = NamespaceManager::new("zc");
         let h1 = mgr.hash_user_id("alice");
         let h2 = mgr.hash_user_id("bob");
-        
+
         assert_ne!(h1, h2);
     }
 
@@ -197,7 +197,7 @@ mod tests {
     fn test_subgraph_label_format() {
         let mgr = NamespaceManager::new("zc");
         let label = mgr.grafeo_subgraph_label("knowledge");
-        
+
         assert_eq!(label, "sg_knowledge");
     }
 
@@ -205,7 +205,7 @@ mod tests {
     fn test_subgraph_label_sanitization() {
         let mgr = NamespaceManager::new("zc");
         let label = mgr.grafeo_subgraph_label("My-Subgraph!");
-        
+
         // sanitize removes trailing underscores
         assert_eq!(label, "sg_my_subgraph");
     }
@@ -228,7 +228,7 @@ mod tests {
         let mgr = NamespaceManager::new("zc");
         let long_project = "a".repeat(300);
         let name = mgr.qdrant_collection("user", &long_project, Some("knowledge"));
-        
+
         assert!(name.len() <= 240);
     }
 
@@ -236,7 +236,7 @@ mod tests {
     fn test_default_prefix() {
         let mgr = NamespaceManager::default();
         let name = mgr.qdrant_collection("user", "proj", None);
-        
+
         assert!(name.starts_with("zc_"));
     }
 }

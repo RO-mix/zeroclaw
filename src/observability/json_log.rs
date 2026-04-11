@@ -144,24 +144,30 @@ pub fn log_memory_op(operation: &str, key: &str, success: bool, duration_ms: u64
 
 /// Log a graph operation.
 pub fn log_graph_op(operation: &str, entity_count: usize, duration_ms: u64) {
-    AgentLogEvent::new("graph", format!("Graph {}: {} entities", operation, entity_count))
-        .with_metadata(serde_json::json!({
-            "operation": operation,
-            "entity_count": entity_count,
-        }))
-        .with_duration(duration_ms)
-        .emit();
+    AgentLogEvent::new(
+        "graph",
+        format!("Graph {}: {} entities", operation, entity_count),
+    )
+    .with_metadata(serde_json::json!({
+        "operation": operation,
+        "entity_count": entity_count,
+    }))
+    .with_duration(duration_ms)
+    .emit();
 }
 
 /// Log a dreaming cycle event.
 pub fn log_dreaming(phase: &str, observations_created: usize, duration_ms: u64) {
-    AgentLogEvent::new("dreaming", format!("Dreaming {}: {} observations", phase, observations_created))
-        .with_metadata(serde_json::json!({
-            "phase": phase,
-            "observations_created": observations_created,
-        }))
-        .with_duration(duration_ms)
-        .emit();
+    AgentLogEvent::new(
+        "dreaming",
+        format!("Dreaming {}: {} observations", phase, observations_created),
+    )
+    .with_metadata(serde_json::json!({
+        "phase": phase,
+        "observations_created": observations_created,
+    }))
+    .with_duration(duration_ms)
+    .emit();
 }
 
 /// Log an observation event.
@@ -177,14 +183,20 @@ pub fn log_observation(peer_id: &str, level: &str, content: &str) {
 
 /// Log a deduplication event.
 pub fn log_dedupe(entity_type: &str, merged: usize, skipped: usize, duration_ms: u64) {
-    AgentLogEvent::new("dedupe", format!("Deduplicated {}: {} merged, {} skipped", entity_type, merged, skipped))
-        .with_metadata(serde_json::json!({
-            "entity_type": entity_type,
-            "merged": merged,
-            "skipped": skipped,
-        }))
-        .with_duration(duration_ms)
-        .emit();
+    AgentLogEvent::new(
+        "dedupe",
+        format!(
+            "Deduplicated {}: {} merged, {} skipped",
+            entity_type, merged, skipped
+        ),
+    )
+    .with_metadata(serde_json::json!({
+        "entity_type": entity_type,
+        "merged": merged,
+        "skipped": skipped,
+    }))
+    .with_duration(duration_ms)
+    .emit();
 }
 
 #[cfg(test)]

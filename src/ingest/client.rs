@@ -48,6 +48,95 @@ pub struct IngestOptions {
     pub embedding_model: Option<String>,
 }
 
+/// Options for project document ingestion via gRPC.
+#[derive(Debug, Clone, Default)]
+pub struct ProjectIngestOptions {
+    /// Project namespace (maps to Qdrant collection `project_{namespace}`).
+    pub namespace: String,
+    /// Output directory for markdown files.
+    pub output_dir: Option<String>,
+    /// Whether to build knowledge graph from chunks.
+    pub build_graph: bool,
+    /// Whether to use LLM for entity extraction (vs rule-based).
+    pub graph_use_llm: bool,
+    /// Whether to store chunks to Qdrant.
+    pub store_to_qdrant: bool,
+    /// Whether to store graph to Grafeo.
+    pub store_to_grafeo: bool,
+    /// Whether to generate embeddings.
+    pub vectorize: bool,
+    /// Whether to skip unchanged documents (incremental mode).
+    pub incremental: bool,
+}
+
+/// Response from project ingestion request.
+#[derive(Debug, Clone)]
+pub struct IngestResponse {
+    /// Job identifier for async processing.
+    pub job_id: String,
+    /// Current status ("queued", "cached", etc.).
+    pub status: String,
+    /// Whether result was served from cache.
+    pub cached: bool,
+    /// Document identifier.
+    pub doc_id: String,
+}
+
+/// Progress update during directory ingestion.
+#[derive(Debug, Clone)]
+pub struct IngestProgress {
+    /// Job identifier.
+    pub job_id: String,
+    /// File being processed.
+    pub file_name: String,
+    /// Current status.
+    pub status: String,
+    /// Progress percentage (0.0 - 1.0).
+    pub progress: f32,
+    /// Status message.
+    pub message: String,
+}
+
+/// Document information from the ingestion service.
+#[derive(Debug, Clone)]
+pub struct DocumentInfo {
+    /// Document identifier.
+    pub doc_id: String,
+    /// Project namespace.
+    pub namespace: String,
+    /// Document title.
+    pub title: String,
+    /// Original source (file path or URL).
+    pub source: String,
+    /// Path to generated markdown file.
+    pub md_path: Option<String>,
+    /// Number of chunks.
+    pub chunk_count: i32,
+    /// Number of extracted entities.
+    pub entity_count: i32,
+    /// Content hash for deduplication.
+    pub content_hash: String,
+    /// Creation timestamp.
+    pub created_at: String,
+    /// Last update timestamp.
+    pub updated_at: String,
+}
+
+/// Namespace information.
+#[derive(Debug, Clone)]
+pub struct NamespaceInfo {
+    /// Namespace name.
+    pub namespace: String,
+    /// Number of documents.
+    pub document_count: i32,
+    /// Total number of chunks.
+    pub chunk_count: i32,
+    /// Number of graph nodes.
+    pub node_count: i32,
+    /// Number of graph edges.
+    pub edge_count: i32,
+}
+
 impl IngestOptions {
     /// Create options with embeddings enabled.
     pub fn with_embeddings(model: impl Into<String>) -> Self {
@@ -66,7 +155,8 @@ impl IngestOptions {
             "chunk_overlap": self.chunk_overlap,
             "generate_embeddings": self.generate_embeddings,
             "embedding_model": self.embedding_model,
-        }).to_string()
+        })
+        .to_string()
     }
 }
 
@@ -119,9 +209,17 @@ pub struct DocumentResult {
 pub struct IngestionClient {
     config: IngestionConfig,
     #[cfg(feature = "graph-grpc")]
-    ingestion_client: Option<super::proto::ingestion::ingestion_service_client::IngestionServiceClient<tonic::transport::Channel>>,
+    ingestion_client: Option<
+        super::proto::ingestion::ingestion_service_client::IngestionServiceClient<
+            tonic::transport::Channel,
+        >,
+    >,
     #[cfg(feature = "graph-grpc")]
-    inference_client: Option<super::proto::inference::inference_hub_client::InferenceHubClient<tonic::transport::Channel>>,
+    inference_client: Option<
+        super::proto::inference::inference_hub_client::InferenceHubClient<
+            tonic::transport::Channel,
+        >,
+    >,
     #[cfg(not(feature = "graph-grpc"))]
     http: reqwest::Client,
 }
@@ -156,8 +254,8 @@ impl IngestionClient {
     /// Connect to the ingestion service.
     #[cfg(feature = "graph-grpc")]
     pub async fn connect(endpoint: &str) -> Result<Self> {
-        use super::proto::ingestion::ingestion_service_client::IngestionServiceClient;
         use super::proto::inference::inference_hub_client::InferenceHubClient;
+        use super::proto::ingestion::ingestion_service_client::IngestionServiceClient;
 
         let channel = tonic::transport::Channel::from_shared(endpoint.to_string())
             .context("Invalid endpoint URL")?
@@ -224,18 +322,14 @@ impl IngestionClient {
             )
         })?;
 
-        let job_id_out = v["job_id"]
-            .as_str()
-            .unwrap_or(job_id)
-            .to_string();
+        let job_id_out = v["job_id"].as_str().unwrap_or(job_id).to_string();
         let title = v["title"].as_str().unwrap_or("").to_string();
         let markdown = v["markdown"].as_str().unwrap_or("").to_string();
 
         let chunks: Vec<DocumentChunk> = v["chunks"]
             .as_array()
             .map(|arr| {
-                arr
-                    .iter()
+                arr.iter()
                     .filter_map(|c| {
                         let text = c["text"].as_str()?.to_string();
                         let level = c["level"].as_i64().unwrap_or(0) as i32;
@@ -294,8 +388,7 @@ impl IngestionClient {
     pub async fn health_check(&mut self) -> Result<bool> {
         use super::proto::inference::HealthRequest;
 
-        let client = self.inference_client.as_mut()
-            .context("Not connected")?;
+        let client = self.inference_client.as_mut().context("Not connected")?;
 
         let response = client
             .health(HealthRequest {})
@@ -329,8 +422,7 @@ impl IngestionClient {
     pub async fn get_job_status(&mut self, job_id: &str) -> Result<JobStatus> {
         use super::proto::ingestion::JobRequest;
 
-        let client = self.ingestion_client.as_mut()
-            .context("Not connected")?;
+        let client = self.ingestion_client.as_mut().context("Not connected")?;
 
         let response = client
             .get_job_status(JobRequest {
@@ -352,10 +444,7 @@ impl IngestionClient {
     #[cfg(not(feature = "graph-grpc"))]
     pub async fn get_job_status(&mut self, job_id: &str) -> Result<JobStatus> {
         let url = format!("{}/v1/jobs/{}", self.http_base(), job_id);
-        let resp = self
-            .apply_api_key(self.http.get(url))
-            .send()
-            .await?;
+        let resp = self.apply_api_key(self.http.get(url)).send().await?;
         if !resp.status().is_success() {
             anyhow::bail!(
                 "job status HTTP {}: {}",
@@ -364,14 +453,8 @@ impl IngestionClient {
             );
         }
         let v: serde_json::Value = resp.json().await?;
-        let status = v["status"]
-            .as_str()
-            .unwrap_or("unknown")
-            .to_string();
-        let progress = v["progress"]
-            .as_str()
-            .map(String::from)
-            .unwrap_or_default();
+        let status = v["status"].as_str().unwrap_or("unknown").to_string();
+        let progress = v["progress"].as_str().map(String::from).unwrap_or_default();
         let is_ready = Self::job_status_ready(&status);
         Ok(JobStatus {
             job_id: job_id.to_string(),
@@ -386,8 +469,7 @@ impl IngestionClient {
     pub async fn get_result(&mut self, job_id: &str) -> Result<DocumentResult> {
         use super::proto::ingestion::JobRequest;
 
-        let client = self.ingestion_client.as_mut()
-            .context("Not connected")?;
+        let client = self.ingestion_client.as_mut().context("Not connected")?;
 
         let response = client
             .get_result(JobRequest {
@@ -401,13 +483,21 @@ impl IngestionClient {
             job_id: inner.job_id,
             title: inner.title,
             markdown: inner.markdown,
-            chunks: inner.chunks.into_iter().map(|c| DocumentChunk {
-                text: c.text,
-                level: c.level,
-                chunk_type: c.r#type,
-                page_number: c.page_no,
-                embedding: if c.embedding.is_empty() { None } else { Some(c.embedding) },
-            }).collect(),
+            chunks: inner
+                .chunks
+                .into_iter()
+                .map(|c| DocumentChunk {
+                    text: c.text,
+                    level: c.level,
+                    chunk_type: c.r#type,
+                    page_number: c.page_no,
+                    embedding: if c.embedding.is_empty() {
+                        None
+                    } else {
+                        Some(c.embedding)
+                    },
+                })
+                .collect(),
             metadata: inner.metadata,
         })
     }
@@ -417,18 +507,11 @@ impl IngestionClient {
     pub async fn get_result(&mut self, job_id: &str) -> Result<DocumentResult> {
         let st = self.get_job_status(job_id).await?;
         if !st.is_ready {
-            anyhow::bail!(
-                "job {} not ready (status={})",
-                job_id,
-                st.status
-            );
+            anyhow::bail!("job {} not ready (status={})", job_id, st.status);
         }
 
         let url = format!("{}/v1/download/{}", self.http_base(), job_id);
-        let resp = self
-            .apply_api_key(self.http.get(url))
-            .send()
-            .await?;
+        let resp = self.apply_api_key(self.http.get(url)).send().await?;
         if !resp.status().is_success() {
             anyhow::bail!(
                 "download HTTP {}: {}",
@@ -445,8 +528,7 @@ impl IngestionClient {
     pub async fn cancel_job(&mut self, job_id: &str) -> Result<bool> {
         use super::proto::ingestion::JobRequest;
 
-        let client = self.ingestion_client.as_mut()
-            .context("Not connected")?;
+        let client = self.ingestion_client.as_mut().context("Not connected")?;
 
         let response = client
             .cancel_job(JobRequest {
@@ -462,10 +544,7 @@ impl IngestionClient {
     #[cfg(not(feature = "graph-grpc"))]
     pub async fn cancel_job(&mut self, job_id: &str) -> Result<bool> {
         let url = format!("{}/v1/jobs/{}/cancel", self.http_base(), job_id);
-        let resp = self
-            .apply_api_key(self.http.post(url))
-            .send()
-            .await?;
+        let resp = self.apply_api_key(self.http.post(url)).send().await?;
         Ok(resp.status().is_success())
     }
 
@@ -482,7 +561,9 @@ impl IngestionClient {
         options: IngestOptions,
     ) -> Result<DocumentResult> {
         let _ = (file_path, options);
-        anyhow::bail!("Document streaming not yet implemented for gRPC. Use get_result() with existing job_id.")
+        anyhow::bail!(
+            "Document streaming not yet implemented for gRPC. Use get_result() with existing job_id."
+        )
     }
 
     #[cfg(not(feature = "graph-grpc"))]
@@ -545,11 +626,14 @@ impl IngestionClient {
 
     /// Generate embeddings for texts.
     #[cfg(feature = "graph-grpc")]
-    pub async fn embed(&mut self, texts: Vec<String>, model: Option<&str>) -> Result<Vec<Vec<f32>>> {
+    pub async fn embed(
+        &mut self,
+        texts: Vec<String>,
+        model: Option<&str>,
+    ) -> Result<Vec<Vec<f32>>> {
         use super::proto::inference::EmbedRequest;
 
-        let client = self.inference_client.as_mut()
-            .context("Not connected")?;
+        let client = self.inference_client.as_mut().context("Not connected")?;
 
         let response = client
             .embed(EmbedRequest {
@@ -567,7 +651,11 @@ impl IngestionClient {
 
     /// Generate embeddings for texts (stub for non-grpc builds).
     #[cfg(not(feature = "graph-grpc"))]
-    pub async fn embed(&mut self, _texts: Vec<String>, _model: Option<&str>) -> Result<Vec<Vec<f32>>> {
+    pub async fn embed(
+        &mut self,
+        _texts: Vec<String>,
+        _model: Option<&str>,
+    ) -> Result<Vec<Vec<f32>>> {
         anyhow::bail!("gRPC not available. Enable 'grpc' feature or use HTTP API.")
     }
 
@@ -582,8 +670,7 @@ impl IngestionClient {
     ) -> Result<Vec<(usize, f32, String)>> {
         use super::proto::inference::RerankRequest;
 
-        let client = self.inference_client.as_mut()
-            .context("Not connected")?;
+        let client = self.inference_client.as_mut().context("Not connected")?;
 
         let response = client
             .rerank(RerankRequest {
@@ -597,9 +684,11 @@ impl IngestionClient {
             .context("Failed to rerank")?;
 
         let inner = response.into_inner();
-        Ok(inner.results.into_iter().map(|r| {
-            (r.index as usize, r.relevance_score, r.document_text)
-        }).collect())
+        Ok(inner
+            .results
+            .into_iter()
+            .map(|r| (r.index as usize, r.relevance_score, r.document_text))
+            .collect())
     }
 
     /// Rerank documents (stub for non-grpc builds).
@@ -612,6 +701,320 @@ impl IngestionClient {
         _top_n: Option<i32>,
     ) -> Result<Vec<(usize, f32, String)>> {
         anyhow::bail!("gRPC not available. Enable 'grpc' feature or use HTTP API.")
+    }
+
+    // =========================================================================
+    // Project Ingestion Methods (new)
+    // =========================================================================
+
+    /// Ingest a URL into the project knowledge base.
+    #[cfg(feature = "graph-grpc")]
+    pub async fn ingest_url(
+        &mut self,
+        url: &str,
+        options: ProjectIngestOptions,
+    ) -> Result<IngestResponse> {
+        use super::proto::ingestion::{IngestOptions as ProtoOptions, IngestUrlRequest};
+
+        let client = self.ingestion_client.as_mut().context("Not connected")?;
+
+        let proto_options = ProtoOptions {
+            namespace: options.namespace,
+            output_dir: options.output_dir.unwrap_or_default(),
+            build_graph: options.build_graph,
+            graph_use_llm: options.graph_use_llm,
+            store_to_qdrant: options.store_to_qdrant,
+            store_to_grafeo: options.store_to_grafeo,
+            vectorize: options.vectorize,
+            incremental: options.incremental,
+        };
+
+        let response = client
+            .ingest_url(IngestUrlRequest {
+                url: url.into(),
+                options: Some(proto_options),
+            })
+            .await
+            .context("Failed to ingest URL")?;
+
+        let inner = response.into_inner();
+        Ok(IngestResponse {
+            job_id: inner.job_id,
+            status: inner.status,
+            cached: inner.cached,
+            doc_id: inner.doc_id,
+        })
+    }
+
+    /// Ingest a URL (stub for non-grpc builds).
+    #[cfg(not(feature = "graph-grpc"))]
+    pub async fn ingest_url(
+        &mut self,
+        url: &str,
+        options: ProjectIngestOptions,
+    ) -> Result<IngestResponse> {
+        let api_url = format!("{}/v1/ingest", self.http_base());
+        let mut req = self.http.post(&api_url).query(&[
+            ("url", url),
+            ("namespace", &options.namespace),
+            ("build_graph", &options.build_graph.to_string()),
+            ("store_to_qdrant", &options.store_to_qdrant.to_string()),
+            ("store_to_grafeo", &options.store_to_grafeo.to_string()),
+            ("vectorize", &options.vectorize.to_string()),
+        ]);
+        req = self.apply_api_key(req);
+
+        let resp = req.send().await?;
+        if !resp.status().is_success() {
+            anyhow::bail!(
+                "ingest_url HTTP {}: {}",
+                resp.status(),
+                resp.text().await.unwrap_or_default()
+            );
+        }
+
+        let v: serde_json::Value = resp.json().await?;
+        Ok(IngestResponse {
+            job_id: v["job_id"].as_str().unwrap_or("").to_string(),
+            status: v["status"].as_str().unwrap_or("queued").to_string(),
+            cached: v["cached"].as_bool().unwrap_or(false),
+            doc_id: v["doc_id"].as_str().unwrap_or("").to_string(),
+        })
+    }
+
+    /// List documents in a namespace.
+    #[cfg(feature = "graph-grpc")]
+    pub async fn list_documents(
+        &mut self,
+        namespace: &str,
+        limit: i32,
+        offset: i32,
+    ) -> Result<Vec<DocumentInfo>> {
+        use super::proto::ingestion::ListDocumentsRequest;
+
+        let client = self.ingestion_client.as_mut().context("Not connected")?;
+
+        let response = client
+            .list_documents(ListDocumentsRequest {
+                namespace: namespace.into(),
+                limit,
+                offset,
+                filter: String::new(),
+            })
+            .await
+            .context("Failed to list documents")?;
+
+        let inner = response.into_inner();
+        Ok(inner
+            .documents
+            .into_iter()
+            .map(|d| DocumentInfo {
+                doc_id: d.doc_id,
+                namespace: d.namespace,
+                title: d.title,
+                source: d.source,
+                md_path: if d.md_path.is_empty() {
+                    None
+                } else {
+                    Some(d.md_path)
+                },
+                chunk_count: d.chunk_count,
+                entity_count: d.entity_count,
+                content_hash: d.content_hash,
+                created_at: d.created_at,
+                updated_at: d.updated_at,
+            })
+            .collect())
+    }
+
+    /// List documents (stub for non-grpc builds).
+    #[cfg(not(feature = "graph-grpc"))]
+    pub async fn list_documents(
+        &mut self,
+        namespace: &str,
+        limit: i32,
+        offset: i32,
+    ) -> Result<Vec<DocumentInfo>> {
+        let url = format!(
+            "{}/v1/documents?namespace={}&limit={}&offset={}",
+            self.http_base(),
+            namespace,
+            limit,
+            offset
+        );
+        let req = self.apply_api_key(self.http.get(&url));
+        let resp = req.send().await?;
+
+        if !resp.status().is_success() {
+            anyhow::bail!("list_documents HTTP {}", resp.status());
+        }
+
+        let v: serde_json::Value = resp.json().await?;
+        let docs = v["documents"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|d| {
+                        Some(DocumentInfo {
+                            doc_id: d["doc_id"].as_str()?.to_string(),
+                            namespace: d["namespace"].as_str()?.to_string(),
+                            title: d["title"].as_str().unwrap_or("").to_string(),
+                            source: d["source"].as_str().unwrap_or("").to_string(),
+                            md_path: d["md_path"].as_str().map(String::from),
+                            chunk_count: d["chunk_count"].as_i64().unwrap_or(0) as i32,
+                            entity_count: d["entity_count"].as_i64().unwrap_or(0) as i32,
+                            content_hash: d["content_hash"].as_str().unwrap_or("").to_string(),
+                            created_at: d["created_at"].as_str().unwrap_or("").to_string(),
+                            updated_at: d["updated_at"].as_str().unwrap_or("").to_string(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(docs)
+    }
+
+    /// Delete a document from the project knowledge base.
+    #[cfg(feature = "graph-grpc")]
+    pub async fn delete_document(&mut self, namespace: &str, doc_id: &str) -> Result<bool> {
+        use super::proto::ingestion::DocumentRequest;
+
+        let client = self.ingestion_client.as_mut().context("Not connected")?;
+
+        let response = client
+            .delete_document(DocumentRequest {
+                namespace: namespace.into(),
+                doc_id: doc_id.into(),
+            })
+            .await
+            .context("Failed to delete document")?;
+
+        Ok(response.into_inner().success)
+    }
+
+    /// Delete a document (stub for non-grpc builds).
+    #[cfg(not(feature = "graph-grpc"))]
+    pub async fn delete_document(&mut self, namespace: &str, doc_id: &str) -> Result<bool> {
+        let url = format!("{}/v1/documents/{}/{}", self.http_base(), namespace, doc_id);
+        let req = self.apply_api_key(self.http.delete(&url));
+        let resp = req.send().await?;
+        Ok(resp.status().is_success())
+    }
+
+    /// List all namespaces.
+    #[cfg(feature = "graph-grpc")]
+    pub async fn list_namespaces(&mut self) -> Result<Vec<NamespaceInfo>> {
+        use super::proto::ingestion::Empty;
+
+        let client = self.ingestion_client.as_mut().context("Not connected")?;
+
+        let response = client
+            .list_namespaces(Empty {})
+            .await
+            .context("Failed to list namespaces")?;
+
+        let inner = response.into_inner();
+        Ok(inner
+            .namespaces
+            .into_iter()
+            .map(|ns| NamespaceInfo {
+                namespace: ns.namespace,
+                document_count: ns.document_count,
+                chunk_count: ns.chunk_count,
+                node_count: ns.node_count,
+                edge_count: ns.edge_count,
+            })
+            .collect())
+    }
+
+    /// List namespaces (stub for non-grpc builds).
+    #[cfg(not(feature = "graph-grpc"))]
+    pub async fn list_namespaces(&mut self) -> Result<Vec<NamespaceInfo>> {
+        let url = format!("{}/v1/namespaces", self.http_base());
+        let req = self.apply_api_key(self.http.get(&url));
+        let resp = req.send().await?;
+
+        if !resp.status().is_success() {
+            anyhow::bail!("list_namespaces HTTP {}", resp.status());
+        }
+
+        let v: serde_json::Value = resp.json().await?;
+        let namespaces = v["namespaces"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|ns| {
+                        Some(NamespaceInfo {
+                            namespace: ns["namespace"].as_str()?.to_string(),
+                            document_count: ns["document_count"].as_i64().unwrap_or(0) as i32,
+                            chunk_count: ns["chunk_count"].as_i64().unwrap_or(0) as i32,
+                            node_count: ns["node_count"].as_i64().unwrap_or(0) as i32,
+                            edge_count: ns["edge_count"].as_i64().unwrap_or(0) as i32,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(namespaces)
+    }
+
+    /// Delete a namespace and all its documents.
+    #[cfg(feature = "graph-grpc")]
+    pub async fn delete_namespace(&mut self, namespace: &str) -> Result<bool> {
+        use super::proto::ingestion::NamespaceRequest;
+
+        let client = self.ingestion_client.as_mut().context("Not connected")?;
+
+        let response = client
+            .delete_namespace(NamespaceRequest {
+                namespace: namespace.into(),
+            })
+            .await
+            .context("Failed to delete namespace")?;
+
+        Ok(response.into_inner().success)
+    }
+
+    /// Delete a namespace (stub for non-grpc builds).
+    #[cfg(not(feature = "graph-grpc"))]
+    pub async fn delete_namespace(&mut self, namespace: &str) -> Result<bool> {
+        let url = format!("{}/v1/namespaces/{}", self.http_base(), namespace);
+        let req = self.apply_api_key(self.http.delete(&url));
+        let resp = req.send().await?;
+        Ok(resp.status().is_success())
+    }
+
+    /// Wait for a job to complete with polling.
+    pub async fn wait_for_job(
+        &mut self,
+        job_id: &str,
+        timeout: Duration,
+    ) -> Result<DocumentResult> {
+        use std::time::Instant;
+
+        let poll_interval = Duration::from_millis(500);
+        let deadline = Instant::now() + timeout;
+
+        loop {
+            let status = self.get_job_status(job_id).await?;
+
+            if status.is_ready {
+                return self.get_result(job_id).await;
+            }
+
+            #[cfg(not(feature = "graph-grpc"))]
+            if Self::job_status_failed(&status.status) {
+                anyhow::bail!("Job {} failed: {}", job_id, status.status);
+            }
+
+            if Instant::now() > deadline {
+                anyhow::bail!("Job {} timed out after {:?}", job_id, timeout);
+            }
+
+            tokio::time::sleep(poll_interval).await;
+        }
     }
 }
 
@@ -653,7 +1056,10 @@ mod tests {
     fn ingest_options_with_embeddings() {
         let options = IngestOptions::with_embeddings("text-embedding-3-small");
         assert!(options.generate_embeddings);
-        assert_eq!(options.embedding_model, Some("text-embedding-3-small".into()));
+        assert_eq!(
+            options.embedding_model,
+            Some("text-embedding-3-small".into())
+        );
     }
 
     #[test]

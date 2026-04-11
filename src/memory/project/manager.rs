@@ -14,25 +14,25 @@ use std::sync::RwLock;
 pub struct Project {
     /// Unique project identifier.
     pub id: String,
-    
+
     /// Owner user identifier.
     pub user_id: String,
-    
+
     /// Human-readable project name.
     pub name: String,
-    
+
     /// Domain schema identifier (e.g., "court_v1", "research_v1").
     pub schema_id: String,
-    
+
     /// Subgraphs in this project.
     pub subgraphs: Vec<Subgraph>,
-    
+
     /// Project creation timestamp.
     pub created_at: DateTime<Utc>,
-    
+
     /// Last modified timestamp.
     pub updated_at: DateTime<Utc>,
-    
+
     /// Local storage path for project data.
     #[serde(skip)]
     pub storage_path: PathBuf,
@@ -40,11 +40,15 @@ pub struct Project {
 
 impl Project {
     /// Create a new project with default subgraphs.
-    pub fn new(user_id: impl Into<String>, name: impl Into<String>, schema_id: impl Into<String>) -> Self {
+    pub fn new(
+        user_id: impl Into<String>,
+        name: impl Into<String>,
+        schema_id: impl Into<String>,
+    ) -> Self {
         let name = name.into();
         let id = Self::generate_id(&name);
         let now = Utc::now();
-        
+
         Self {
             id,
             user_id: user_id.into(),
@@ -71,7 +75,7 @@ impl Project {
                 }
             })
             .collect();
-        
+
         let timestamp = Utc::now().timestamp_millis() % 100_000;
         format!("{}_{}", sanitized.trim_matches('_'), timestamp)
     }
@@ -79,16 +83,13 @@ impl Project {
     /// Save project configuration to disk.
     pub fn save(&self, storage_root: &Path) -> Result<()> {
         let project_dir = storage_root.join(&self.user_id).join(&self.id);
-        std::fs::create_dir_all(&project_dir)
-            .context("Failed to create project directory")?;
-        
+        std::fs::create_dir_all(&project_dir).context("Failed to create project directory")?;
+
         let config_path = project_dir.join("project.json");
-        let json = serde_json::to_string_pretty(self)
-            .context("Failed to serialize project")?;
-        
-        std::fs::write(&config_path, json)
-            .context("Failed to write project config")?;
-        
+        let json = serde_json::to_string_pretty(self).context("Failed to serialize project")?;
+
+        std::fs::write(&config_path, json).context("Failed to write project config")?;
+
         Ok(())
     }
 
@@ -96,13 +97,13 @@ impl Project {
     pub fn load(storage_root: &Path, user_id: &str, project_id: &str) -> Result<Self> {
         let project_dir = storage_root.join(user_id).join(project_id);
         let config_path = project_dir.join("project.json");
-        
-        let json = std::fs::read_to_string(&config_path)
-            .context("Failed to read project config")?;
-        
-        let mut project: Self = serde_json::from_str(&json)
-            .context("Failed to parse project config")?;
-        
+
+        let json =
+            std::fs::read_to_string(&config_path).context("Failed to read project config")?;
+
+        let mut project: Self =
+            serde_json::from_str(&json).context("Failed to parse project config")?;
+
         project.storage_path = project_dir;
         Ok(project)
     }
@@ -153,7 +154,7 @@ impl ProjectManager {
     pub fn new(storage_root: &Path, default_schema: String) -> Result<Self> {
         std::fs::create_dir_all(storage_root)
             .context("Failed to create projects storage directory")?;
-        
+
         Ok(Self {
             namespace_mgr: NamespaceManager::default(),
             storage_root: storage_root.to_path_buf(),
@@ -207,40 +208,40 @@ impl ProjectManager {
     /// Create a new project.
     pub async fn create(&self, user_id: &str, name: &str, schema_id: &str) -> Result<Project> {
         let mut project = Project::new(user_id, name, schema_id);
-        
+
         // Set storage path
         let project_dir = self.storage_root.join(user_id).join(&project.id);
         project.storage_path = project_dir.clone();
-        
+
         // Save to disk
         project.save(&self.storage_root)?;
-        
+
         // Update cache
         {
             let mut cache = self.projects_cache.write().unwrap();
             cache.insert(project.id.clone(), project.clone());
         }
-        
+
         tracing::info!(
             project_id = %project.id,
             user_id = %user_id,
             schema = %schema_id,
             "Created new project"
         );
-        
+
         Ok(project)
     }
 
     /// List all projects for a user.
     pub fn list_by_user(&self, user_id: &str) -> Vec<ProjectInfo> {
         let user_dir = self.storage_root.join(user_id);
-        
+
         if !user_dir.exists() {
             return Vec::new();
         }
-        
+
         let mut projects = Vec::new();
-        
+
         if let Ok(entries) = std::fs::read_dir(&user_dir) {
             for entry in entries.flatten() {
                 if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
@@ -251,7 +252,7 @@ impl ProjectManager {
                 }
             }
         }
-        
+
         projects.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         projects
     }
@@ -259,24 +260,23 @@ impl ProjectManager {
     /// Delete a project and all associated data.
     pub async fn delete(&self, user_id: &str, project_id: &str) -> Result<()> {
         let project_dir = self.storage_root.join(user_id).join(project_id);
-        
+
         if project_dir.exists() {
-            std::fs::remove_dir_all(&project_dir)
-                .context("Failed to delete project directory")?;
+            std::fs::remove_dir_all(&project_dir).context("Failed to delete project directory")?;
         }
-        
+
         // Remove from cache
         {
             let mut cache = self.projects_cache.write().unwrap();
             cache.remove(project_id);
         }
-        
+
         tracing::info!(
             project_id = %project_id,
             user_id = %user_id,
             "Deleted project"
         );
-        
+
         Ok(())
     }
 
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn test_project_creation() {
         let project = Project::new("user1", "Test Project", "court_v1");
-        
+
         assert!(!project.id.is_empty());
         assert_eq!(project.user_id, "user1");
         assert_eq!(project.name, "Test Project");
@@ -316,14 +316,14 @@ mod tests {
     #[test]
     fn test_project_id_generation() {
         let p1 = Project::new("user", "My Project", "open");
-        
+
         // ID should have the expected format
         assert!(p1.id.starts_with("my_project_"));
-        
+
         // Wait a bit to ensure different timestamp
         std::thread::sleep(std::time::Duration::from_millis(2));
         let p2 = Project::new("user", "My Project", "open");
-        
+
         // IDs should be different due to timestamp
         assert_ne!(p1.id, p2.id);
     }
@@ -332,11 +332,11 @@ mod tests {
     fn test_project_persistence() {
         let tmp = TempDir::new().unwrap();
         let project = Project::new("user1", "Test Project", "court_v1");
-        
+
         project.save(tmp.path()).unwrap();
-        
+
         let loaded = Project::load(tmp.path(), "user1", &project.id).unwrap();
-        
+
         assert_eq!(loaded.id, project.id);
         assert_eq!(loaded.name, project.name);
         assert_eq!(loaded.schema_id, project.schema_id);
@@ -345,11 +345,11 @@ mod tests {
     #[test]
     fn test_project_subgraph_access() {
         let project = Project::new("user", "Test", "open");
-        
+
         assert!(project.has_subgraph("knowledge"));
         assert!(project.has_subgraph("cognitive"));
         assert!(!project.has_subgraph("nonexistent"));
-        
+
         let knowledge = project.get_subgraph("knowledge").unwrap();
         assert!(knowledge.has_vectors);
     }
@@ -358,9 +358,12 @@ mod tests {
     async fn test_project_manager_create() {
         let tmp = TempDir::new().unwrap();
         let mgr = ProjectManager::new(tmp.path(), "open".into()).unwrap();
-        
-        let project = mgr.create("user1", "Test Project", "court_v1").await.unwrap();
-        
+
+        let project = mgr
+            .create("user1", "Test Project", "court_v1")
+            .await
+            .unwrap();
+
         assert_eq!(project.user_id, "user1");
         assert_eq!(project.schema_id, "court_v1");
     }
@@ -369,14 +372,14 @@ mod tests {
     async fn test_project_manager_list_by_user() {
         let tmp = TempDir::new().unwrap();
         let mgr = ProjectManager::new(tmp.path(), "open".into()).unwrap();
-        
+
         mgr.create("user1", "Project A", "open").await.unwrap();
         mgr.create("user1", "Project B", "open").await.unwrap();
         mgr.create("user2", "Project C", "open").await.unwrap();
-        
+
         let user1_projects = mgr.list_by_user("user1");
         assert_eq!(user1_projects.len(), 2);
-        
+
         let user2_projects = mgr.list_by_user("user2");
         assert_eq!(user2_projects.len(), 1);
     }
@@ -385,14 +388,14 @@ mod tests {
     async fn test_project_manager_delete() {
         let tmp = TempDir::new().unwrap();
         let mgr = ProjectManager::new(tmp.path(), "open".into()).unwrap();
-        
+
         let project = mgr.create("user1", "To Delete", "open").await.unwrap();
         let project_id = project.id.clone();
-        
+
         assert!(mgr.get("user1", &project_id).is_ok());
-        
+
         mgr.delete("user1", &project_id).await.unwrap();
-        
+
         assert!(mgr.get("user1", &project_id).is_err());
     }
 
@@ -400,13 +403,13 @@ mod tests {
     async fn test_project_manager_activate() {
         let tmp = TempDir::new().unwrap();
         let mgr = ProjectManager::new(tmp.path(), "open".into()).unwrap();
-        
+
         // First activation creates the project
         let project1 = mgr.activate("user1", "new-project").await.unwrap();
-        
+
         // Second activation returns the same project
         let project2 = mgr.activate("user1", &project1.id).await.unwrap();
-        
+
         assert_eq!(project1.id, project2.id);
     }
 }

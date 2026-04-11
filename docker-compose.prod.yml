@@ -5,7 +5,7 @@ services:
       context: .
       dockerfile: Dockerfile.prod
       args:
-        ZEROCLAW_CARGO_FEATURES: "channel-lark,whatsapp-web"
+        ZEROCLAW_CARGO_FEATURES: "binary-only,channel-lark,whatsapp-web"
     container_name: zeroclaw-daemon
     restart: always
     environment:
@@ -94,11 +94,111 @@ services:
     networks:
       - zeroclaw_net
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6333/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:6333/"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 30s
+
+  # Ingestion Service - document processing for project knowledge bases
+  ingestion-api:
+    build:
+      context: ./services/ingestion_service
+      dockerfile: Dockerfile
+    container_name: zeroclaw-ingestion-api
+    restart: always
+    command: ["python", "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8888"]
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - EMBEDDING_HUB_URL=${EMBEDDING_HUB_URL:-host.docker.internal:50051}
+      - QDRANT_URL=http://qdrant_zero:6333
+      - GRAFEO_URL=http://grafeo:7474
+      - INGEST_PORT=8888
+      - INGEST_GRPC_PORT=50052
+    volumes:
+      - ./ingestion_data:/app/data
+    ports:
+      - "8888:8888"   # REST API (for frontend file uploads)
+      - "50052:50052" # gRPC (for CLI and agent tools)
+    networks:
+      - zeroclaw_net
+    depends_on:
+      - redis
+      - qdrant_zero
+      - grafeo
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8888/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  ingestion-worker:
+    build:
+      context: ./services/ingestion_service
+      dockerfile: Dockerfile
+    container_name: zeroclaw-ingestion-worker
+    restart: always
+    command: ["celery", "-A", "tasks", "worker", "--loglevel=info", "--concurrency=2"]
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - EMBEDDING_HUB_URL=${EMBEDDING_HUB_URL:-host.docker.internal:50051}
+      - QDRANT_URL=http://qdrant_zero:6333
+      - GRAFEO_URL=http://grafeo:7474
+    volumes:
+      - ./ingestion_data:/app/data
+    networks:
+      - zeroclaw_net
+    depends_on:
+      - redis
+      - qdrant_zero
+      - grafeo
+
+  ingestion-beat:
+    build:
+      context: ./services/ingestion_service
+      dockerfile: Dockerfile
+    container_name: zeroclaw-ingestion-beat
+    restart: always
+    command: ["celery", "-A", "tasks", "beat", "--loglevel=info"]
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - ./ingestion_data:/app/data
+    networks:
+      - zeroclaw_net
+    depends_on:
+      - redis
+
+  flower:
+    image: mher/flower
+    container_name: zeroclaw-flower
+    restart: always
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+    ports:
+      - "5556:5555"
+    networks:
+      - zeroclaw_net
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7-alpine
+    container_name: zeroclaw-redis
+    restart: always
+    command: redis-server --appendonly yes
+    volumes:
+      - ./redis_data:/data
+    ports:
+      - "6380:6379"
+    networks:
+      - zeroclaw_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
 
 # Named volumes for agent-installed packages persistence

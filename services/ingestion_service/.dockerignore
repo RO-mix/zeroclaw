@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.git/
+.gitignore
+*.egg-info/
+dist/
+build/
+.env
+.env.*
+*.log
+
+# Exclude generated proto files - they will be regenerated in Docker
+protos/*_pb2.py
+protos/*_pb2_grpc.py

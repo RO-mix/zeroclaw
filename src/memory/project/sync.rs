@@ -28,7 +28,7 @@ impl GrafeoSyncManager {
         check_interval: Duration,
     ) -> Self {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        
+
         Self {
             offline_queue,
             grafeo_url: grafeo_url.into(),
@@ -42,11 +42,11 @@ impl GrafeoSyncManager {
     pub fn spawn(self) -> (JoinHandle<()>, SyncHandle) {
         let _shutdown_rx = self.shutdown_rx.clone();
         let shutdown_tx = self.shutdown_tx.clone();
-        
+
         let handle = tokio::spawn(async move {
             self.run_loop().await;
         });
-        
+
         (handle, SyncHandle { shutdown_tx })
     }
 
@@ -118,11 +118,8 @@ impl GrafeoSyncManager {
     async fn check_grafeo_health(&self) -> bool {
         let client = reqwest::Client::new();
         let health_url = format!("{}/", self.grafeo_url.trim_end_matches('/'));
-        
-        match tokio::time::timeout(
-            Duration::from_secs(5),
-            client.get(&health_url).send()
-        ).await {
+
+        match tokio::time::timeout(Duration::from_secs(5), client.get(&health_url).send()).await {
             Ok(Ok(resp)) => resp.status().is_success() || resp.status().as_u16() == 404,
             _ => false,
         }
@@ -132,7 +129,7 @@ impl GrafeoSyncManager {
     async fn replay_operations(&self, operations: &[OfflineOperation]) -> SyncReport {
         let mut report = SyncReport::default();
         let client = reqwest::Client::new();
-        
+
         for op in operations {
             match self.replay_single(&client, op).await {
                 Ok(()) => report.synced_count += 1,
@@ -142,23 +139,37 @@ impl GrafeoSyncManager {
                 }
             }
         }
-        
+
         report
     }
 
     /// Replay a single operation.
     async fn replay_single(&self, client: &reqwest::Client, op: &OfflineOperation) -> Result<()> {
         let endpoint = format!("{}/db/data/cypher", self.grafeo_url.trim_end_matches('/'));
-        
+
         let cypher = match op {
-            OfflineOperation::CreateEntity { entity_id: _, entity_type, name: _, properties: _, subgraph, .. } => {
+            OfflineOperation::CreateEntity {
+                entity_id: _,
+                entity_type,
+                name: _,
+                properties: _,
+                subgraph,
+                ..
+            } => {
                 let label = format!("sg_{}", subgraph);
                 format!(
                     "MERGE (n:{}:{} {{id: $id}}) SET n.name = $name, n.properties = $props, n._subgraph = $subgraph",
                     entity_type, label
                 )
             }
-            OfflineOperation::CreateRelation { source_id: _, target_id: _, relation_type, properties: _, subgraph: _, .. } => {
+            OfflineOperation::CreateRelation {
+                source_id: _,
+                target_id: _,
+                relation_type,
+                properties: _,
+                subgraph: _,
+                ..
+            } => {
                 format!(
                     "MATCH (a {{id: $source}}), (b {{id: $target}}) MERGE (a)-[r:{} {{properties: $props}}]->(b)",
                     relation_type
@@ -177,7 +188,13 @@ impl GrafeoSyncManager {
         };
 
         let params = match op {
-            OfflineOperation::CreateEntity { entity_id, name, properties, subgraph, .. } => {
+            OfflineOperation::CreateEntity {
+                entity_id,
+                name,
+                properties,
+                subgraph,
+                ..
+            } => {
                 serde_json::json!({
                     "id": entity_id,
                     "name": name,
@@ -185,7 +202,12 @@ impl GrafeoSyncManager {
                     "subgraph": subgraph,
                 })
             }
-            OfflineOperation::CreateRelation { source_id, target_id, properties, .. } => {
+            OfflineOperation::CreateRelation {
+                source_id,
+                target_id,
+                properties,
+                ..
+            } => {
                 serde_json::json!({
                     "source": source_id,
                     "target": target_id,
@@ -246,13 +268,9 @@ mod tests {
     fn test_sync_manager_creation() {
         let tmp = TempDir::new().unwrap();
         let queue = Arc::new(OfflineQueue::new(tmp.path().join("offline.jsonl")));
-        
-        let mgr = GrafeoSyncManager::new(
-            queue,
-            "http://localhost:7474",
-            Duration::from_secs(30),
-        );
-        
+
+        let mgr = GrafeoSyncManager::new(queue, "http://localhost:7474", Duration::from_secs(30));
+
         assert_eq!(mgr.grafeo_url, "http://localhost:7474");
         assert_eq!(mgr.check_interval, Duration::from_secs(30));
     }
@@ -261,21 +279,18 @@ mod tests {
     async fn test_sync_handle_shutdown() {
         let tmp = TempDir::new().unwrap();
         let queue = Arc::new(OfflineQueue::new(tmp.path().join("offline.jsonl")));
-        
-        let mgr = GrafeoSyncManager::new(
-            queue,
-            "http://localhost:7474",
-            Duration::from_millis(100),
-        );
-        
+
+        let mgr =
+            GrafeoSyncManager::new(queue, "http://localhost:7474", Duration::from_millis(100));
+
         let (handle, sync_handle) = mgr.spawn();
-        
+
         // Give it a moment to start
         tokio::time::sleep(Duration::from_millis(50)).await;
-        
+
         // Shutdown
         sync_handle.shutdown();
-        
+
         // Should complete quickly
         tokio::time::timeout(Duration::from_secs(1), handle)
             .await

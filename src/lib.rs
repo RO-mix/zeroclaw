@@ -636,6 +636,87 @@ Examples:
     FlashNucleo,
 }
 
+/// Project knowledge base management subcommands (document ingestion pipeline)
+#[derive(Subcommand, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectCommands {
+    /// Ingest a URL into the project knowledge base
+    IngestUrl {
+        /// URL to ingest
+        url: String,
+        /// Project namespace
+        #[arg(long, default_value = "default")]
+        namespace: String,
+        /// Build knowledge graph from chunks
+        #[arg(long)]
+        build_graph: bool,
+        /// Use LLM for entity extraction (vs rule-based)
+        #[arg(long)]
+        use_llm: bool,
+        /// Store chunks to Qdrant
+        #[arg(long)]
+        store_qdrant: bool,
+        /// Store graph to Grafeo
+        #[arg(long)]
+        store_grafeo: bool,
+        /// Generate embeddings
+        #[arg(long)]
+        vectorize: bool,
+    },
+    /// Ingest a directory of documents
+    IngestDir {
+        /// Directory path to scan
+        path: String,
+        /// File pattern (e.g., "*.md", "*.pdf")
+        #[arg(long, default_value = "*.md")]
+        pattern: String,
+        /// Scan subdirectories
+        #[arg(long)]
+        recursive: bool,
+        /// Project namespace
+        #[arg(long, default_value = "default")]
+        namespace: String,
+        /// Build knowledge graph from chunks
+        #[arg(long)]
+        build_graph: bool,
+        /// Skip unchanged files (incremental mode)
+        #[arg(long)]
+        incremental: bool,
+    },
+    /// List documents in a namespace
+    Docs {
+        /// Project namespace
+        #[arg(long, default_value = "default")]
+        namespace: String,
+        /// Maximum number of documents to show
+        #[arg(long, default_value = "50")]
+        limit: i32,
+    },
+    /// Delete a document from the knowledge base
+    DeleteDoc {
+        /// Document ID to delete
+        doc_id: String,
+        /// Project namespace
+        #[arg(long, default_value = "default")]
+        namespace: String,
+    },
+    /// List all project namespaces
+    Namespaces,
+    /// Delete a namespace and all its documents
+    DeleteNamespace {
+        /// Namespace to delete
+        namespace: String,
+        /// Skip confirmation prompt
+        #[arg(long)]
+        force: bool,
+    },
+    /// Show project knowledge base statistics
+    Stats {
+        /// Project namespace (all if omitted)
+        #[arg(long)]
+        namespace: Option<String>,
+    },
+}
+
 /// SOP management subcommands
 #[derive(Subcommand, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum SopCommands {

@@ -33,10 +33,7 @@ impl Default for LibrarianConfig {
             rrf_k: 60,
             top_n: 20,
             subgraph_weights: HashMap::new(),
-            default_subgraphs: vec![
-                "knowledge".into(),
-                "documents".into(),
-            ],
+            default_subgraphs: vec!["knowledge".into(), "documents".into()],
         }
     }
 }
@@ -148,7 +145,8 @@ impl Librarian {
 
     /// Search across all default subgraphs and fuse results.
     pub async fn search(&self, query: &str, limit: usize) -> anyhow::Result<Vec<(String, f32)>> {
-        self.search_subgraphs(&self.config.default_subgraphs, query, limit).await
+        self.search_subgraphs(&self.config.default_subgraphs, query, limit)
+            .await
     }
 
     /// Search specific subgraphs and fuse results.
@@ -181,7 +179,10 @@ impl Librarian {
         limit: usize,
     ) -> anyhow::Result<Vec<(String, f32)>> {
         for backend in &self.backends {
-            if backend.available_subgraphs().contains(&subgraph.to_string()) {
+            if backend
+                .available_subgraphs()
+                .contains(&subgraph.to_string())
+            {
                 return backend.search_subgraph(subgraph, query, limit).await;
             }
         }
@@ -191,7 +192,8 @@ impl Librarian {
 
     /// Get all available subgraphs across all backends.
     pub fn available_subgraphs(&self) -> Vec<String> {
-        let mut subgraphs: Vec<String> = self.backends
+        let mut subgraphs: Vec<String> = self
+            .backends
             .iter()
             .flat_map(|b| b.available_subgraphs())
             .collect();
@@ -313,10 +315,10 @@ mod tests {
     #[tokio::test]
     async fn librarian_search_single_subgraph() {
         let mut results = HashMap::new();
-        results.insert("knowledge".into(), vec![
-            ("doc1".into(), 1.0),
-            ("doc2".into(), 0.8),
-        ]);
+        results.insert(
+            "knowledge".into(),
+            vec![("doc1".into(), 1.0), ("doc2".into(), 0.8)],
+        );
 
         let backend = Arc::new(MockSubgraphBackend {
             subgraphs: vec!["knowledge".into(), "documents".into()],
@@ -326,7 +328,10 @@ mod tests {
         let mut librarian = Librarian::new(LibrarianConfig::default());
         librarian.add_backend(backend);
 
-        let results = librarian.search_single_subgraph("knowledge", "test", 10).await.unwrap();
+        let results = librarian
+            .search_single_subgraph("knowledge", "test", 10)
+            .await
+            .unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].0, "doc1");
     }
@@ -334,14 +339,14 @@ mod tests {
     #[tokio::test]
     async fn librarian_search_multiple_subgraphs() {
         let mut results = HashMap::new();
-        results.insert("knowledge".into(), vec![
-            ("doc1".into(), 1.0),
-            ("doc2".into(), 0.8),
-        ]);
-        results.insert("documents".into(), vec![
-            ("doc2".into(), 1.0),
-            ("doc3".into(), 0.7),
-        ]);
+        results.insert(
+            "knowledge".into(),
+            vec![("doc1".into(), 1.0), ("doc2".into(), 0.8)],
+        );
+        results.insert(
+            "documents".into(),
+            vec![("doc2".into(), 1.0), ("doc3".into(), 0.7)],
+        );
 
         let backend = Arc::new(MockSubgraphBackend {
             subgraphs: vec!["knowledge".into(), "documents".into()],
@@ -384,7 +389,9 @@ mod tests {
         let mut librarian = Librarian::new(LibrarianConfig::default());
         librarian.add_backend(backend);
 
-        let result = librarian.search_single_subgraph("nonexistent", "test", 10).await;
+        let result = librarian
+            .search_single_subgraph("nonexistent", "test", 10)
+            .await;
         assert!(result.is_err());
     }
 }

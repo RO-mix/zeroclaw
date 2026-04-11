@@ -643,6 +643,25 @@ Examples:
         #[command(subcommand)]
         graph_command: GraphCommands,
     },
+
+    /// Manage project knowledge bases (document ingestion pipeline)
+    #[command(long_about = "\
+Manage project knowledge bases via the Ingestion Service.
+
+Ingest documents (URLs, files, directories) into project-specific \
+knowledge bases. Documents are chunked, embedded, and optionally \
+converted to knowledge graphs for hybrid retrieval.
+
+Examples:
+  zeroclaw project ingest-url https://example.com/doc.pdf --namespace legal
+  zeroclaw project ingest-dir ./docs --pattern '*.md' --recursive
+  zeroclaw project docs --namespace legal
+  zeroclaw project namespaces
+  zeroclaw project stats")]
+    Project {
+        #[command(subcommand)]
+        project_command: zeroclaw::ProjectCommands,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -966,6 +985,40 @@ enum GraphCommands {
         /// Maximum depth of relationship traversal
         #[arg(long, default_value = "2")]
         depth: usize,
+    },
+
+    /// Ingest documents into the knowledge graph
+    #[command(long_about = "\
+Ingest markdown files into the knowledge graph.
+
+Reads files, chunks them, extracts entities and relations using LLM,
+and stores them in Grafeo. Supports incremental updates.
+
+Examples:
+  zeroclaw graph ingest docs/architecture/sota-hybrid-memory.md
+  zeroclaw graph ingest docs/ --recursive
+  zeroclaw graph ingest . --pattern \"*.md\" --dry-run")]
+    Ingest {
+        /// Path to file or directory to ingest
+        path: PathBuf,
+        /// Scan directories recursively
+        #[arg(long, short = 'r')]
+        recursive: bool,
+        /// File pattern to match (default: *.md)
+        #[arg(long, default_value = "*.md")]
+        pattern: String,
+        /// Maximum chunk size in characters
+        #[arg(long, default_value = "2000")]
+        chunk_size: usize,
+        /// Chunk overlap in characters
+        #[arg(long, default_value = "200")]
+        chunk_overlap: usize,
+        /// Dry run - show what would be indexed without making changes
+        #[arg(long)]
+        dry_run: bool,
+        /// Force re-indexing even if file hasn't changed
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -1593,8 +1646,10 @@ async fn main() -> Result<()> {
             memory::cli::handle_command(memory_command, &config).await
         }
 
-        Commands::Graph { graph_command } => {
-            handle_graph_command(graph_command, &config).await
+        Commands::Graph { graph_command } => handle_graph_command(graph_command, &config).await,
+
+        Commands::Project { project_command } => {
+            handle_project_command(project_command, &config).await
         }
 
         Commands::Auth { auth_command } => handle_auth_command(auth_command, &config).await,
@@ -2525,7 +2580,10 @@ async fn handle_graph_command(graph_command: GraphCommands, config: &Config) -> 
             let resolver = EntityResolver::from_view(&resolution_config);
 
             let result: MergeResult = if all {
-                println!("Deduplicating all entity types (limit {} per type)...", limit);
+                println!(
+                    "Deduplicating all entity types (limit {} per type)...",
+                    limit
+                );
                 resolver.deduplicate_all(&client, limit).await?
             } else if let Some(etype) = entity_type {
                 println!("Deduplicating {} entities (limit {})...", etype, limit);
@@ -2587,7 +2645,10 @@ async fn handle_graph_command(graph_command: GraphCommands, config: &Config) -> 
             match entity {
                 Some(e) => {
                     println!("\nEntity: {} ({})", e.name, e.entity_type);
-                    println!("Properties: {}", serde_json::to_string_pretty(&e.properties)?);
+                    println!(
+                        "Properties: {}",
+                        serde_json::to_string_pretty(&e.properties)?
+                    );
 
                     if with_sources && !e.source_chunk_ids.is_empty() {
                         println!("\nSource chunks:");
@@ -2607,6 +2668,527 @@ async fn handle_graph_command(graph_command: GraphCommands, config: &Config) -> 
                 }
                 None => {
                     println!("Entity not found: {}", entity_id);
+                }
+            }
+            Ok(())
+        }
+
+        GraphCommands::Ingest {
+            path,
+            recursive,
+            pattern,
+            chunk_size,
+            chunk_overlap,
+            dry_run,
+            force,
+        } => {
+            handle_graph_ingest(
+                &client,
+                config,
+                &path,
+                recursive,
+                &pattern,
+                chunk_size,
+                chunk_overlap,
+                dry_run,
+                force,
+            )
+            .await
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+async fn handle_graph_ingest(
+    client: &zeroclaw::graph::client::GrafeoClient,
+    config: &Config,
+    path: &PathBuf,
+    recursive: bool,
+    pattern: &str,
+    chunk_size: usize,
+    _chunk_overlap: usize,
+    dry_run: bool,
+    force: bool,
+) -> Result<()> {
+    use glob::Pattern;
+    use std::time::Instant;
+    use zeroclaw::graph::client::GraphEntity;
+    use zeroclaw::graph::knowledge::{EntityExtractor, ExtractorConfig, IngestTracker};
+    use zeroclaw::memory::chunker::chunk_markdown;
+    use zeroclaw::providers::create_provider;
+
+    let start_time = Instant::now();
+
+    // Collect files to process
+    let glob_pattern = Pattern::new(pattern).context("Invalid glob pattern")?;
+    let mut files_to_process: Vec<PathBuf> = Vec::new();
+
+    if path.is_file() {
+        files_to_process.push(path.clone());
+    } else if path.is_dir() {
+        collect_files(path, &glob_pattern, recursive, &mut files_to_process)?;
+    } else {
+        bail!("Path does not exist: {}", path.display());
+    }
+
+    if files_to_process.is_empty() {
+        println!("No files matching pattern '{}' found.", pattern);
+        return Ok(());
+    }
+
+    println!(
+        "Found {} file(s) to process{}",
+        files_to_process.len(),
+        if dry_run { " (dry run)" } else { "" }
+    );
+
+    // Initialize tracker for incremental indexing
+    let mut tracker = IngestTracker::new();
+
+    // Filter files that need re-indexing
+    let mut files_needing_index: Vec<(PathBuf, String)> = Vec::new();
+    for file_path in &files_to_process {
+        let content = std::fs::read_to_string(file_path)
+            .with_context(|| format!("Failed to read file: {}", file_path.display()))?;
+
+        let doc_id = file_path.to_string_lossy().to_string();
+        if force || tracker.needs_reindex(&doc_id, &content) {
+            files_needing_index.push((file_path.clone(), content));
+        } else {
+            println!("  [skip] {} (unchanged)", file_path.display());
+        }
+    }
+
+    if files_needing_index.is_empty() {
+        println!("\nAll files are up to date. Nothing to index.");
+        return Ok(());
+    }
+
+    println!("\n{} file(s) need indexing:", files_needing_index.len());
+    for (path, _) in &files_needing_index {
+        println!("  - {}", path.display());
+    }
+
+    if dry_run {
+        println!("\nDry run complete. No changes made.");
+        return Ok(());
+    }
+
+    // Create provider for entity extraction
+    let provider_name = config.default_provider.as_deref().unwrap_or("openrouter");
+    let api_key = std::env::var("OPENROUTER_API_KEY").ok();
+    let provider = create_provider(provider_name, api_key.as_deref())
+        .context("Failed to create LLM provider for entity extraction")?;
+
+    // Create entity extractor
+    let extractor_config = ExtractorConfig {
+        model: config
+            .default_model
+            .clone()
+            .unwrap_or_else(|| "gpt-4o-mini".into()),
+        temperature: 0.2,
+        max_entities: 50,
+        max_relations: 100,
+    };
+    let extractor = EntityExtractor::new(extractor_config);
+
+    // Process each file
+    let mut total_entities = 0usize;
+    let mut total_relations = 0usize;
+    let mut total_chunks = 0usize;
+
+    // chunk_size is in characters, convert to approximate tokens (4 chars per token)
+    let max_tokens = chunk_size / 4;
+
+    for (file_path, content) in &files_needing_index {
+        let file_start = Instant::now();
+        let doc_id = file_path.to_string_lossy().to_string();
+
+        println!("\nProcessing: {}", file_path.display());
+
+        // Chunk the content using markdown-aware chunker
+        let chunks = chunk_markdown(&content, max_tokens);
+        total_chunks += chunks.len();
+        println!("  Chunks: {}", chunks.len());
+
+        let mut file_entities = 0usize;
+        let mut file_relations = 0usize;
+        let mut chunk_ids: Vec<String> = Vec::new();
+        let mut entity_ids: Vec<String> = Vec::new();
+
+        for chunk in &chunks {
+            let chunk_id = format!("{}#chunk{}", doc_id, chunk.index);
+            chunk_ids.push(chunk_id.clone());
+
+            // Extract entities from chunk
+            let extraction = extractor.extract(provider.as_ref(), &chunk.content).await;
+            match extraction {
+                Ok(result) => {
+                    // Create entities in Grafeo
+                    for entity in &result.entities {
+                        let graph_entity = GraphEntity {
+                            id: format!(
+                                "{}:{}",
+                                entity.entity_type.to_lowercase(),
+                                slug(&entity.name)
+                            ),
+                            name: entity.name.clone(),
+                            entity_type: entity.entity_type.clone(),
+                            properties: entity.properties.clone(),
+                            source_chunk_ids: vec![chunk_id.clone()],
+                        };
+
+                        match client.create_entity(&graph_entity).await {
+                            Ok(id) => {
+                                entity_ids.push(id);
+                                file_entities += 1;
+                            }
+                            Err(e) => {
+                                warn!("Failed to create entity {}: {}", entity.name, e);
+                            }
+                        }
+                    }
+
+                    // Create relations in Grafeo
+                    for relation in &result.relations {
+                        let source_id = format!(
+                            "{}:{}",
+                            "entity".to_lowercase(),
+                            slug(&relation.source_name)
+                        );
+                        let target_id = format!(
+                            "{}:{}",
+                            "entity".to_lowercase(),
+                            slug(&relation.target_name)
+                        );
+
+                        let graph_relation = zeroclaw::graph::client::GraphRelation {
+                            id: format!(
+                                "rel:{}->{}:{}",
+                                slug(&relation.source_name),
+                                relation.relation_type,
+                                slug(&relation.target_name)
+                            ),
+                            source_id,
+                            target_id,
+                            relation_type: relation.relation_type.clone(),
+                            properties: relation.properties.clone(),
+                        };
+
+                        match client.create_relation(&graph_relation).await {
+                            Ok(_) => {
+                                file_relations += 1;
+                            }
+                            Err(e) => {
+                                warn!(
+                                    "Failed to create relation {} -> {}: {}",
+                                    relation.source_name, relation.target_name, e
+                                );
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    warn!("Entity extraction failed for chunk {}: {}", chunk.index, e);
+                }
+            }
+        }
+
+        // Record indexed file
+        let content_hash = IngestTracker::compute_hash(&content);
+        tracker.record_indexed(&doc_id, &content_hash, chunk_ids, entity_ids);
+
+        total_entities += file_entities;
+        total_relations += file_relations;
+
+        println!(
+            "  Entities: {}, Relations: {}, Time: {:?}",
+            file_entities,
+            file_relations,
+            file_start.elapsed()
+        );
+    }
+
+    let elapsed = start_time.elapsed();
+    println!("\n=== Ingestion Complete ===");
+    println!("Files processed: {}", files_needing_index.len());
+    println!("Total chunks: {}", total_chunks);
+    println!("Total entities: {}", total_entities);
+    println!("Total relations: {}", total_relations);
+    println!("Total time: {:?}", elapsed);
+    if !files_needing_index.is_empty() {
+        println!(
+            "Avg time per file: {:?}",
+            elapsed / files_needing_index.len() as u32
+        );
+    }
+
+    Ok(())
+}
+
+fn collect_files(
+    dir: &PathBuf,
+    pattern: &glob::Pattern,
+    recursive: bool,
+    files: &mut Vec<PathBuf>,
+) -> Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+
+        if path.is_dir() && recursive {
+            collect_files(&path, pattern, recursive, files)?;
+        } else if path.is_file() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if pattern.matches(name) {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn slug(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect::<String>()
+        .trim_matches('_')
+        .to_string()
+}
+
+async fn handle_project_command(
+    project_command: zeroclaw::ProjectCommands,
+    config: &Config,
+) -> Result<()> {
+    use zeroclaw::ProjectCommands;
+    use zeroclaw::ingest::{DocumentInfo, IngestionClient, NamespaceInfo, ProjectIngestOptions};
+
+    let grpc_url = &config.memory.project.ingestion_grpc_url;
+
+    match project_command {
+        ProjectCommands::IngestUrl {
+            url,
+            namespace,
+            build_graph,
+            use_llm,
+            store_qdrant,
+            store_grafeo,
+            vectorize,
+        } => {
+            println!("Connecting to Ingestion Service at {}...", grpc_url);
+            let mut client: IngestionClient = IngestionClient::connect(grpc_url)
+                .await
+                .context("Failed to connect to Ingestion Service")?;
+
+            let options = ProjectIngestOptions {
+                namespace: namespace.clone(),
+                build_graph,
+                graph_use_llm: use_llm,
+                store_to_qdrant: store_qdrant,
+                store_to_grafeo: store_grafeo,
+                vectorize,
+                incremental: true,
+                ..Default::default()
+            };
+
+            println!("Ingesting URL: {}", url);
+            let response = client.ingest_url(&url, options).await?;
+
+            if response.cached {
+                println!("Document already indexed (doc_id: {})", response.doc_id);
+            } else {
+                println!(
+                    "Job queued: {} (doc_id: {})",
+                    response.job_id, response.doc_id
+                );
+                println!("Status: {}", response.status);
+            }
+            Ok(())
+        }
+
+        ProjectCommands::IngestDir {
+            path,
+            pattern,
+            recursive,
+            namespace,
+            build_graph,
+            incremental,
+        } => {
+            println!("Connecting to Ingestion Service at {}...", grpc_url);
+            let mut client: IngestionClient = IngestionClient::connect(grpc_url)
+                .await
+                .context("Failed to connect to Ingestion Service")?;
+
+            let options = ProjectIngestOptions {
+                namespace: namespace.clone(),
+                build_graph,
+                store_to_qdrant: true,
+                store_to_grafeo: build_graph,
+                vectorize: true,
+                incremental,
+                ..Default::default()
+            };
+
+            println!(
+                "Scanning directory: {} (pattern: {}, recursive: {})",
+                path, pattern, recursive
+            );
+
+            // For now, use HTTP fallback since streaming not implemented
+            println!(
+                "Directory ingestion requires HTTP API - use REST endpoint at {}",
+                &config.memory.project.ingestion_http_url
+            );
+            Ok(())
+        }
+
+        ProjectCommands::Docs { namespace, limit } => {
+            println!("Connecting to Ingestion Service at {}...", grpc_url);
+            let mut client: IngestionClient = IngestionClient::connect(grpc_url)
+                .await
+                .context("Failed to connect to Ingestion Service")?;
+
+            let docs: Vec<DocumentInfo> = client.list_documents(&namespace, limit, 0).await?;
+
+            if docs.is_empty() {
+                println!("No documents found in namespace '{}'", namespace);
+            } else {
+                println!("Documents in namespace '{}':", namespace);
+                println!("{:-<80}", "");
+                for doc in &docs {
+                    println!(
+                        "  {} | {} | {} chunks | {}",
+                        doc.doc_id, doc.title, doc.chunk_count, doc.updated_at
+                    );
+                }
+                println!("{:-<80}", "");
+                println!("Total: {} documents", docs.len());
+            }
+            Ok(())
+        }
+
+        ProjectCommands::DeleteDoc { doc_id, namespace } => {
+            println!("Connecting to Ingestion Service at {}...", grpc_url);
+            let mut client: IngestionClient = IngestionClient::connect(grpc_url)
+                .await
+                .context("Failed to connect to Ingestion Service")?;
+
+            let success = client.delete_document(&namespace, &doc_id).await?;
+            if success {
+                println!("Document {} deleted from namespace '{}'", doc_id, namespace);
+            } else {
+                println!("Failed to delete document {} (not found?)", doc_id);
+            }
+            Ok(())
+        }
+
+        ProjectCommands::Namespaces => {
+            println!("Connecting to Ingestion Service at {}...", grpc_url);
+            let mut client: IngestionClient = IngestionClient::connect(grpc_url)
+                .await
+                .context("Failed to connect to Ingestion Service")?;
+
+            let namespaces: Vec<NamespaceInfo> = client.list_namespaces().await?;
+
+            if namespaces.is_empty() {
+                println!("No namespaces found");
+            } else {
+                println!("Project Namespaces:");
+                println!("{:-<80}", "");
+                for ns in &namespaces {
+                    println!(
+                        "  {} | {} docs | {} chunks | {} nodes",
+                        ns.namespace, ns.document_count, ns.chunk_count, ns.node_count
+                    );
+                }
+                println!("{:-<80}", "");
+                println!("Total: {} namespaces", namespaces.len());
+            }
+            Ok(())
+        }
+
+        ProjectCommands::DeleteNamespace { namespace, force } => {
+            if !force {
+                print!(
+                    "Delete namespace '{}' and all its documents? [y/N] ",
+                    namespace
+                );
+                std::io::Write::flush(&mut std::io::stdout())?;
+                let mut input = String::new();
+                std::io::stdin().read_line(&mut input)?;
+                if !input.trim().eq_ignore_ascii_case("y") {
+                    println!("Cancelled");
+                    return Ok(());
+                }
+            }
+
+            println!("Connecting to Ingestion Service at {}...", grpc_url);
+            let mut client: IngestionClient = IngestionClient::connect(grpc_url)
+                .await
+                .context("Failed to connect to Ingestion Service")?;
+
+            let success = client.delete_namespace(&namespace).await?;
+            if success {
+                println!("Namespace '{}' deleted", namespace);
+            } else {
+                println!("Failed to delete namespace '{}' (not found?)", namespace);
+            }
+            Ok(())
+        }
+
+        ProjectCommands::Stats { namespace } => {
+            println!("Connecting to Ingestion Service at {}...", grpc_url);
+            let mut client: IngestionClient = IngestionClient::connect(grpc_url)
+                .await
+                .context("Failed to connect to Ingestion Service")?;
+
+            let namespaces: Vec<NamespaceInfo> = client.list_namespaces().await?;
+
+            let filtered: Vec<NamespaceInfo> = if let Some(ref ns) = namespace {
+                namespaces
+                    .into_iter()
+                    .filter(|n| &n.namespace == ns)
+                    .collect()
+            } else {
+                namespaces
+            };
+
+            if filtered.is_empty() {
+                if let Some(ns) = namespace {
+                    println!("Namespace '{}' not found", ns);
+                } else {
+                    println!("No namespaces found");
+                }
+            } else {
+                println!("Project Knowledge Base Statistics:");
+                println!("{:-<80}", "");
+                let mut total_docs = 0;
+                let mut total_chunks = 0;
+                let mut total_nodes = 0;
+
+                for ns in &filtered {
+                    println!("Namespace: {}", ns.namespace);
+                    println!("  Documents: {}", ns.document_count);
+                    println!("  Chunks:    {}", ns.chunk_count);
+                    println!("  Nodes:     {}", ns.node_count);
+                    println!("  Edges:     {}", ns.edge_count);
+                    println!();
+                    total_docs += ns.document_count;
+                    total_chunks += ns.chunk_count;
+                    total_nodes += ns.node_count;
+                }
+
+                if filtered.len() > 1 {
+                    println!("{:-<80}", "");
+                    println!(
+                        "Total: {} namespaces, {} docs, {} chunks, {} nodes",
+                        filtered.len(),
+                        total_docs,
+                        total_chunks,
+                        total_nodes
+                    );
                 }
             }
             Ok(())

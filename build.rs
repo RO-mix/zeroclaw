@@ -207,8 +207,7 @@ fn compile_protos() {
                 inference_proto.to_str().unwrap(),
             ],
             &[proto_dir.to_str().unwrap()],
-        )
-    {
+        ) {
         Ok(()) => {
             eprintln!("cargo:warning=Proto files compiled successfully");
         }

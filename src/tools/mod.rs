@@ -86,6 +86,7 @@ pub mod pdf_read;
 pub mod pipeline;
 pub mod poll;
 pub mod project_intel;
+pub mod project_query_tool;
 pub mod proxy_config;
 pub mod pushover;
 pub mod reaction;

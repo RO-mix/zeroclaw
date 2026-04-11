@@ -1,0 +1,60 @@
+services:
+  redis:
+    image: redis:alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "6380:6379" # Хост 6380 -> Контейнер 6379
+    volumes:
+      - redis_data_ingest:/data
+
+  ingestion-api:
+    build: .
+    command: uvicorn app:app --host 0.0.0.0 --port 8888
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "8001:8888" # Хост 8001 -> Контейнер 8888
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - INGEST_API_KEY=textnet-secret-key
+      - INGEST_PORT=8000
+    depends_on:
+      - redis
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  ingestion-worker:
+    build: .
+    command: celery -A tasks worker --loglevel=info --concurrency=2
+    volumes:
+      - ./data:/app/data
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - redis
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  ingestion-beat:
+    build: .
+    command: celery -A tasks beat --loglevel=info
+    volumes:
+      - ./data:/app/data
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - redis
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  flower:
+    image: mher/flower
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+    ports:
+      - "5556:5555" # Хост 5556 -> Контейнер 5555
+    depends_on:
+      - redis
+
+volumes:
+  redis_data_ingest:

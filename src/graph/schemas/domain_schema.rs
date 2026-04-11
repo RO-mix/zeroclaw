@@ -30,8 +30,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-use crate::graph::error::{GraphError, GraphResult};
 use super::{EntityTypeDef, GraphSchema, PropertyDef, PropertyType, RelationTypeDef};
+use crate::graph::error::{GraphError, GraphResult};
 
 /// A domain-specific schema loaded from YAML.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,7 +121,11 @@ impl DomainSchema {
     /// Load a domain schema from a YAML file.
     pub fn from_yaml_file(path: &Path) -> GraphResult<Self> {
         let content = std::fs::read_to_string(path).map_err(|e| {
-            GraphError::schema(format!("Failed to read schema file {}: {}", path.display(), e))
+            GraphError::schema(format!(
+                "Failed to read schema file {}: {}",
+                path.display(),
+                e
+            ))
         })?;
 
         Self::from_yaml(&content)
@@ -193,12 +197,18 @@ impl DomainSchema {
 
     /// Get all entity type names.
     pub fn entity_type_names(&self) -> Vec<&str> {
-        self.entity_types.iter().map(|et| et.name.as_str()).collect()
+        self.entity_types
+            .iter()
+            .map(|et| et.name.as_str())
+            .collect()
     }
 
     /// Get all relation type names.
     pub fn relation_type_names(&self) -> Vec<&str> {
-        self.relation_types.iter().map(|rt| rt.name.as_str()).collect()
+        self.relation_types
+            .iter()
+            .map(|rt| rt.name.as_str())
+            .collect()
     }
 }
 
@@ -303,7 +313,9 @@ impl GraphSchema for DomainSchemaWrapper {
             })?;
 
         // Check source type constraint
-        if !rel_def.source_types.is_empty() && !rel_def.source_types.contains(&source_type.to_string()) {
+        if !rel_def.source_types.is_empty()
+            && !rel_def.source_types.contains(&source_type.to_string())
+        {
             return Err(GraphError::schema(format!(
                 "Relation '{}' does not allow source type '{}'. Allowed: {:?}",
                 relation_type, source_type, rel_def.source_types
@@ -311,7 +323,9 @@ impl GraphSchema for DomainSchemaWrapper {
         }
 
         // Check target type constraint
-        if !rel_def.target_types.is_empty() && !rel_def.target_types.contains(&target_type.to_string()) {
+        if !rel_def.target_types.is_empty()
+            && !rel_def.target_types.contains(&target_type.to_string())
+        {
             return Err(GraphError::schema(format!(
                 "Relation '{}' does not allow target type '{}'. Allowed: {:?}",
                 relation_type, target_type, rel_def.target_types
@@ -489,7 +503,12 @@ extraction_hints:
         let props = serde_json::json!({ "role": "plaintiff" });
         let result = wrapper.validate_entity("Person", &props);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Missing required property"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Missing required property")
+        );
     }
 
     #[test]
@@ -507,8 +526,16 @@ extraction_hints:
         let schema = DomainSchema::from_yaml(COURT_SCHEMA_YAML).unwrap();
         let wrapper = DomainSchemaWrapper::new(schema);
 
-        assert!(wrapper.validate_relation("REPRESENTS", "Person", "Organization").is_ok());
-        assert!(wrapper.validate_relation("PRECEDES", "Document", "Document").is_ok());
+        assert!(
+            wrapper
+                .validate_relation("REPRESENTS", "Person", "Organization")
+                .is_ok()
+        );
+        assert!(
+            wrapper
+                .validate_relation("PRECEDES", "Document", "Document")
+                .is_ok()
+        );
     }
 
     #[test]
@@ -518,7 +545,12 @@ extraction_hints:
 
         let result = wrapper.validate_relation("REPRESENTS", "Document", "Person");
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("does not allow source type"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("does not allow source type")
+        );
     }
 
     #[test]
@@ -528,7 +560,12 @@ extraction_hints:
 
         let result = wrapper.validate_relation("PRECEDES", "Document", "Person");
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("does not allow target type"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("does not allow target type")
+        );
     }
 
     #[test]
@@ -541,7 +578,10 @@ extraction_hints:
         assert_eq!(parse_property_type("boolean"), PropertyType::Boolean);
         assert_eq!(parse_property_type("datetime"), PropertyType::DateTime);
         assert_eq!(parse_property_type("json"), PropertyType::Json);
-        assert_eq!(parse_property_type("string_array"), PropertyType::StringArray);
+        assert_eq!(
+            parse_property_type("string_array"),
+            PropertyType::StringArray
+        );
         assert_eq!(parse_property_type("unknown"), PropertyType::String);
     }
 }

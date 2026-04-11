@@ -77,17 +77,14 @@ impl ProjectMemory {
     /// Create a new project memory backend.
     pub fn new(config: &MemoryConfig, workspace_dir: &Path) -> Result<Self> {
         let project_config = &config.project;
-        
+
         let storage_path = project_config
             .storage_path
             .clone()
             .unwrap_or_else(|| workspace_dir.join("projects"));
-        
-        let manager = ProjectManager::new(
-            &storage_path,
-            project_config.default_schema.clone(),
-        )?;
-        
+
+        let manager = ProjectManager::new(&storage_path, project_config.default_schema.clone())?;
+
         let offline_queue = OfflineQueue::new(workspace_dir.join("offline_graph.jsonl"));
 
         let pending_activation = std::sync::Mutex::new(
@@ -99,7 +96,7 @@ impl ProjectMemory {
                 _ => None,
             },
         );
-        
+
         Ok(Self {
             manager: Arc::new(manager),
             active_project: RwLock::new(None),
@@ -129,8 +126,7 @@ impl ProjectMemory {
                     *self
                         .pending_activation
                         .lock()
-                        .expect("pending_activation mutex poisoned") =
-                        Some((user_id, project_id));
+                        .expect("pending_activation mutex poisoned") = Some((user_id, project_id));
                     return Err(e);
                 }
             }
@@ -148,18 +144,15 @@ impl ProjectMemory {
     /// Activate a project for this session.
     pub async fn activate_project(&self, user_id: &str, project_id: &str) -> Result<()> {
         let project = self.manager.activate(user_id, project_id).await?;
-        
+
         // Create graph client for the project
-        let client = ProjectGraphClient::new(
-            user_id,
-            project_id,
-            &project,
-            self.offline_queue.clone(),
-        ).await?;
-        
+        let client =
+            ProjectGraphClient::new(user_id, project_id, &project, self.offline_queue.clone())
+                .await?;
+
         *self.active_project.write().await = Some(project);
         *self.graph_client.write().await = Some(Arc::new(client));
-        
+
         Ok(())
     }
 
@@ -251,13 +244,11 @@ pub(crate) fn build_project_memory(
     _resolved_embedding: &super::ResolvedEmbeddingConfig,
 ) -> Result<Box<dyn Memory>> {
     if !config.project.enabled {
-        anyhow::bail!(
-            "Project memory backend requires [memory.project] enabled = true"
-        );
+        anyhow::bail!("Project memory backend requires [memory.project] enabled = true");
     }
 
-    let mem = ProjectMemory::new(config, workspace_dir)
-        .context("Failed to create ProjectMemory")?;
+    let mem =
+        ProjectMemory::new(config, workspace_dir).context("Failed to create ProjectMemory")?;
 
     if let (Some(user_id), Some(project_id)) = (
         config.project.user_id.as_ref(),

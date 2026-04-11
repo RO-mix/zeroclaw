@@ -72,12 +72,14 @@ impl ProjectGraphClient {
 
     /// Get the Qdrant collection name for a subgraph.
     pub fn qdrant_collection(&self, subgraph: &str) -> String {
-        self.namespace_mgr.qdrant_collection(&self.user_id, &self.project_id, Some(subgraph))
+        self.namespace_mgr
+            .qdrant_collection(&self.user_id, &self.project_id, Some(subgraph))
     }
 
     /// Get the Grafeo namespace for this project.
     pub fn grafeo_namespace(&self) -> String {
-        self.namespace_mgr.grafeo_namespace(&self.user_id, &self.project_id)
+        self.namespace_mgr
+            .grafeo_namespace(&self.user_id, &self.project_id)
     }
 
     /// Get the Grafeo label for a subgraph.
@@ -90,21 +92,18 @@ impl ProjectGraphClient {
         // TODO: Implement actual health check using GrafeoClient
         // For now, assume available
         let available = true;
-        self.grafeo_available.store(available, std::sync::atomic::Ordering::SeqCst);
+        self.grafeo_available
+            .store(available, std::sync::atomic::Ordering::SeqCst);
         available
     }
 
     /// Check if Grafeo is currently marked as available.
     fn is_grafeo_available(&self) -> bool {
-        self.grafeo_available.load(std::sync::atomic::Ordering::SeqCst)
+        self.grafeo_available
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    async fn write_local_document(
-        &self,
-        key: &str,
-        content: &str,
-        subgraph: &str,
-    ) -> Result<()> {
+    async fn write_local_document(&self, key: &str, content: &str, subgraph: &str) -> Result<()> {
         let path = document_path(&self.project, subgraph, key);
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
@@ -401,13 +400,8 @@ impl ProjectGraphClient {
                 "Created entity in Grafeo"
             );
         } else {
-            let op = OfflineOperation::create_entity(
-                entity_id,
-                entity_type,
-                name,
-                properties,
-                subgraph,
-            );
+            let op =
+                OfflineOperation::create_entity(entity_id, entity_type, name, properties, subgraph);
             self.offline_queue.enqueue(op)?;
         }
 
@@ -488,11 +482,11 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let queue = Arc::new(OfflineQueue::new(tmp.path().join("offline.jsonl")));
         let project = test_project();
-        
+
         let client = ProjectGraphClient::new("user1", "proj1", &project, queue)
             .await
             .unwrap();
-        
+
         assert_eq!(client.user_id, "user1");
         assert_eq!(client.project_id, "proj1");
     }
@@ -502,18 +496,18 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let queue = Arc::new(OfflineQueue::new(tmp.path().join("offline.jsonl")));
         let project = test_project();
-        
+
         let client = ProjectGraphClient::new("user1", "proj1", &project, queue)
             .await
             .unwrap();
-        
+
         let coll = client.qdrant_collection("knowledge");
         assert!(coll.starts_with("zc_"));
         assert!(coll.contains("knowledge"));
-        
+
         let ns = client.grafeo_namespace();
         assert!(ns.starts_with("zc_"));
-        
+
         let label = client.grafeo_label("knowledge");
         assert_eq!(label, "sg_knowledge");
     }
@@ -523,11 +517,11 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let queue = Arc::new(OfflineQueue::new(tmp.path().join("offline.jsonl")));
         let project = test_project();
-        
+
         let client = ProjectGraphClient::new("user1", "proj1", &project, queue)
             .await
             .unwrap();
-        
+
         let result = client.store_document("key", "content", "nonexistent").await;
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("Unknown subgraph"));

@@ -24,19 +24,19 @@ use serde::{Deserialize, Serialize};
 pub struct Subgraph {
     /// Unique identifier (e.g., "knowledge", "cognitive").
     pub id: String,
-    
+
     /// Human-readable name.
     pub name: String,
-    
+
     /// Schema name for validation (e.g., "open", "court_v1", "planner").
     pub schema: String,
-    
+
     /// Description of the subgraph's purpose.
     pub description: String,
-    
+
     /// Whether this subgraph has an associated Qdrant vector collection.
     pub has_vectors: bool,
-    
+
     /// IDs of subgraphs that can be referenced from this one.
     pub cross_refs: Vec<String>,
 }
@@ -76,24 +76,24 @@ impl Subgraph {
                 "open",
                 "Domain entities extracted from documents",
                 true,
-            ).with_cross_refs(vec!["documents".into()]),
-            
+            )
+            .with_cross_refs(vec!["documents".into()]),
             Self::new(
                 "cognitive",
                 "Cognitive Memory",
                 "cognitive",
                 "Observations, conclusions, and peer cards",
                 true,
-            ).with_cross_refs(vec!["knowledge".into()]),
-            
+            )
+            .with_cross_refs(vec!["knowledge".into()]),
             Self::new(
                 "planner",
                 "Task Planner",
                 "planner",
                 "AND/OR task decomposition trees",
                 false,
-            ).with_cross_refs(vec!["knowledge".into()]),
-            
+            )
+            .with_cross_refs(vec!["knowledge".into()]),
             Self::new(
                 "documents",
                 "Document Store",
@@ -142,7 +142,12 @@ impl SubgraphType {
 
     /// Get all standard subgraph types.
     pub fn all() -> &'static [Self] {
-        &[Self::Knowledge, Self::Cognitive, Self::Planner, Self::Documents]
+        &[
+            Self::Knowledge,
+            Self::Cognitive,
+            Self::Planner,
+            Self::Documents,
+        ]
     }
 }
 
@@ -166,10 +171,10 @@ mod tests {
             has_vectors: true,
             cross_refs: vec!["cognitive".into()],
         };
-        
+
         let json = serde_json::to_string(&sg).unwrap();
         let parsed: Subgraph = serde_json::from_str(&json).unwrap();
-        
+
         assert_eq!(parsed.id, "knowledge");
         assert_eq!(parsed.schema, "court_v1");
         assert!(parsed.has_vectors);
@@ -186,15 +191,21 @@ mod tests {
 
     #[test]
     fn test_subgraph_type_from_str() {
-        assert_eq!(SubgraphType::from_str("knowledge"), Some(SubgraphType::Knowledge));
-        assert_eq!(SubgraphType::from_str("PLANNER"), Some(SubgraphType::Planner));
+        assert_eq!(
+            SubgraphType::from_str("knowledge"),
+            Some(SubgraphType::Knowledge)
+        );
+        assert_eq!(
+            SubgraphType::from_str("PLANNER"),
+            Some(SubgraphType::Planner)
+        );
         assert_eq!(SubgraphType::from_str("unknown"), None);
     }
 
     #[test]
     fn test_default_subgraphs() {
         let defaults = Subgraph::default_set();
-        
+
         assert_eq!(defaults.len(), 4);
         assert!(defaults.iter().any(|s| s.id == "knowledge"));
         assert!(defaults.iter().any(|s| s.id == "cognitive"));
@@ -205,11 +216,11 @@ mod tests {
     #[test]
     fn test_default_subgraph_properties() {
         let defaults = Subgraph::default_set();
-        
+
         let knowledge = defaults.iter().find(|s| s.id == "knowledge").unwrap();
         assert!(knowledge.has_vectors);
         assert!(knowledge.cross_refs.contains(&"documents".into()));
-        
+
         let planner = defaults.iter().find(|s| s.id == "planner").unwrap();
         assert!(!planner.has_vectors);
     }
@@ -218,7 +229,7 @@ mod tests {
     fn test_subgraph_builder() {
         let sg = Subgraph::new("custom", "Custom Graph", "open", "Custom subgraph", true)
             .with_cross_refs(vec!["knowledge".into(), "documents".into()]);
-        
+
         assert_eq!(sg.id, "custom");
         assert_eq!(sg.cross_refs.len(), 2);
     }

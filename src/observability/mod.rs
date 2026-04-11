@@ -17,8 +17,8 @@ pub use self::log::LogObserver;
 #[allow(unused_imports)]
 pub use self::multi::MultiObserver;
 pub use json_log::{
-    AgentLogEvent, log_dedupe, log_dreaming, log_error, log_graph_op, log_llm_call,
-    log_memory_op, log_observation, log_retrieval, log_tool_call,
+    AgentLogEvent, log_dedupe, log_dreaming, log_error, log_graph_op, log_llm_call, log_memory_op,
+    log_observation, log_retrieval, log_tool_call,
 };
 pub use noop::NoopObserver;
 #[cfg(feature = "observability-otel")]

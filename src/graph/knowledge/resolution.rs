@@ -164,9 +164,7 @@ impl EntityResolver {
             if score >= self.config.similarity_threshold {
                 match self.config.strategy {
                     MergeStrategyView::Update => {
-                        let relations = self
-                            .merge_entities(client, &entity_a, &entity_b)
-                            .await?;
+                        let relations = self.merge_entities(client, &entity_a, &entity_b).await?;
                         result.merged_count += 1;
                         result.relations_transferred += relations;
                     }
@@ -208,7 +206,10 @@ impl EntityResolver {
         let mut total_result = MergeResult::default();
 
         for entity_type in &entity_types {
-            match self.deduplicate_batch(client, entity_type, limit_per_type).await {
+            match self
+                .deduplicate_batch(client, entity_type, limit_per_type)
+                .await
+            {
                 Ok(batch_result) => {
                     total_result.merged_count += batch_result.merged_count;
                     total_result.skipped_count += batch_result.skipped_count;
@@ -290,7 +291,9 @@ impl EntityResolver {
             "merged_chunks": serde_json::to_string(&merged_chunks)?,
         });
 
-        client.execute_cypher(update_query, Some(update_params)).await?;
+        client
+            .execute_cypher(update_query, Some(update_params))
+            .await?;
 
         // Step 2: Transfer incoming relations (create new, then delete old)
         let transfer_incoming = r#"
@@ -308,7 +311,9 @@ impl EntityResolver {
             "target_id": target.id,
         });
 
-        let in_result = client.execute_cypher(transfer_incoming, Some(transfer_in_params)).await?;
+        let in_result = client
+            .execute_cypher(transfer_incoming, Some(transfer_in_params))
+            .await?;
         let incoming = in_result
             .get("results")
             .and_then(|r| r.get(0))
@@ -335,7 +340,9 @@ impl EntityResolver {
             "target_id": target.id,
         });
 
-        let out_result = client.execute_cypher(transfer_outgoing, Some(transfer_out_params)).await?;
+        let out_result = client
+            .execute_cypher(transfer_outgoing, Some(transfer_out_params))
+            .await?;
         let outgoing = out_result
             .get("results")
             .and_then(|r| r.get(0))
@@ -356,7 +363,9 @@ impl EntityResolver {
             "source_id": source.id,
         });
 
-        client.execute_cypher(delete_query, Some(delete_params)).await?;
+        client
+            .execute_cypher(delete_query, Some(delete_params))
+            .await?;
 
         let total = incoming + outgoing;
         debug!(

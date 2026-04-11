@@ -5306,7 +5306,7 @@ pub struct ProjectMemoryConfig {
     #[serde(default)]
     pub user_id: Option<String>,
 
-    /// Default schema for new projects (e.g., "open", "court_v1").
+    /// Default schema for new projects (e.g., "open", "court_v1", "legal").
     #[serde(default = "default_project_schema")]
     pub default_schema: String,
 
@@ -5317,6 +5317,54 @@ pub struct ProjectMemoryConfig {
     /// Enable offline mode (JSON graph fallback when Grafeo unavailable).
     #[serde(default = "default_true")]
     pub offline_fallback: bool,
+
+    /// gRPC endpoint for the Ingestion Service (e.g., "http://localhost:50052").
+    /// Used for batch document ingestion into project knowledge bases.
+    #[serde(default = "default_ingestion_grpc_url")]
+    pub ingestion_grpc_url: String,
+
+    /// HTTP endpoint for the Ingestion Service REST API (e.g., "http://localhost:8888").
+    /// Used for file uploads from frontends.
+    #[serde(default = "default_ingestion_http_url")]
+    pub ingestion_http_url: String,
+
+    /// Librarian API URL for court_model integration (e.g., "http://localhost:8000").
+    /// When set, agent tools can query the Librarian for initial context.
+    #[serde(default)]
+    pub librarian_api_url: Option<String>,
+
+    /// Qdrant collection prefix for project knowledge bases.
+    /// Collections are named `{prefix}{namespace}` (e.g., "project_legal_case_123").
+    #[serde(default = "default_qdrant_collection_prefix")]
+    pub qdrant_collection_prefix: String,
+
+    /// Whether to build knowledge graph on document ingestion.
+    #[serde(default)]
+    pub build_graph_on_ingest: bool,
+
+    /// Whether to use LLM for entity extraction (vs rule-based).
+    #[serde(default)]
+    pub use_llm_extraction: bool,
+
+    /// Model to use for entity extraction when use_llm_extraction is true.
+    #[serde(default = "default_extraction_model")]
+    pub extraction_model: String,
+}
+
+fn default_ingestion_grpc_url() -> String {
+    "http://localhost:50052".into()
+}
+
+fn default_ingestion_http_url() -> String {
+    "http://localhost:8888".into()
+}
+
+fn default_qdrant_collection_prefix() -> String {
+    "project_".into()
+}
+
+fn default_extraction_model() -> String {
+    "gpt-4o-mini".into()
 }
 
 fn default_project_schema() -> String {
@@ -5332,6 +5380,13 @@ impl Default for ProjectMemoryConfig {
             default_schema: default_project_schema(),
             storage_path: None,
             offline_fallback: true,
+            ingestion_grpc_url: default_ingestion_grpc_url(),
+            ingestion_http_url: default_ingestion_http_url(),
+            librarian_api_url: None,
+            qdrant_collection_prefix: default_qdrant_collection_prefix(),
+            build_graph_on_ingest: false,
+            use_llm_extraction: false,
+            extraction_model: default_extraction_model(),
         }
     }
 }

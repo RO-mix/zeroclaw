@@ -3,11 +3,15 @@
 ///
 /// Used when `backend = "hybrid"` and `[memory.honcho] enabled = true`.
 /// If Honcho is disabled the factory returns plain SqliteMemory for backward compat.
+///
+/// Includes `hybrid_recall` for graph-first retrieval strategy.
 use crate::config::schema::HonchoConfig;
 use crate::memory::honcho::HonchoMemory;
 use crate::memory::sqlite::SqliteMemory;
 use crate::memory::traits::{ExportFilter, Memory, MemoryCategory, MemoryEntry, ProceduralMessage};
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub struct MultiplexMemory {
@@ -162,6 +166,182 @@ impl Memory for MultiplexMemory {
         self.primary
             .store_with_metadata(key, content, category, session_id, namespace, importance)
             .await
+    }
+}
+
+/// Result from hybrid recall combining graph and vector sources.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HybridRecallResult {
+    pub entries: Vec<MemoryEntry>,
+    pub graph_entities: Vec<GraphEntity>,
+    pub sources: RecallSources,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RecallSources {
+    pub sqlite_count: usize,
+    pub honcho_count: usize,
+    pub graph_count: usize,
+    pub degraded: bool,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GraphEntity {
+    pub id: String,
+    pub name: String,
+    pub entity_type: String,
+    pub properties: HashMap<String, serde_json::Value>,
+}
+
+impl MultiplexMemory {
+    /// Graph-first hybrid recall: query graph for structured facts,
+    /// then expand with vector/FTS search. Graceful degradation on failures.
+    pub async fn hybrid_recall(
+        &self,
+        query: &str,
+        limit: usize,
+        session_id: Option<&str>,
+        grafeo_url: Option<&str>,
+        namespace: Option<&str>,
+    ) -> anyhow::Result<HybridRecallResult> {
+        let mut sources = RecallSources::default();
+        let mut all_entries = Vec::new();
+        let mut graph_entities = Vec::new();
+
+        // Parallel queries with graceful degradation
+        let sqlite_future = self.primary.recall(query, limit, session_id, None, None);
+        let honcho_future = self
+            .cognitive
+            .recall(query, limit / 2, session_id, None, None);
+        let graph_future = self.query_graph_if_available(grafeo_url, query, namespace, limit);
+
+        let (sqlite_result, honcho_result, graph_result) =
+            tokio::join!(sqlite_future, honcho_future, graph_future);
+
+        // SQLite (primary) - always required
+        match sqlite_result {
+            Ok(entries) => {
+                sources.sqlite_count = entries.len();
+                all_entries.extend(entries);
+            }
+            Err(e) => {
+                sources.errors.push(format!("sqlite: {}", e));
+                sources.degraded = true;
+            }
+        }
+
+        // Honcho (cognitive) - optional
+        match honcho_result {
+            Ok(entries) => {
+                sources.honcho_count = entries.len();
+                for entry in entries {
+                    if !all_entries.iter().any(|e| e.key == entry.key) {
+                        all_entries.push(entry);
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::debug!("honcho recall skipped: {}", e);
+            }
+        }
+
+        // Graph (optional)
+        match graph_result {
+            Ok(entities) => {
+                sources.graph_count = entities.len();
+                graph_entities = entities;
+            }
+            Err(e) => {
+                tracing::debug!("graph recall skipped: {}", e);
+            }
+        }
+
+        // Sort by importance/relevance and limit
+        all_entries.sort_by(|a, b| {
+            b.importance
+                .partial_cmp(&a.importance)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        all_entries.truncate(limit);
+
+        Ok(HybridRecallResult {
+            entries: all_entries,
+            graph_entities,
+            sources,
+        })
+    }
+
+    async fn query_graph_if_available(
+        &self,
+        grafeo_url: Option<&str>,
+        query: &str,
+        namespace: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<GraphEntity>> {
+        let url = match grafeo_url {
+            Some(u) => u,
+            None => return Ok(Vec::new()),
+        };
+
+        let ns = namespace.unwrap_or("default");
+
+        // Simple keyword extraction for graph query
+        let keywords: Vec<&str> = query
+            .split_whitespace()
+            .filter(|w| w.len() > 3)
+            .take(5)
+            .collect();
+
+        if keywords.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Build Cypher query to find entities matching keywords
+        let keyword_pattern = keywords.join("|");
+        let cypher = format!(
+            "MATCH (n:Entity) WHERE n.namespace = '{}' AND n.name =~ '(?i).*({}).*' \
+             RETURN n.id, n.name, n.type, n.properties LIMIT {}",
+            ns, keyword_pattern, limit
+        );
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()?;
+
+        let response = client
+            .post(format!("{}/cypher", url.trim_end_matches('/')))
+            .json(&serde_json::json!({ "query": cypher }))
+            .send()
+            .await?;
+
+        if !response.status().is_success() {
+            return Err(anyhow::anyhow!("Grafeo returned {}", response.status()));
+        }
+
+        let result: serde_json::Value = response.json().await?;
+
+        let entities = result
+            .get("results")
+            .and_then(|r| r.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|row| {
+                        Some(GraphEntity {
+                            id: row.get("n.id")?.as_str()?.to_string(),
+                            name: row.get("n.name")?.as_str()?.to_string(),
+                            entity_type: row.get("n.type")?.as_str()?.to_string(),
+                            properties: row
+                                .get("n.properties")
+                                .and_then(|p| serde_json::from_value(p.clone()).ok())
+                                .unwrap_or_default(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(entities)
     }
 }
 

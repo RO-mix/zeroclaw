@@ -349,13 +349,14 @@ async fn handle_observations(
     );
 
     // Parse level filter if provided
-    let level_filter: Option<ObservationLevel> = level.and_then(|l| match l.to_lowercase().as_str() {
-        "explicit" => Some(ObservationLevel::Explicit),
-        "deductive" => Some(ObservationLevel::Deductive),
-        "inductive" => Some(ObservationLevel::Inductive),
-        "contradiction" => Some(ObservationLevel::Contradiction),
-        _ => None,
-    });
+    let level_filter: Option<ObservationLevel> =
+        level.and_then(|l| match l.to_lowercase().as_str() {
+            "explicit" => Some(ObservationLevel::Explicit),
+            "deductive" => Some(ObservationLevel::Deductive),
+            "inductive" => Some(ObservationLevel::Inductive),
+            "contradiction" => Some(ObservationLevel::Contradiction),
+            _ => None,
+        });
 
     // TODO: Wire to actual ObservationStore once implemented
     // For now, print a placeholder message
