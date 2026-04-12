@@ -481,34 +481,46 @@ curl -X POST http://localhost:7474/query \
 
 ### Обзор
 
-10-фазный бенчмарк, тестирующий полный Graph-RAG pipeline: от ingestion документа до multi-turn диалогов с LLM-as-a-Judge оценкой. Объединяет unit-тесты, integration-тесты, micro-бенчмарки алгоритмов и Prometheus-метрики.
+Бенчмарк на **10 фаз по умолчанию** (опционально **фаза 11** — Path_B через WebSocket gateway), тестирующий полный Graph-RAG pipeline: от ingestion документа до multi-turn диалогов с LLM-as-a-Judge оценкой. Объединяет unit-тесты, integration-тесты, micro-бенчмарки алгоритмов и Prometheus-метрики.
+
+| Тег | Что измеряем | Типичный endpoint |
+|-----|----------------|-------------------|
+| **Path_A_ingestion** | Прямой HTTP к Ingestion Service | `POST http://localhost:8888/v1/query` |
+| **Path_B_gateway_ws** | Агент через gateway WebSocket | `ws://localhost:42617/ws/chat` (+ `project_knowledge` при сотрудничестве LLM) |
+
+**ZeroClaw (daemon) — метрики и gateway:** Prometheus для ZeroClaw снимается с **`http://localhost:42617/metrics`** по умолчанию — это **тот же** HTTP listener, что REST/WebSocket API (`GET /health` на том же базовом URL). Порт задаётся **`ZEROCLAW_GATEWAY_PORT`** / секция **`[gateway]`** в конфиге; значения вроде **8080** или **3000** относятся только к явно переопределённому порту или к другому сервису. Метрики Ingestion остаются отдельно: **`http://localhost:8888/v1/metrics`**.
 
 ### Компоненты
 
 | Файл | Назначение |
 |------|-----------|
-| `tests/pilot/sota_benchmark_full.py` | Master orchestrator (10 фаз) |
-| `tests/pilot/benchmark_graphrag.py` | 8 Graph-RAG запросов L1-L4 |
+| `tests/pilot/sota_benchmark_full.py` | Master orchestrator (фазы 1–10; **11** = Path_B WS, `pip install websockets`) |
+| `tests/pilot/gateway_ws_benchmark.py` | Path_B: два хода по `/ws/chat`, эвристики tool/memory |
+| `tests/pilot/benchmark_graphrag.py` | 12 Graph-RAG запросов L1–L5 (`tests/pilot/ingestion_benchmark_http.py` — URL/ключи) |
+| `tests/pilot/ingestion_benchmark_http.py` | Общие HTTP-хелперы и `configure_bench_logging` для раннеров |
 | `tests/pilot/multi_turn_judge.py` | 5 multi-turn диалогов + LLM-as-a-Judge |
 | `tests/pilot/prometheus_collector.py` | Prometheus scrape + delta |
 | `tests/pilot/ingest_benchmark_doc.py` | Ingestion документа в Qdrant + Grafeo |
 | `tests/pilot/test_integration_graphrag.py` | 6 Python integration тестов (real services) |
 | `tests/e2e/graph_rag_benchmarks.rs` | 6 Rust E2E тестов |
 
-### 10 фаз
+### Фазы (1–10 по умолчанию, 11 опционально)
 
 | Фаза | Название | Что делает |
 |------|---------|-----------|
-| 1 | Service Health | Проверка 7 backend-сервисов (Qdrant, Grafeo, Honcho, Embedding, Ingestion, Gateway, Redis) |
+| 1 | Service Health | Проверка 6 backend-сервисов (Qdrant, Grafeo, Embedding, Ingestion, Gateway, Redis); Honcho только при `SOTA_CHECK_HONCHO=1` (не входит в типичный compose) |
 | 2 | Ingest | Ingestion `sota-hybrid-memory.md`: chunking, entity extraction, embedding, upsert в Qdrant + Grafeo |
 | 3 | Prometheus Baseline | Scrape `/metrics` до бенчмарка |
-| 4 | Graph-RAG Queries | 8 запросов разной сложности (L1-L4) через `/v1/query` |
+| 4 | Graph-RAG Queries | 12 запросов (L1–L5) через `/v1/query` (**Path_A**); в отчёте JSON — `pipeline_steps`, `decompose_tier` |
 | 5 | Multi-Turn Judge | 5 сценариев multi-turn диалогов с scoring |
 | 6 | Ablation | Сравнение full pipeline vs vector-only |
 | 7 | Prometheus Post | Scrape `/metrics` после бенчмарка, вычисление дельт |
 | 8 | Ingestion Metrics | Сбор `/v1/metrics` из Ingestion Service |
-| 9 | Algo Micro-Benchmarks | QueryDecomposer (20 запросов), Grafeo algos (PageRank, Louvain, CC, BFS), AgREE loop (10 cases), Qdrant search modes |
+| 9 | Algo Micro-Benchmarks | Декомпозер: **20× `POST /v1/decompose`** (или in-process при `SOTA_DECOMPOSE_INPROC=1`); Grafeo Cypher, AgREE in-process, Qdrant modes |
 | 10 | Report | Unified JSON + console отчёт |
+| 11 | Gateway WS (Path_B) | Два сообщения по WebSocket `/ws/chat`; отчёт `gateway_ws_results.path_tag` = `Path_B_gateway_ws` |
+
+**Фаза 11 — Path_B, метрики и CI:** перед и после WebSocket-сессии снимаются **ZeroClaw** `GET …/metrics` (Prometheus text) и **Ingestion** `GET …/v1/metrics` (JSON) через `tests/pilot/prometheus_collector.py`; в `details` фазы попадают `gateway_health`, `gateway_metrics`, блок `metrics` с `baseline` и `after_session` (дельты счётчиков). Переменные окружения: `ZEROCLAW_PATH_B_SCRAPE_METRICS` (по умолчанию вкл.), `ZEROCLAW_PATH_B_METRICS_TIMEOUT`, `INGESTION_METRICS_URL` или `INGESTION_BASE_URL`; строгий CI: `ZEROCLAW_PATH_B_FAIL_WITHOUT_HEALTH=1`, `ZEROCLAW_PATH_B_FAIL_WITHOUT_INGESTION_METRICS=1`. Отдельный запуск с JSON: `python tests/pilot/gateway_ws_benchmark.py --json-out path_b_report.json`.
 
 ### Метрики
 
@@ -609,8 +621,11 @@ Timer/counter instrumentation добавлена в:
 # Full benchmark (все 10 фаз)
 python tests/pilot/sota_benchmark_full.py --output benchmarks/sota-full.json
 
+# С предварительным smoke (B10) и пост-диагностикой
+python tests/pilot/sota_benchmark_full.py --smoke --diagnostic-output benchmarks/diagnostic.json --output benchmarks/sota-full.json
+
 # Только определённые фазы
-python tests/pilot/sota_benchmark_full.py --phases 1,4,9 --output benchmarks/sota-quick.json
+python tests/pilot/sota_benchmark_full.py --phases 1,4,9,11 --output benchmarks/sota-quick.json
 
 # С LLM-as-a-Judge scoring (требует Gateway)
 python tests/pilot/sota_benchmark_full.py --llm-judge --output benchmarks/sota-judge.json
@@ -633,6 +648,19 @@ python -m pytest tests/pilot/test_integration_graphrag.py -v
 # Unit тесты (без Docker)
 python -m pytest tests/pilot/ -m "not integration" -q
 ```
+
+### Переменные окружения и логи (ingestion, sota-hybrid)
+
+| Переменная / флаг | Назначение |
+|-------------------|------------|
+| `INGESTION_URL` | Базовый URL ingestion (по умолчанию `http://localhost:8888`). |
+| `INGEST_API_KEY` | Ключ `X-API-Key` (как в `config.yaml` / `.env`). |
+| `SOTA_DECOMPOSE_INPROC=1` | Phase 9: микробенчмарк декомпозитора без HTTP — in-process `QueryDecomposer`. |
+| `SOTA_BENCH_LOG_LEVEL` | `DEBUG` / `INFO` / `WARNING` / `ERROR` — уровень логов раннеров. |
+| `--quiet` / `--verbose` / `--log-file` | У `sota_benchmark_full.py`, `benchmark_graphrag.py`, `diagnostic_bench.py`: меньше шума `httpx` или вывод в файл. |
+| `benchmark_graphrag.py --cross-check-decompose` | После каждого `/v1/query` — сверка tier и числа sub-questions с отдельным `POST /v1/decompose`. |
+
+Логи контейнера ingestion (поиск по корпусу / пайплайну): `docker compose … logs -f` и фильтр по подстрокам `sota_benchmark`, `pipeline`, `ingestion_api`. Для осмысленных ответов Graph-RAG по архитектуре нужен **ingest** `docs/architecture/sota-hybrid-memory.md` (Phase 2) — иначе пустые passages не следует путать с «тихими» логами.
 
 ### Формат отчёта
 
@@ -675,6 +703,50 @@ python -m pytest tests/pilot/ -m "not integration" -q
 
 ---
 
+## B10: Smoke + Algorithm Diagnostic (System A)
+
+**ID:** `sota-smoke-diagnostic`  
+**Периодичность:** Перед каждым PR/деплоем; после изменений в `query_intent`, `query_decomposer`, `agree_loop`, `/v1/query`  
+**Полный план:** [`docs/benchmarks/SOTA-DIAGNOSTIC-BENCHMARK-PLAN.md`](./SOTA-DIAGNOSTIC-BENCHMARK-PLAN.md) (реестр алгоритмов System A/B, сценарии I/P/J, известные баги)
+
+### Phase S — Smoke (~30 s)
+
+| Тест | Проверка |
+|------|----------|
+| S1 | Qdrant, Grafeo, Ingestion, Redis (6380), Embedding Hub (7777), **ZeroClaw Gateway** `GET /health` (база **`http://localhost:42617`** по умолчанию, см. `ZEROCLAW_BASE_URL` / `ZEROCLAW_GATEWAY_PORT`) |
+| S2 | `POST /v1/query` с `X-API-Key`, поля `sub_questions`, `agree`, `total_ms` |
+| S3 | `POST /v1/decompose`, tier, keywords (запрос с токенами ≥3 символов) |
+| S4 | Grafeo: MERGE → READ → DELETE |
+| S5 | `GET /collections` (Qdrant) |
+| S6 | `GET /v1/metrics` (latencies / counters) |
+
+### Phase D — Per-algorithm diagnostics
+
+| Фаза | Что меряем |
+|------|------------|
+| D1 | `QueryIntentClassifier`: 20 кейсов, допустимые альтернативы для эвристики; фиксация BUG#13 (EXPLORATORY confidence=1.0) |
+| D2 | `QueryDecomposer` in-process: tier, subs, `is_complex`, sweep длины vs `COMPLEXITY_THRESHOLD` |
+| D2_API | Те же ожидания, что в API-тестах: **`POST /v1/decompose`** по `DECOMPOSE_CASES` (нужен запущенный ingestion) |
+| D4 | Grafeo: BFS 1–3 hop, MatchAll, CountEdges, KeywordFilter (без `CALL algo.*`) |
+| D5 | `AgREELoop`: 12 сценариев + autopass при `<min_nodes_for_eval`, substring FP, permissive coverage |
+| D6 | E2E `POST /v1/query`: расширенный набор L1–L5, проверка порядка `pipeline_log`, seeds, entity recall |
+
+### Команды
+
+```powershell
+cd tests/pilot
+$env:INGEST_API_KEY = "textnet-secret-key"
+python smoke_tests.py
+python diagnostic_bench.py --output ../../zeroclaw_data/benchmarks/diagnostic-full.json
+python diagnostic_bench.py --phases D1,D2,D4,D5 --output ../../zeroclaw_data/benchmarks/diagnostic-fast.json
+python diagnostic_bench.py --phases D6 --output ../../zeroclaw_data/benchmarks/diagnostic-e2e.json
+python diagnostic_bench.py --phases D2_API --quiet --output ../../zeroclaw_data/benchmarks/diagnostic-decompose-api.json
+```
+
+Оркестратор B9 может вызывать smoke перед фазами 1–10: `python sota_benchmark_full.py --smoke` (см. help скрипта).
+
+---
+
 ## Версионирование
 
 | Версия | Дата | Изменения |
@@ -683,3 +755,6 @@ python -m pytest tests/pilot/ -m "not integration" -q
 | 1.1.0 | TBD | Add reranker benchmarks |
 | 1.2.0 | TBD | Add cognitive/graph stage benchmarks |
 | 2.0.0 | 2026-04-12 | B9: SOTA Graph-RAG Integration Benchmark (10-phase orchestrator, multi-turn judge, Prometheus metrics, algorithm micro-benchmarks) |
+| 2.1.0 | 2026-04-12 | B10: Smoke tests + Phase D algorithm diagnostics; `SOTA-DIAGNOSTIC-BENCHMARK-PLAN.md` |
+| 2.1.1 | 2026-04-12 | B9/B10: явный дефолт порта ZeroClaw **42617** для `/health` и `/metrics`; синхронизация с `SOTA-DIAGNOSTIC-BENCHMARK-PLAN.md` v1.1 |
+| 2.1.2 | 2026-04-12 | Фаза 11 Path_B: `gateway_ws_benchmark` — `/health`, scrape gateway + ingestion metrics, JSON `--json-out`, env для CI |

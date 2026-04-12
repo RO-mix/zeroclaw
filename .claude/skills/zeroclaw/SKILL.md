@@ -256,6 +256,13 @@ Here are multi-step sequences you're likely to need:
 - **Idempotency:** Optional `X-Idempotency-Key` header on `/webhook` (300s TTL)
 - **Config location:** `~/.zeroclaw/config.toml`
 
+## SOTA Graph-RAG paths (ingestion vs gateway)
+
+- **Path A:** direct Ingestion `POST /v1/query` (default stack port **8888**).
+- **Path B:** gateway WebSocket `/ws/chat` (default **42617**) — the agent may call `project_knowledge` → Ingestion `/v1/query` with `X-Request-ID` for log correlation.
+
+Docs: `docs/architecture/sota-query-paths.md`, `docs/benchmarks/BENCHMARKS.md`, `docs/ops/INGESTION_LOG_CORRELATION.md`. Pilot Path_B: `tests/pilot/gateway_ws_benchmark.py`.
+
 ## Reference Files
 
 For the complete API specification with every endpoint, field, and edge case, read `references/rest-api.md`.

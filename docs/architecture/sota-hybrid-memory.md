@@ -192,6 +192,8 @@ The project-centric memory system provides batch document processing for buildin
 | Dependency | **Independent** (always works) | Optional (can be offline) |
 | Latency | Low (direct calls) | High (async queue) |
 
+**CLI vs gateway, и Grafeo URL:** интерактивный `zeroclaw` и WebSocket-сессии на gateway используют один и тот же слой интеграционных хуков, когда `[hooks] enabled = true` (Honcho, graph hooks и т.д.), так что поведение не должно расходиться только из‑за «CLI vs WS». Для Grafeo: в Docker ingestion часто ходит на `http://grafeo:7474`, а процесс **zeroclaw на хосте** должен указывать опубликованный адрес (например `http://127.0.0.1:7474`) в `[memory.grafeo].url` — внутренние DNS-имена compose с хоста не резолвятся.
+
 ### 6.3 Bidirectional Linking
 
 Qdrant chunks and Grafeo entities are linked bidirectionally:
@@ -352,3 +354,8 @@ Dima (Person) --LIVES_IN--> Saint Petersburg (Location)
 **Status:** Modules ready, integration pending  
 **Priority:** High  
 **Description:** Integrate `graph_builder.py` into main ingestion pipeline with tiered entity extraction.
+
+## See also
+
+- [SOTA query paths (Path A vs Path B, AgREE inside `/v1/query`)](./sota-query-paths.md)
+- [Ingestion log correlation (`X-Request-ID`)](../ops/INGESTION_LOG_CORRELATION.md)
