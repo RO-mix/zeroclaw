@@ -5230,7 +5230,6 @@ pub struct MemoryConfig {
     // Date: 2026-04-11
     // What: Enable multi-stage retrieval pipeline with cognitive/graph stages
     // Revert: Remove these two fields and their defaults
-
     /// Enable retrieval pipeline for memory recall (experimental).
     /// When true, uses RetrievalPipeline with configured stages.
     /// When false (default), uses direct memory.recall() for backward compatibility.
@@ -10093,8 +10092,16 @@ impl Config {
                 .and_then(|s| s.parse().ok())
                 .unwrap_or_default()
         });
+        // `api_key` is a legitimate top-level key but is often omitted from
+        // `Config::default()` TOML serialization (`#[secret]` / skip rules),
+        // which produced false-positive "unknown key" warnings.
+        const KNOWN_TOP_LEVEL_FALSE_POSITIVES: &[&str] = &["api_key"];
+
         raw.keys()
             .filter(|key| {
+                if KNOWN_TOP_LEVEL_FALSE_POSITIVES.contains(&key.as_str()) {
+                    return false;
+                }
                 if defaults.contains_key(key.as_str()) {
                     return false;
                 }
@@ -11091,6 +11098,27 @@ impl Config {
         // Require pairing: ZEROCLAW_REQUIRE_PAIRING
         if let Ok(val) = std::env::var("ZEROCLAW_REQUIRE_PAIRING") {
             self.gateway.require_pairing = val == "1" || val.eq_ignore_ascii_case("true");
+        }
+
+        // Inference Hub (REST) for memory embeddings when ZeroClaw runs in Docker and the hub is on the host.
+        // Example: ZEROCLAW_EMBEDDING_HTTP_BASE=http://host.docker.internal:7777/v1
+        // Rewrites [memory].embedding_provider and any [[embedding_routes]] whose provider still points at loopback.
+        if let Ok(base) = std::env::var("ZEROCLAW_EMBEDDING_HTTP_BASE") {
+            let base = base.trim().trim_end_matches('/');
+            if !base.is_empty() {
+                let provider = if base.starts_with("custom:") {
+                    base.to_string()
+                } else {
+                    format!("custom:{base}")
+                };
+                self.memory.embedding_provider = provider.clone();
+                for route in &mut self.embedding_routes {
+                    let p = route.provider.trim();
+                    if p.contains("localhost") || p.contains("127.0.0.1") {
+                        route.provider = provider.clone();
+                    }
+                }
+            }
         }
 
         // Temperature: ZEROCLAW_TEMPERATURE

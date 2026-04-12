@@ -24,6 +24,10 @@ services:
       ZEROCLAW_HEARTBEAT_ENABLED: "true"
       ZEROCLAW_HEARTBEAT_INTERVAL_MINUTES: "1"
       RUST_LOG: info
+      # Rust memory uses OpenAI-style HTTP to Inference Hub; config.toml often says localhost:7777 — remap to Windows host.
+      ZEROCLAW_EMBEDDING_HTTP_BASE: http://host.docker.internal:7777/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       # Project data root: host .zeroclaw → container /zeroclaw-data (config: .zeroclaw/workspace/config.toml)
       - ./.zeroclaw:/zeroclaw-data
@@ -108,13 +112,16 @@ services:
     container_name: zeroclaw-ingestion-api
     restart: always
     command: ["python", "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8888"]
+    # Do not pass host .env EMBEDDING_HUB_URL=127.0.0.1 into the container — gRPC must reach the hub on the host.
     environment:
       - REDIS_URL=redis://redis:6379/0
-      - EMBEDDING_HUB_URL=${EMBEDDING_HUB_URL:-host.docker.internal:50051}
+      - EMBEDDING_HUB_URL=host.docker.internal:50051
       - QDRANT_URL=http://qdrant_zero:6333
       - GRAFEO_URL=http://grafeo:7474
       - INGEST_PORT=8888
       - INGEST_GRPC_PORT=50052
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./ingestion_data:/app/data
     ports:
@@ -142,9 +149,11 @@ services:
     command: ["celery", "-A", "tasks", "worker", "--loglevel=info", "--concurrency=2"]
     environment:
       - REDIS_URL=redis://redis:6379/0
-      - EMBEDDING_HUB_URL=${EMBEDDING_HUB_URL:-host.docker.internal:50051}
+      - EMBEDDING_HUB_URL=host.docker.internal:50051
       - QDRANT_URL=http://qdrant_zero:6333
       - GRAFEO_URL=http://grafeo:7474
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./ingestion_data:/app/data
     networks:
