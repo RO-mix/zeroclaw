@@ -43,7 +43,9 @@ from gateway_ws_benchmark import (
 
 ANCHOR_SHORT = "UXANCHOR_7f3a"
 ANCHOR_LONG = "UXANCHOR_LONG_9c21"
-MEMORY_TOOL_NAMES = frozenset({"memory", "project_knowledge", "honcho_retrieve"})
+MEMORY_TOOL_NAMES = frozenset(
+    {"memory", "memory_store", "memory_recall", "project_knowledge", "honcho_retrieve"}
+)
 
 
 def _env_skip() -> bool:
@@ -120,22 +122,25 @@ async def ws_multi_turn(
 async def get_api_memory(
     *,
     query: Optional[str],
-    token: str,
+    token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """GET /api/memory with Bearer token."""
+    """GET /api/memory. Bearer used only if token is non-empty (when require_pairing=false, omit it)."""
     if httpx is None:
         return {"ok": False, "skipped": True, "reason": "httpx not installed"}
 
     base = _http_base().rstrip("/")
     url = f"{base}/api/memory"
-    headers = {"Authorization": f"Bearer {token}"}
+    headers: Dict[str, str] = {}
+    tok = (token or "").strip()
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
     params: Dict[str, str] = {}
     if query:
         params["query"] = query
 
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
-            r = await client.get(url, headers=headers, params=params or None)
+            r = await client.get(url, headers=headers or None, params=params or None)
     except Exception as e:
         return {"ok": False, "error": str(e), "url": url}
 
@@ -151,13 +156,16 @@ async def get_api_memory(
         if isinstance(raw_entries, list):
             entries = raw_entries[:3]
 
-    return {
+    out: Dict[str, Any] = {
         "ok": 200 <= r.status_code < 300,
         "status_code": r.status_code,
         "url": url,
         "entry_count": len(body.get("entries", [])) if isinstance(body, dict) else 0,
         "entries_preview": entries,
     }
+    if r.status_code >= 400:
+        out["response_preview"] = (r.text or "")[:800]
+    return out
 
 
 def _short_term_turns(anchor: str = ANCHOR_SHORT) -> List[str]:
@@ -237,13 +245,9 @@ async def run_long_term(
     a_in_text_a, mem_a = _evaluate_anchor(anchor=anchor, per_turn=phase_a["per_turn"])
     a_in_text_b, mem_b = _evaluate_anchor(anchor=anchor, per_turn=phase_b["per_turn"])
 
-    token = os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip()
-    api_memory: Optional[Dict[str, Any]] = None
+    token = os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip() or None
     q = memory_query if memory_query is not None else anchor
-    if token:
-        api_memory = await get_api_memory(query=q, token=token)
-    else:
-        api_memory = {"ok": False, "skipped": True, "reason": "ZEROCLAW_GATEWAY_TOKEN not set"}
+    api_memory = await get_api_memory(query=q, token=token)
 
     return {
         "scenario": "long_term",
@@ -349,13 +353,11 @@ async def _async_main(args: argparse.Namespace) -> int:
     if args.scenario == "metrics_only":
         inner_report = await run_metrics_only()
         payload = inner_report
-        if args.memory_query and os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip():
+        if args.memory_query:
+            tok = os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip() or None
             payload = {
                 **inner_report,
-                "api_memory": await get_api_memory(
-                    query=args.memory_query,
-                    token=os.environ["ZEROCLAW_GATEWAY_TOKEN"].strip(),
-                ),
+                "api_memory": await get_api_memory(query=args.memory_query, token=tok),
             }
     elif args.scenario == "short_term":
 
@@ -387,10 +389,9 @@ async def _async_main(args: argparse.Namespace) -> int:
         return 2
 
     if args.memory_query and args.scenario == "short_term":
-        tok = os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip()
-        if tok:
-            extra = await get_api_memory(query=args.memory_query, token=tok)
-            payload = {**payload, "api_memory": extra}
+        tok = os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip() or None
+        extra = await get_api_memory(query=args.memory_query, token=tok)
+        payload = {**payload, "api_memory": extra}
 
     text = json.dumps(payload, indent=2, default=str)
     if args.json_out:
