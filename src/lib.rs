@@ -52,6 +52,7 @@ pub(crate) mod doctor;
 pub mod dreaming;
 pub mod gateway;
 pub mod graph;
+pub mod graph_dream_cli;
 pub mod hands;
 pub(crate) mod hardware;
 pub(crate) mod health;
