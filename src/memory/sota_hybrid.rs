@@ -1,14 +1,20 @@
-/// Multiplexed memory backend: SQLite (episodic + FTS5 + vector) as primary layer,
-/// HonchoMemory (cognitive) as secondary layer written asynchronously.
+/// Multiplexed memory backend: 4-layer "Tri-Brain + Graph" architecture.
 ///
-/// Used when `backend = "hybrid"` and `[memory.honcho] enabled = true`.
-/// If Honcho is disabled the factory returns plain SqliteMemory for backward compat.
+/// Used when `backend = "hybrid"`.
+/// - SQLite: Always enabled (primary storage + FTS5 + local vectors)
+/// - Qdrant: Enabled when `[memory.qdrant].url` is configured
+/// - Grafeo: Enabled when `[memory.grafeo].enabled = true`
+/// - Honcho: Enabled when `[memory.honcho].enabled = true`
 ///
 /// Includes `hybrid_recall` for graph-first retrieval strategy.
-use crate::config::schema::HonchoConfig;
+use crate::config::schema::{GrafeoConfig, HonchoConfig, QdrantConfig};
+use crate::memory::embeddings::EmbeddingProvider;
+use crate::memory::grafeo::GrafeoMemory;
 use crate::memory::honcho::HonchoMemory;
+use crate::memory::qdrant::QdrantMemory;
 use crate::memory::sqlite::SqliteMemory;
 use crate::memory::traits::{ExportFilter, Memory, MemoryCategory, MemoryEntry, ProceduralMessage};
+use crate::observability::{log_memory_op, log_retrieval};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -16,14 +22,23 @@ use std::sync::Arc;
 
 pub struct MultiplexMemory {
     primary: Arc<SqliteMemory>,
-    cognitive: Arc<HonchoMemory>,
+    vector: Option<Arc<QdrantMemory>>,
+    graph: Option<Arc<GrafeoMemory>>,
+    cognitive: Option<Arc<HonchoMemory>>,
 }
 
 impl MultiplexMemory {
-    pub fn new(primary: SqliteMemory, cognitive: HonchoMemory) -> Self {
+    pub fn new(
+        primary: SqliteMemory,
+        vector: Option<QdrantMemory>,
+        graph: Option<GrafeoMemory>,
+        cognitive: Option<HonchoMemory>,
+    ) -> Self {
         Self {
             primary: Arc::new(primary),
-            cognitive: Arc::new(cognitive),
+            vector: vector.map(Arc::new),
+            graph: graph.map(Arc::new),
+            cognitive: cognitive.map(Arc::new),
         }
     }
 }
@@ -41,35 +56,85 @@ impl Memory for MultiplexMemory {
         category: MemoryCategory,
         session_id: Option<&str>,
     ) -> anyhow::Result<()> {
-        let cognitive = self.cognitive.clone();
-        let key_owned = key.to_string();
-        let content_owned = content.to_string();
-        let category_clone = category.clone();
-        let session_owned = session_id.map(str::to_string);
+        let t0 = std::time::Instant::now();
 
-        tokio::spawn(async move {
-            if let Err(e) = cognitive
-                .store(
-                    &key_owned,
-                    &content_owned,
-                    category_clone,
-                    session_owned.as_deref(),
-                )
-                .await
-            {
-                tracing::warn!("honcho store skipped: {e}");
-            }
-        });
+        // Store to Qdrant (vector) asynchronously if enabled
+        if let Some(vector) = &self.vector {
+            let vector = vector.clone();
+            let key_owned = key.to_string();
+            let content_owned = content.to_string();
+            let category_clone = category.clone();
+            let session_owned = session_id.map(str::to_string);
 
-        self.primary.store(key, content, category, session_id).await
+            tokio::spawn(async move {
+                if let Err(e) = vector
+                    .store(
+                        &key_owned,
+                        &content_owned,
+                        category_clone,
+                        session_owned.as_deref(),
+                    )
+                    .await
+                {
+                    tracing::warn!("qdrant store skipped: {e}");
+                }
+            });
+        }
+
+        // Store to Grafeo (graph) asynchronously if enabled
+        if let Some(graph) = &self.graph {
+            let graph = graph.clone();
+            let key_owned = key.to_string();
+            let content_owned = content.to_string();
+            let category_clone = category.clone();
+            let session_owned = session_id.map(str::to_string);
+
+            tokio::spawn(async move {
+                if let Err(e) = graph
+                    .store(
+                        &key_owned,
+                        &content_owned,
+                        category_clone,
+                        session_owned.as_deref(),
+                    )
+                    .await
+                {
+                    tracing::warn!("grafeo store skipped: {e}");
+                }
+            });
+        }
+
+        // Store to Honcho (cognitive) asynchronously if enabled
+        if let Some(cognitive) = &self.cognitive {
+            let cognitive = cognitive.clone();
+            let key_owned = key.to_string();
+            let content_owned = content.to_string();
+            let category_clone = category.clone();
+            let session_owned = session_id.map(str::to_string);
+
+            tokio::spawn(async move {
+                if let Err(e) = cognitive
+                    .store(
+                        &key_owned,
+                        &content_owned,
+                        category_clone,
+                        session_owned.as_deref(),
+                    )
+                    .await
+                {
+                    tracing::warn!("honcho store skipped: {e}");
+                }
+            });
+        }
+
+        let result = self.primary.store(key, content, category, session_id).await;
+        log_memory_op("store", key, result.is_ok(), t0.elapsed().as_millis() as u64);
+        result
     }
 
-    // SOTA-MEMORY CHANGE: Fixed recall to query both SQLite and Honcho
+    // SOTA-MEMORY: Query SQLite + Qdrant + Honcho in parallel, merge with RRF-like fusion
     // Branch: feature/sota-memory
     // Date: 2026-04-11
-    // What: Query both primary (SQLite) and cognitive (Honcho) in parallel, merge results
-    // Why: Previously Honcho was WRITE-ONLY — data went in but never came back
-    // Revert: Remove tokio::join!, just call self.primary.recall()
     async fn recall(
         &self,
         query: &str,
@@ -78,20 +143,77 @@ impl Memory for MultiplexMemory {
         since: Option<&str>,
         until: Option<&str>,
     ) -> anyhow::Result<Vec<MemoryEntry>> {
-        // Query both backends in parallel
-        let (primary_result, cognitive_result) = tokio::join!(
-            self.primary.recall(query, limit, session_id, since, until),
-            self.cognitive.recall(query, limit, session_id, since, until)
-        );
+        let t0 = std::time::Instant::now();
+
+        // Query all backends in parallel
+        let primary_future = self.primary.recall(query, limit, session_id, since, until);
+
+        let vector_future = async {
+            if let Some(vector) = &self.vector {
+                vector.recall(query, limit, session_id, since, until).await
+            } else {
+                Ok(Vec::new())
+            }
+        };
+
+        let graph_future = async {
+            if let Some(graph) = &self.graph {
+                graph.recall(query, limit / 2, session_id, since, until).await
+            } else {
+                Ok(Vec::new())
+            }
+        };
+
+        let cognitive_future = async {
+            if let Some(cognitive) = &self.cognitive {
+                cognitive.recall(query, limit, session_id, since, until).await
+            } else {
+                Ok(Vec::new())
+            }
+        };
+
+        let (primary_result, vector_result, graph_result, cognitive_result) =
+            tokio::join!(primary_future, vector_future, graph_future, cognitive_future);
 
         // Primary (SQLite) is required
         let mut results = primary_result?;
+
+        // Vector (Qdrant) is optional — graceful degradation
+        match vector_result {
+            Ok(vector_entries) => {
+                for entry in vector_entries {
+                    if let Some(existing) = results.iter_mut().find(|e| e.key == entry.key) {
+                        if entry.score.unwrap_or(0.0) > existing.score.unwrap_or(0.0) {
+                            *existing = entry;
+                        }
+                    } else {
+                        results.push(entry);
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!("Qdrant recall failed (degraded mode): {e}");
+            }
+        }
+
+        // Graph (Grafeo) is optional — graceful degradation
+        match graph_result {
+            Ok(graph_entries) => {
+                for entry in graph_entries {
+                    if !results.iter().any(|e| e.key == entry.key) {
+                        results.push(entry);
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!("Grafeo recall failed (degraded mode): {e}");
+            }
+        }
 
         // Cognitive (Honcho) is optional — graceful degradation
         match cognitive_result {
             Ok(cognitive_entries) => {
                 for entry in cognitive_entries {
-                    // Dedupe by key, prefer higher score
                     if let Some(existing) = results.iter_mut().find(|e| e.key == entry.key) {
                         if entry.score.unwrap_or(0.0) > existing.score.unwrap_or(0.0) {
                             *existing = entry;
@@ -106,6 +228,10 @@ impl Memory for MultiplexMemory {
             }
         }
 
+        // Deduplicate by content (keep highest-scored entry for each unique content)
+        let mut seen_content = std::collections::HashSet::new();
+        results.retain(|e| seen_content.insert(e.content.clone()));
+
         // Re-sort by score descending, truncate to limit
         results.sort_by(|a, b| {
             b.score
@@ -114,6 +240,7 @@ impl Memory for MultiplexMemory {
         });
         results.truncate(limit);
 
+        log_retrieval(query, results.len(), t0.elapsed().as_millis() as u64);
         Ok(results)
     }
 
@@ -130,6 +257,33 @@ impl Memory for MultiplexMemory {
     }
 
     async fn forget(&self, key: &str) -> anyhow::Result<bool> {
+        if let Some(vector) = &self.vector {
+            let vector = vector.clone();
+            let key_owned = key.to_string();
+            tokio::spawn(async move {
+                if let Err(e) = vector.forget(&key_owned).await {
+                    tracing::debug!("qdrant forget skipped for {key_owned}: {e}");
+                }
+            });
+        }
+        if let Some(graph) = &self.graph {
+            let graph = graph.clone();
+            let key_owned = key.to_string();
+            tokio::spawn(async move {
+                if let Err(e) = graph.forget(&key_owned).await {
+                    tracing::debug!("grafeo forget skipped for {key_owned}: {e}");
+                }
+            });
+        }
+        if let Some(cognitive) = &self.cognitive {
+            let cognitive = cognitive.clone();
+            let key_owned = key.to_string();
+            tokio::spawn(async move {
+                if let Err(e) = cognitive.forget(&key_owned).await {
+                    tracing::debug!("honcho forget skipped for {key_owned}: {e}");
+                }
+            });
+        }
         self.primary.forget(key).await
     }
 
@@ -154,18 +308,53 @@ impl Memory for MultiplexMemory {
         messages: &[ProceduralMessage],
         session_id: Option<&str>,
     ) -> anyhow::Result<()> {
-        let cognitive = self.cognitive.clone();
-        let messages_owned = messages.to_vec();
-        let session_owned = session_id.map(str::to_string);
+        // Store to Qdrant asynchronously if enabled
+        if let Some(vector) = &self.vector {
+            let vector = vector.clone();
+            let messages_owned = messages.to_vec();
+            let session_owned = session_id.map(str::to_string);
 
-        tokio::spawn(async move {
-            if let Err(e) = cognitive
-                .store_procedural(&messages_owned, session_owned.as_deref())
-                .await
-            {
-                tracing::warn!("honcho store_procedural skipped: {e}");
-            }
-        });
+            tokio::spawn(async move {
+                if let Err(e) = vector
+                    .store_procedural(&messages_owned, session_owned.as_deref())
+                    .await
+                {
+                    tracing::warn!("qdrant store_procedural skipped: {e}");
+                }
+            });
+        }
+
+        // Store to Grafeo asynchronously if enabled
+        if let Some(graph) = &self.graph {
+            let graph = graph.clone();
+            let messages_owned = messages.to_vec();
+            let session_owned = session_id.map(str::to_string);
+
+            tokio::spawn(async move {
+                if let Err(e) = graph
+                    .store_procedural(&messages_owned, session_owned.as_deref())
+                    .await
+                {
+                    tracing::warn!("grafeo store_procedural skipped: {e}");
+                }
+            });
+        }
+
+        // Store to Honcho asynchronously if enabled
+        if let Some(cognitive) = &self.cognitive {
+            let cognitive = cognitive.clone();
+            let messages_owned = messages.to_vec();
+            let session_owned = session_id.map(str::to_string);
+
+            tokio::spawn(async move {
+                if let Err(e) = cognitive
+                    .store_procedural(&messages_owned, session_owned.as_deref())
+                    .await
+                {
+                    tracing::warn!("honcho store_procedural skipped: {e}");
+                }
+            });
+        }
 
         self.primary.store_procedural(messages, session_id).await
     }
@@ -183,29 +372,62 @@ impl Memory for MultiplexMemory {
         namespace: Option<&str>,
         importance: Option<f64>,
     ) -> anyhow::Result<()> {
-        let cognitive = self.cognitive.clone();
-        let key_owned = key.to_string();
-        let content_owned = content.to_string();
-        let category_clone = category.clone();
-        let session_owned = session_id.map(str::to_string);
+        let t0 = std::time::Instant::now();
+        // Store to Qdrant asynchronously if enabled
+        if let Some(vector) = &self.vector {
+            let vector = vector.clone();
+            let key_owned = key.to_string();
+            let content_owned = content.to_string();
+            let category_clone = category.clone();
+            let session_owned = session_id.map(str::to_string);
+            let namespace_owned = namespace.map(str::to_string);
+            let importance_clone = importance;
 
-        tokio::spawn(async move {
-            if let Err(e) = cognitive
-                .store(
-                    &key_owned,
-                    &content_owned,
-                    category_clone,
-                    session_owned.as_deref(),
-                )
-                .await
-            {
-                tracing::warn!("honcho store_with_metadata skipped: {e}");
-            }
-        });
+            tokio::spawn(async move {
+                if let Err(e) = vector
+                    .store_with_metadata(
+                        &key_owned,
+                        &content_owned,
+                        category_clone,
+                        session_owned.as_deref(),
+                        namespace_owned.as_deref(),
+                        importance_clone,
+                    )
+                    .await
+                {
+                    tracing::warn!("qdrant store_with_metadata skipped: {e}");
+                }
+            });
+        }
 
-        self.primary
+        // Store to Honcho asynchronously if enabled
+        if let Some(cognitive) = &self.cognitive {
+            let cognitive = cognitive.clone();
+            let key_owned = key.to_string();
+            let content_owned = content.to_string();
+            let category_clone = category.clone();
+            let session_owned = session_id.map(str::to_string);
+
+            tokio::spawn(async move {
+                if let Err(e) = cognitive
+                    .store(
+                        &key_owned,
+                        &content_owned,
+                        category_clone,
+                        session_owned.as_deref(),
+                    )
+                    .await
+                {
+                    tracing::warn!("honcho store_with_metadata skipped: {e}");
+                }
+            });
+        }
+
+        let result = self.primary
             .store_with_metadata(key, content, category, session_id, namespace, importance)
-            .await
+            .await;
+        log_memory_op("store_meta", key, result.is_ok(), t0.elapsed().as_millis() as u64);
+        result
     }
 }
 
@@ -220,6 +442,7 @@ pub struct HybridRecallResult {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RecallSources {
     pub sqlite_count: usize,
+    pub qdrant_count: usize,
     pub honcho_count: usize,
     pub graph_count: usize,
     pub degraded: bool,
@@ -235,29 +458,46 @@ pub struct GraphEntity {
 }
 
 impl MultiplexMemory {
-    /// Graph-first hybrid recall: query graph for structured facts,
-    /// then expand with vector/FTS search. Graceful degradation on failures.
+    /// Graph-first hybrid recall: query all 4 layers in parallel,
+    /// merge results. Graceful degradation on failures.
     pub async fn hybrid_recall(
         &self,
         query: &str,
         limit: usize,
         session_id: Option<&str>,
-        grafeo_url: Option<&str>,
-        namespace: Option<&str>,
     ) -> anyhow::Result<HybridRecallResult> {
+        let t0 = std::time::Instant::now();
         let mut sources = RecallSources::default();
         let mut all_entries = Vec::new();
-        let mut graph_entities = Vec::new();
 
-        // Parallel queries with graceful degradation
         let sqlite_future = self.primary.recall(query, limit, session_id, None, None);
-        let honcho_future = self
-            .cognitive
-            .recall(query, limit / 2, session_id, None, None);
-        let graph_future = self.query_graph_if_available(grafeo_url, query, namespace, limit);
 
-        let (sqlite_result, honcho_result, graph_result) =
-            tokio::join!(sqlite_future, honcho_future, graph_future);
+        let qdrant_future = async {
+            if let Some(vector) = &self.vector {
+                vector.recall(query, limit / 2, session_id, None, None).await
+            } else {
+                Ok(Vec::new())
+            }
+        };
+
+        let grafeo_future = async {
+            if let Some(graph) = &self.graph {
+                graph.recall(query, limit / 2, session_id, None, None).await
+            } else {
+                Ok(Vec::new())
+            }
+        };
+
+        let honcho_future = async {
+            if let Some(cognitive) = &self.cognitive {
+                cognitive.recall(query, limit / 2, session_id, None, None).await
+            } else {
+                Ok(Vec::new())
+            }
+        };
+
+        let (sqlite_result, qdrant_result, grafeo_result, honcho_result) =
+            tokio::join!(sqlite_future, qdrant_future, grafeo_future, honcho_future);
 
         // SQLite (primary) - always required
         match sqlite_result {
@@ -268,6 +508,36 @@ impl MultiplexMemory {
             Err(e) => {
                 sources.errors.push(format!("sqlite: {}", e));
                 sources.degraded = true;
+            }
+        }
+
+        // Qdrant (vector) - optional
+        match qdrant_result {
+            Ok(entries) => {
+                sources.qdrant_count = entries.len();
+                for entry in entries {
+                    if !all_entries.iter().any(|e| e.key == entry.key) {
+                        all_entries.push(entry);
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::debug!("qdrant recall skipped: {}", e);
+            }
+        }
+
+        // Grafeo (graph) - optional
+        match grafeo_result {
+            Ok(entries) => {
+                sources.graph_count = entries.len();
+                for entry in entries {
+                    if !all_entries.iter().any(|e| e.key == entry.key) {
+                        all_entries.push(entry);
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::debug!("grafeo recall skipped: {}", e);
             }
         }
 
@@ -286,17 +556,6 @@ impl MultiplexMemory {
             }
         }
 
-        // Graph (optional)
-        match graph_result {
-            Ok(entities) => {
-                sources.graph_count = entities.len();
-                graph_entities = entities;
-            }
-            Err(e) => {
-                tracing::debug!("graph recall skipped: {}", e);
-            }
-        }
-
         // Sort by importance/relevance and limit
         all_entries.sort_by(|a, b| {
             b.importance
@@ -305,102 +564,96 @@ impl MultiplexMemory {
         });
         all_entries.truncate(limit);
 
-        Ok(HybridRecallResult {
-            entries: all_entries,
-            graph_entities,
-            sources,
-        })
-    }
-
-    async fn query_graph_if_available(
-        &self,
-        grafeo_url: Option<&str>,
-        query: &str,
-        namespace: Option<&str>,
-        limit: usize,
-    ) -> anyhow::Result<Vec<GraphEntity>> {
-        let url = match grafeo_url {
-            Some(u) => u,
-            None => return Ok(Vec::new()),
-        };
-
-        let ns = namespace.unwrap_or("default");
-
-        // Simple keyword extraction for graph query
-        let keywords: Vec<&str> = query
-            .split_whitespace()
-            .filter(|w| w.len() > 3)
-            .take(5)
-            .collect();
-
-        if keywords.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        // Build Cypher query to find entities matching keywords
-        let keyword_pattern = keywords.join("|");
-        let cypher = format!(
-            "MATCH (n:Entity) WHERE n.namespace = '{}' AND n.name =~ '(?i).*({}).*' \
-             RETURN n.id, n.name, n.type, n.properties LIMIT {}",
-            ns, keyword_pattern, limit
+        let elapsed = t0.elapsed().as_millis() as u64;
+        log_retrieval(query, all_entries.len(), elapsed);
+        tracing::info!(
+            sqlite = sources.sqlite_count,
+            qdrant = sources.qdrant_count,
+            grafeo = sources.graph_count,
+            honcho = sources.honcho_count,
+            degraded = sources.degraded,
+            elapsed_ms = elapsed,
+            "hybrid_recall complete"
         );
 
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(5))
-            .build()?;
-
-        let response = client
-            .post(format!("{}/cypher", url.trim_end_matches('/')))
-            .json(&serde_json::json!({ "query": cypher }))
-            .send()
-            .await?;
-
-        if !response.status().is_success() {
-            return Err(anyhow::anyhow!("Grafeo returned {}", response.status()));
-        }
-
-        let result: serde_json::Value = response.json().await?;
-
-        let entities = result
-            .get("results")
-            .and_then(|r| r.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|row| {
-                        Some(GraphEntity {
-                            id: row.get("n.id")?.as_str()?.to_string(),
-                            name: row.get("n.name")?.as_str()?.to_string(),
-                            entity_type: row.get("n.type")?.as_str()?.to_string(),
-                            properties: row
-                                .get("n.properties")
-                                .and_then(|p| serde_json::from_value(p.clone()).ok())
-                                .unwrap_or_default(),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        Ok(entities)
+        Ok(HybridRecallResult {
+            entries: all_entries,
+            graph_entities: Vec::new(),
+            sources,
+        })
     }
 }
 
 /// Build the sota_hybrid memory backend.
 ///
-/// Returns `MultiplexMemory` if Honcho is enabled, otherwise plain `SqliteMemory`.
+/// Returns `MultiplexMemory` with:
+/// - SQLite (always enabled)
+/// - Qdrant (if url configured)
+/// - Grafeo (if enabled)
+/// - Honcho (if enabled)
 pub fn build_sota_hybrid(
     sqlite: SqliteMemory,
+    qdrant_cfg: &QdrantConfig,
+    grafeo_cfg: &GrafeoConfig,
     honcho_cfg: &HonchoConfig,
+    embedder: Arc<dyn EmbeddingProvider>,
 ) -> anyhow::Result<Box<dyn Memory>> {
-    if honcho_cfg.enabled {
+    // Build Qdrant if URL is configured
+    let qdrant = qdrant_cfg
+        .url
+        .as_ref()
+        .filter(|u| !u.trim().is_empty())
+        .map(|url| {
+            tracing::info!(
+                "sota_hybrid: Qdrant vector layer enabled (url: {}, collection: {})",
+                url,
+                qdrant_cfg.collection
+            );
+            QdrantMemory::new_lazy(url, &qdrant_cfg.collection, qdrant_cfg.api_key.clone(), embedder)
+        });
+
+    // Build Grafeo if enabled
+    let grafeo = if grafeo_cfg.enabled {
         tracing::info!(
-            "sota_hybrid: SQLite primary + Honcho cognitive (url: {})",
+            "sota_hybrid: Grafeo graph layer enabled (url: {}, namespace: {})",
+            grafeo_cfg.url,
+            grafeo_cfg.namespace
+        );
+        Some(GrafeoMemory::new(&grafeo_cfg.url, &grafeo_cfg.namespace))
+    } else {
+        None
+    };
+
+    // Build Honcho if enabled
+    let honcho = if honcho_cfg.enabled {
+        tracing::info!(
+            "sota_hybrid: Honcho cognitive layer enabled (url: {})",
             honcho_cfg.url
         );
-        let honcho = HonchoMemory::new(honcho_cfg.clone());
-        Ok(Box::new(MultiplexMemory::new(sqlite, honcho)))
+        Some(HonchoMemory::new(honcho_cfg.clone()))
     } else {
-        tracing::info!("sota_hybrid: Honcho disabled, using SQLite only");
-        Ok(Box::new(sqlite))
-    }
+        None
+    };
+
+    let layers = vec![
+        "SQLite (primary)".to_string(),
+        if qdrant.is_some() {
+            "Qdrant (vector)".to_string()
+        } else {
+            "Qdrant (disabled)".to_string()
+        },
+        if grafeo.is_some() {
+            "Grafeo (graph)".to_string()
+        } else {
+            "Grafeo (disabled)".to_string()
+        },
+        if honcho.is_some() {
+            "Honcho (cognitive)".to_string()
+        } else {
+            "Honcho (disabled)".to_string()
+        },
+    ];
+    tracing::info!("sota_hybrid: Memory layers: {}", layers.join(" + "));
+
+    Ok(Box::new(MultiplexMemory::new(sqlite, qdrant, grafeo, honcho)))
 }

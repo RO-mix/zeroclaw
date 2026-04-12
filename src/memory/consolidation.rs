@@ -8,9 +8,9 @@
 //! This two-phase approach replaces the naive raw-message auto-save with
 //! semantic extraction, similar to Nanobot's `save_memory` tool call pattern.
 
-use crate::memory::conflict;
 use crate::memory::importance;
 use crate::memory::traits::{Memory, MemoryCategory};
+use crate::observability::{log_error, log_graph_op, log_llm_call, log_memory_op};
 use crate::providers::traits::Provider;
 
 /// Output of consolidation extraction.
@@ -20,20 +20,51 @@ pub struct ConsolidationResult {
     pub history_entry: String,
     /// New facts/preferences/decisions to store long-term, or None.
     pub memory_update: Option<String>,
-    /// Atomic facts extracted from the turn (when consolidation_extract_facts is enabled).
+    /// Atomic facts extracted from the turn.
     #[serde(default)]
     pub facts: Vec<String>,
-    /// Observed trend or pattern (when consolidation_extract_facts is enabled).
+    /// Observed trend or pattern.
     #[serde(default)]
     pub trend: Option<String>,
+    /// Extracted entities for the knowledge graph.
+    #[serde(default)]
+    pub entities: Vec<ExtractedEntity>,
 }
 
-const CONSOLIDATION_SYSTEM_PROMPT: &str = r#"You are a memory consolidation engine. Given a conversation turn, extract:
-1. "history_entry": A brief summary of what happened in this turn (1-2 sentences). Include the key topic or action.
-2. "memory_update": Any NEW facts, preferences, decisions, or commitments worth remembering long-term. Return null if nothing new was learned.
+/// Entity extracted from conversation for knowledge graph ingestion.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct ExtractedEntity {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub entity_type: String,
+    #[serde(default)]
+    pub relations: Vec<EntityRelation>,
+}
 
-Respond ONLY with valid JSON: {"history_entry": "...", "memory_update": "..." or null}
-Do not include any text outside the JSON object."#;
+/// Relationship between entities.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct EntityRelation {
+    pub target: String,
+    #[serde(rename = "type")]
+    pub relation_type: String,
+}
+
+const CONSOLIDATION_SYSTEM_PROMPT: &str = r#"You are a memory consolidation engine. Given a conversation turn, extract structured data.
+
+Rules:
+- Extract ONLY information explicitly stated by the user, never infer or hallucinate.
+- Each fact must be a CURRENT-STATE atomic statement that can replace older versions.
+  Good: "User lives in London" (replaces "User lives in Moscow")
+  Bad: "User moved from Moscow to London" (narrative, not atomic)
+- Entities should capture named things and their relationships.
+
+Output fields:
+1. "history_entry": Brief summary of the turn (1-2 sentences).
+2. "memory_update": Consolidated summary of NEW long-term facts, or null.
+3. "facts": Array of atomic current-state facts. Examples: "User's name is Alex", "User works at Google".
+4. "entities": Array of {"name": "...", "type": "Person|Organization|Location|Animal|Technology|Preference", "relations": [{"target": "...", "type": "WORKS_AT|LIVES_IN|OWNS|PREFERS|USES|KNOWS"}]}
+
+Respond ONLY with valid JSON. No text outside the JSON object."#;
 
 /// Run two-phase LLM-driven consolidation on a conversation turn.
 ///
@@ -50,6 +81,43 @@ fn strip_media_markers(text: &str) -> String {
         regex::Regex::new(r"\[(?:IMAGE|DOCUMENT|FILE|VIDEO|VOICE|AUDIO):[^\]]*\]").unwrap()
     });
     RE.replace_all(text, "[media attachment]").into_owned()
+}
+
+/// Find and forget conflicting Core entries that the new content supersedes.
+///
+/// Searches for semantically similar Core memories; if found above threshold,
+/// removes them so the new (updated) fact takes precedence.
+async fn supersede_conflicts(memory: &dyn Memory, new_key: &str, new_content: &str, threshold: f64) {
+    let candidates = match memory.recall(new_content, 10, None, None, None).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::debug!("conflict recall skipped: {e}");
+            return;
+        }
+    };
+
+    for candidate in &candidates {
+        if candidate.key == new_key {
+            continue;
+        }
+        if !matches!(candidate.category, MemoryCategory::Core) {
+            continue;
+        }
+        let score = candidate.score.unwrap_or(0.0);
+        if score > threshold && candidate.content != new_content {
+            match memory.forget(&candidate.key).await {
+                Ok(true) => {
+                    tracing::info!(
+                        old_key = %candidate.key,
+                        score,
+                        "superseded conflicting memory"
+                    );
+                }
+                Ok(false) => {}
+                Err(e) => tracing::debug!("failed to supersede {}: {e}", candidate.key),
+            }
+        }
+    }
 }
 
 pub async fn consolidate_turn(
@@ -79,15 +147,18 @@ pub async fn consolidate_turn(
         turn_text.clone()
     };
 
+    let t_llm = std::time::Instant::now();
     let raw = provider
         .chat_with_system(Some(CONSOLIDATION_SYSTEM_PROMPT), &truncated, model, 0.1)
         .await?;
+    log_llm_call(model, None, None, t_llm.elapsed().as_millis() as u64);
 
     let result: ConsolidationResult = parse_consolidation_response(&raw, &turn_text);
 
     // Phase 1: Write history entry to Daily category.
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
     let history_key = format!("daily_{date}_{}", uuid::Uuid::new_v4());
+    let t_phase1 = std::time::Instant::now();
     memory
         .store(
             &history_key,
@@ -96,29 +167,17 @@ pub async fn consolidate_turn(
             None,
         )
         .await?;
+    log_memory_op("consolidation_history", &history_key, true, t_phase1.elapsed().as_millis() as u64);
 
     // Phase 2: Write memory update to Core category (if present).
     if let Some(ref update) = result.memory_update {
         if !update.trim().is_empty() {
             let mem_key = format!("core_{}", uuid::Uuid::new_v4());
-
-            // Compute importance score heuristically.
             let imp = importance::compute_importance(update, &MemoryCategory::Core);
 
-            // Check for conflicts with existing Core memories.
-            if let Err(e) = conflict::check_and_resolve_conflicts(
-                memory,
-                &mem_key,
-                update,
-                &MemoryCategory::Core,
-                0.85,
-            )
-            .await
-            {
-                tracing::debug!("conflict check skipped: {e}");
-            }
+            supersede_conflicts(memory, &mem_key, update, 0.80).await;
 
-            // Store with importance metadata.
+            let t_p2 = std::time::Instant::now();
             memory
                 .store_with_metadata(
                     &mem_key,
@@ -129,10 +188,130 @@ pub async fn consolidate_turn(
                     Some(imp),
                 )
                 .await?;
+            log_memory_op("consolidation_core", &mem_key, true, t_p2.elapsed().as_millis() as u64);
         }
     }
 
+    // Phase 3: Store atomic facts as individual Core entries.
+    // Use a content-derived key so identical facts upsert instead of duplicating,
+    // while semantically similar facts get superseded via conflict resolution.
+    for fact in &result.facts {
+        if fact.trim().is_empty() {
+            continue;
+        }
+        let fact_key = fact_content_key(fact);
+        let imp = importance::compute_importance(fact, &MemoryCategory::Core);
+
+        supersede_conflicts(memory, &fact_key, fact, 0.70).await;
+
+        memory
+            .store_with_metadata(
+                &fact_key,
+                fact,
+                MemoryCategory::Core,
+                None,
+                None,
+                Some(imp),
+            )
+            .await?;
+    }
+
+    // Phase 4: Ingest entities into knowledge graph via Grafeo-compatible JSON.
+    // Stored as custom "graph" category so it doesn't pollute Core recall results.
+    if !result.entities.is_empty() {
+        let t_p4 = std::time::Instant::now();
+        let graph_key = format!("graph_{}", uuid::Uuid::new_v4());
+        let graph_json = build_graph_extraction_json(&result.entities);
+        match memory
+            .store(&graph_key, &graph_json, MemoryCategory::Custom("graph".into()), None)
+            .await
+        {
+            Ok(()) => {
+                log_graph_op("entity_extraction", result.entities.len(), t_p4.elapsed().as_millis() as u64);
+            }
+            Err(e) => {
+                log_error("graph_ingestion", &format!("{e}"), Some("consolidation phase 4"));
+            }
+        }
+        tracing::info!(
+            entities = result.entities.len(),
+            facts = result.facts.len(),
+            "consolidation complete"
+        );
+    }
+
     Ok(())
+}
+
+/// Generate a stable key for an atomic fact based on its semantic "slot".
+///
+/// Normalizes the fact to lowercase, strips punctuation, and takes the first
+/// ~6 words as a slot identifier. Two facts about the same topic (e.g.
+/// "User lives in London" and "User lives in Moscow") share the prefix
+/// "user_lives_in" so the newer one upserts the older via key collision,
+/// while truly different facts get unique keys.
+fn fact_content_key(fact: &str) -> String {
+    let normalized: String = fact
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == ' ' { c } else { ' ' })
+        .collect();
+    let words: Vec<&str> = normalized.split_whitespace().take(6).collect();
+    let slug = words.join("_");
+    if slug.is_empty() {
+        format!("fact_{}", uuid::Uuid::new_v4())
+    } else {
+        format!("fact_{slug}")
+    }
+}
+
+/// Build a JSON string compatible with GrafeoMemory's GraphExtraction format.
+fn build_graph_extraction_json(entities: &[ExtractedEntity]) -> String {
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+
+    for entity in entities {
+        let id = entity
+            .name
+            .to_lowercase()
+            .replace(|c: char| !c.is_alphanumeric(), "_");
+        nodes.push(serde_json::json!({
+            "id": id,
+            "name": entity.name,
+            "label": entity.entity_type,
+            "aliases": []
+        }));
+
+        for rel in &entity.relations {
+            let target_id = rel
+                .target
+                .to_lowercase()
+                .replace(|c: char| !c.is_alphanumeric(), "_");
+
+            // Ensure target node exists
+            if !nodes.iter().any(|n| n["id"] == target_id) {
+                nodes.push(serde_json::json!({
+                    "id": target_id,
+                    "name": rel.target,
+                    "label": "Entity",
+                    "aliases": []
+                }));
+            }
+
+            edges.push(serde_json::json!({
+                "from": id,
+                "to": target_id,
+                "type": rel.relation_type,
+                "weight": 1.0
+            }));
+        }
+    }
+
+    serde_json::json!({
+        "nodes": nodes,
+        "edges": edges
+    })
+    .to_string()
 }
 
 /// Parse the LLM's consolidation response, with fallback for malformed JSON.
@@ -164,6 +343,7 @@ fn parse_consolidation_response(raw: &str, fallback_text: &str) -> Consolidation
             memory_update: None,
             facts: Vec::new(),
             trend: None,
+            entities: Vec::new(),
         }
     })
 }

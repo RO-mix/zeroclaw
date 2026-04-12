@@ -4104,6 +4104,26 @@ pub async fn run(
         }
         final_output = response.clone();
         println!("{response}");
+
+        // Memory consolidation: extract facts, entities, graph data
+        if config.memory.auto_save
+            && effective_msg.chars().count() >= AUTOSAVE_MIN_MESSAGE_CHARS
+        {
+            tracing::info!("Starting memory consolidation for single-shot message");
+            match crate::memory::consolidation::consolidate_turn(
+                provider.as_ref(),
+                &model_name,
+                mem.as_ref(),
+                &effective_msg,
+                &response,
+            )
+            .await
+            {
+                Ok(()) => tracing::info!("Memory consolidation completed successfully"),
+                Err(e) => tracing::warn!("Memory consolidation failed: {e}"),
+            }
+        }
+
         observer.record_event(&ObserverEvent::TurnComplete);
     } else {
         println!("🦀 ZeroClaw Interactive Mode");
@@ -4450,6 +4470,23 @@ pub async fn run(
                 eprintln!("\nError sending CLI response: {e}\n");
             }
             observer.record_event(&ObserverEvent::TurnComplete);
+
+            // Memory consolidation: extract facts, entities, graph data
+            if config.memory.auto_save
+                && effective_input.chars().count() >= AUTOSAVE_MIN_MESSAGE_CHARS
+            {
+                if let Err(e) = crate::memory::consolidation::consolidate_turn(
+                    provider.as_ref(),
+                    &model_name,
+                    mem.as_ref(),
+                    &effective_input,
+                    &response,
+                )
+                .await
+                {
+                    tracing::debug!("Interactive memory consolidation skipped: {e}");
+                }
+            }
 
             // Context compression before hard trimming to preserve long-context signal.
             {

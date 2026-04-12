@@ -16,16 +16,16 @@ pub mod verbose;
 pub use self::log::LogObserver;
 #[allow(unused_imports)]
 pub use self::multi::MultiObserver;
-pub use json_log::{
-    AgentLogEvent, log_dedupe, log_dreaming, log_error, log_graph_op, log_llm_call, log_memory_op,
-    log_observation, log_retrieval, log_tool_call,
-};
+pub use json_log::{log_error, log_graph_op, log_llm_call, log_memory_op, log_retrieval};
+#[allow(unused_imports)]
+pub use json_log::{AgentLogEvent, log_dedupe, log_dreaming, log_observation, log_tool_call};
 pub use noop::NoopObserver;
 #[cfg(feature = "observability-otel")]
 pub use otel::OtelObserver;
 #[cfg(feature = "observability-prometheus")]
 pub use prometheus::PrometheusObserver;
 pub use traits::{Observer, ObserverEvent};
+#[allow(unused_imports)]
 pub use vcr::{Cassette, Recording, Vcr, VcrMode, hash_request};
 #[allow(unused_imports)]
 pub use verbose::VerboseObserver;

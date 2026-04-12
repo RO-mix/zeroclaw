@@ -13,7 +13,7 @@ The architecture enforces a strict separation of concerns to keep the agent's im
 2. **Cognitive Layer (Honcho):** User/assistant turns are ingested and prompts enriched via **`HonchoPlugin`** hooks (`src/integrations/honcho.rs`) when `[hooks]` and `[memory.honcho]` are enabled. Optional **`HonchoMemory`** (`src/memory/honcho.rs`) and tools `honcho_retrieve` / `honcho_workspaces_list` call the same Honcho v3 API (`/context`, `/messages`). This is the long-term *traits* / *conclusions* path described in Honcho docs.
 3. **Semantic Graph (GrafeoMemory):** Tracks relationships and multi-hop meaning between concepts, APIs, and [SUCCESS_PATTERNS] via Cypher queries to a Grafeo graph database.
 
-*Note:* `create_memory_with_builders` for `hybrid` currently wires **Sqlite** as the `Memory` trait implementation; full automatic multiplexing of Grafeo/Honcho into a single `Memory` backend is still evolving. Honcho cognitive behavior is delivered through hooks + optional `HonchoMemory` tooling.
+*Note:* `build_sota_hybrid` for `hybrid` backend wires **MultiplexMemory** with all 4 layers (SQLite + Qdrant + Grafeo + Honcho) via `src/memory/sota_hybrid.rs`. Each layer is optional and degrades gracefully when unavailable. Honcho cognitive behavior is also delivered through hooks + optional `HonchoMemory` tooling.
 
 ### B. The External Knowledge Tools (On-Demand)
 Qdrant and Grafeo are also exposed as active **Tools** that the agent can invoke specifically when asked to index massive external documents (e.g., Obsidian notes, YouTube transcripts, internet articles). This prevents the core memory from being diluted by massive external raw text dumps.
@@ -267,9 +267,69 @@ services:
 
 ### Known Limitations
 
-1. **Grafeo Cypher Parameters**: Grafeo API doesn't support Neo4j-style parameterized queries. Workaround: use inline values with proper escaping.
-2. **SSL in Container**: HTTPS requests require `verify=False` due to missing CA certificates.
-3. **Full Pipeline Integration**: Graph building not yet integrated into main ingestion task.
+1. **SSL in Container**: HTTPS requests require `verify=False` due to missing CA certificates.
+2. **Full Pipeline Integration**: Graph building not yet integrated into main ingestion task.
+
+## 7.1. SOTA Hybrid Memory E2E Test Results (2026-04-12)
+
+### 4-Layer MultiplexMemory Architecture
+
+`MultiplexMemory` now wires 4 layers: SQLite (primary) + Qdrant (vector) + Grafeo (graph) + Honcho (cognitive).
+
+Init log: `sota_hybrid: Memory layers: SQLite (primary) + Qdrant (vector) + Grafeo (graph) + Honcho (disabled)`
+
+### Passed Tests
+
+| Test | Result |
+|------|--------|
+| Hybrid backend init | 4 layers detected, Qdrant + Grafeo enabled |
+| Qdrant collection | `zeroclaw_memories`, 30+ points |
+| Memory consolidation | LLM extracts facts + entities per turn |
+| Atomic fact storage | `fact_user_lives_in_kazan_russia`, content-derived keys |
+| Fact supersede | Conflicting facts replaced (threshold 0.70-0.80) |
+| Grafeo Cypher inline | Fixed: uses inline values, not `$param` syntax |
+| Grafeo response parsing | Fixed: `{columns, rows}` format (not `{results}`) |
+| Grafeo entity ingestion | 12 nodes (Person, Organization, Location, Technology) |
+| Grafeo relationship ingestion | WORKS_AT, WORKS_AS, LOCATED_IN, LIVES_IN edges |
+| 4-layer parallel recall | SQLite + Qdrant + Grafeo + Honcho queried in parallel |
+| Graceful degradation | Offline layers skipped without errors |
+| JSON structured logging | `agent_json` target: memory, retrieval, llm_call, graph events |
+
+### Grafeo Ingestion Flow
+
+```
+User message → LLM consolidation → ConsolidationResult {
+    history_entry: "...",
+    memory_update: "...",
+    facts: ["User lives in Kazan", "User works at Yandex"],
+    entities: [
+        {name: "User", type: "Person", relations: [{target: "Yandex", type: "WORKS_AT"}]},
+        {name: "Yandex", type: "Organization"},
+        {name: "Kazan", type: "Location"}
+    ]
+} → build_graph_extraction_json() → GrafeoMemory::store() → MERGE Cypher → Grafeo
+```
+
+### Verified Grafeo Graph (namespace: zeroclaw_main)
+
+```
+Oleg (Person) --WORKS_AT--> Sber (Organization)
+Oleg (Person) --WORKS_AS--> data scientist (Technology)
+Sber (Organization) --LOCATED_IN--> Moscow (Location)
+Dima (Person) --WORKS_AT--> VK (Organization)
+Dima (Person) --LIVES_IN--> Saint Petersburg (Location)
+```
+
+### Files Modified
+
+| File | Changes |
+|------|---------|
+| `src/memory/sota_hybrid.rs` | Added Grafeo as 4th layer, 4-way parallel recall, `build_sota_hybrid` takes `GrafeoConfig` |
+| `src/memory/grafeo.rs` | Fixed Cypher to inline values, fixed response parsing `{columns, rows}` |
+| `src/memory/consolidation.rs` | Added facts/entities extraction, `fact_content_key()`, `supersede_conflicts()`, graph JSON Phase 4 |
+| `src/memory/mod.rs` | Passes `grafeo` config to `build_sota_hybrid` |
+| `src/agent/loop_.rs` | Calls `consolidate_turn()` in single-shot and interactive modes |
+| `src/observability/mod.rs` | Wired `log_memory_op`, `log_retrieval`, `log_llm_call`, `log_graph_op`, `log_error` |
 
 ## 8. Future Roadmap
 

@@ -370,7 +370,14 @@ pub fn create_memory_with_storage_and_routes(
 
     if matches!(backend_kind, MemoryBackendKind::SotaHybrid) {
         let sqlite = build_sqlite_memory(config, workspace_dir, &resolved_embedding)?;
-        return sota_hybrid::build_sota_hybrid(sqlite, &config.honcho);
+        let embedder: Arc<dyn embeddings::EmbeddingProvider> =
+            Arc::from(embeddings::create_embedding_provider(
+                &resolved_embedding.provider,
+                resolved_embedding.api_key.as_deref(),
+                &resolved_embedding.model,
+                resolved_embedding.dimensions,
+            ));
+        return sota_hybrid::build_sota_hybrid(sqlite, &config.qdrant, &config.grafeo, &config.honcho, embedder);
     }
 
     if matches!(backend_kind, MemoryBackendKind::Project) {

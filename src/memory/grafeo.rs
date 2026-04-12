@@ -18,12 +18,14 @@ pub struct GrafeoMemory {
 #[derive(Serialize)]
 struct CypherRequest {
     query: String,
-    params: serde_json::Value,
 }
 
 #[derive(Deserialize)]
 struct CypherResponse {
-    results: Vec<serde_json::Value>,
+    #[serde(default)]
+    columns: Vec<String>,
+    #[serde(default)]
+    rows: Vec<Vec<serde_json::Value>>,
 }
 
 /// Represents a parsed node for ingestion
@@ -67,18 +69,14 @@ impl GrafeoMemory {
         }
     }
 
-    async fn execute_cypher(
-        &self,
-        query: &str,
-        params: serde_json::Value,
-    ) -> Result<Vec<serde_json::Value>> {
-        let url = format!("{}/cypher", self.base_url);
-        // Fallback to /query if /cypher doesn't work, though standard is usually cypher endpoint or we can try both.
-        // The skill `grafeo-retrieval.md` used POST `/cypher`. Let's use `/cypher`.
+    fn escape_cypher(value: &str) -> String {
+        value.replace('\\', "\\\\").replace('\'', "\\'")
+    }
 
+    async fn execute_cypher(&self, query: &str) -> Result<Vec<serde_json::Value>> {
+        let url = format!("{}/cypher", self.base_url);
         let req = CypherRequest {
             query: query.to_string(),
-            params,
         };
 
         let resp = self
@@ -90,53 +88,82 @@ impl GrafeoMemory {
             .context("failed to send Cypher query to Grafeo")?;
 
         if !resp.status().is_success() {
-            // Fallback for some grafeo instances
-            let url_alt = format!("{}/query", self.base_url);
-            let resp_alt = self.client.post(&url_alt).json(&req).send().await?;
-            let data: CypherResponse = resp_alt
-                .json()
-                .await
-                .unwrap_or(CypherResponse { results: vec![] });
-            return Ok(data.results);
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            tracing::debug!(status = %status, body = %body, "Grafeo cypher error");
+            anyhow::bail!("Grafeo returned {status}: {body}");
         }
 
         let data: CypherResponse = resp
             .json()
             .await
             .context("failed to parse Grafeo response JSON")?;
-        Ok(data.results)
+
+        let results: Vec<serde_json::Value> = data
+            .rows
+            .into_iter()
+            .map(|row| {
+                let mut obj = serde_json::Map::new();
+                for (i, col) in data.columns.iter().enumerate() {
+                    if let Some(val) = row.get(i) {
+                        obj.insert(col.clone(), val.clone());
+                    }
+                }
+                serde_json::Value::Object(obj)
+            })
+            .collect();
+        Ok(results)
     }
 
     async fn ingest_graph_data(&self, extraction: GraphExtraction) {
+        let ns = Self::escape_cypher(&self.namespace);
+
         for node in extraction.nodes {
+            let label = node
+                .label
+                .replace(|c: char| !c.is_alphanumeric(), "");
+            if label.is_empty() {
+                continue;
+            }
+            let name = Self::escape_cypher(&node.name);
+            let id = Self::escape_cypher(&node.id);
+            let aliases_str = node
+                .aliases
+                .iter()
+                .map(|a| format!("'{}'", Self::escape_cypher(a)))
+                .collect::<Vec<_>>()
+                .join(", ");
+
             let cypher = format!(
-                "MERGE (n:{} {{name: $name}}) 
-                 ON CREATE SET n.id = $id, n.aliases = $aliases, n.timestamp = timestamp(), n.namespace = $ns
-                 ON MATCH SET n.aliases = $aliases",
-                node.label.replace(|c: char| !c.is_alphanumeric(), "") // basic sanitize
+                "MERGE (n:{label} {{name: '{name}'}}) \
+                 ON CREATE SET n.id = '{id}', n.aliases = [{aliases_str}], \
+                 n.timestamp = timestamp(), n.namespace = '{ns}' \
+                 ON MATCH SET n.aliases = [{aliases_str}]"
             );
-            let params = serde_json::json!({
-                "id": node.id,
-                "name": node.name,
-                "aliases": node.aliases,
-                "ns": self.namespace
-            });
-            let _ = self.execute_cypher(&cypher, params).await;
+            if let Err(e) = self.execute_cypher(&cypher).await {
+                tracing::debug!(label, name, "grafeo node ingest failed: {e}");
+            }
         }
 
         for edge in extraction.edges {
+            let rel_type = edge
+                .rel_type
+                .replace(|c: char| !c.is_alphanumeric(), "");
+            if rel_type.is_empty() {
+                continue;
+            }
+            let from = Self::escape_cypher(&edge.from);
+            let to = Self::escape_cypher(&edge.to);
+            let weight = if edge.weight == 0.0 { 1.0 } else { edge.weight };
+
             let cypher = format!(
-                "MATCH (a {{id: $from}}), (b {{id: $to}}) 
-                 MERGE (a)-[r:{} ]->(b) 
-                 ON CREATE SET r.weight = $weight, r.timestamp = timestamp()",
-                edge.rel_type.replace(|c: char| !c.is_alphanumeric(), "")
+                "MATCH (a {{id: '{from}'}}), (b {{id: '{to}'}}) \
+                 MERGE (a)-[r:{rel_type}]->(b) \
+                 ON CREATE SET r.weight = {weight}, r.timestamp = timestamp()"
             );
-            let params = serde_json::json!({
-                "from": edge.from,
-                "to": edge.to,
-                "weight": if edge.weight == 0.0 { 1.0 } else { edge.weight }
-            });
-            let _ = self.execute_cypher(&cypher, params).await;
+            if let Err(e) = self.execute_cypher(&cypher).await {
+                tracing::debug!(rel_type, from, to, "grafeo edge ingest failed: {e}");
+            }
         }
     }
 }
@@ -207,23 +234,27 @@ impl Memory for GrafeoMemory {
             return Ok(vec![]);
         }
 
-        let cypher = "
-            MATCH (n) 
-            WHERE ANY(kw IN $keywords WHERE n.name CONTAINS kw OR ANY(alias IN n.aliases WHERE alias CONTAINS kw)) 
-              AND (n.namespace = $ns OR n.namespace IS NULL)
-            OPTIONAL MATCH (n)-[r]-(m) 
-            RETURN n, r, m 
-            LIMIT $limit
-        ";
+        let ns = Self::escape_cypher(&self.namespace);
+        let where_clauses: Vec<String> = keywords
+            .iter()
+            .map(|kw| {
+                let kw_esc = Self::escape_cypher(kw);
+                format!("n.name CONTAINS '{kw_esc}'")
+            })
+            .collect();
+        let where_expr = where_clauses.join(" OR ");
 
-        let params = serde_json::json!({
-            "keywords": keywords,
-            "ns": self.namespace,
-            "limit": limit,
-        });
+        let cypher = format!(
+            "MATCH (n) \
+             WHERE ({where_expr}) \
+             AND (n.namespace = '{ns}' OR n.namespace IS NULL) \
+             OPTIONAL MATCH (n)-[r]-(m) \
+             RETURN n, r, m \
+             LIMIT {limit}"
+        );
 
         let results = self
-            .execute_cypher(cypher, params)
+            .execute_cypher(&cypher)
             .await
             .unwrap_or_default();
 
