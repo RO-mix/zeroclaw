@@ -4,8 +4,8 @@
 # Supervised autonomy: with [autonomy] level = "supervised", tool approval may block in the
 # daemon terminal. For unattended runs, narrow tools via policy or use auto_approve where safe.
 #
-# Path B (ingestion via project_knowledge): --scenario path_b. Honcho, local graph dream,
-# Qdrant-off — manual or future work.
+# Scenarios: short_term, long_term, path_b, acceptance (plan checklist S1–S3[+S2]),
+# local_dream (S5: zeroclaw graph dream). Honcho (S4), Qdrant-off (S6) — still manual.
 
 from __future__ import annotations
 
@@ -15,8 +15,10 @@ import json
 import logging
 import os
 import re
+import subprocess
 import sys
 import uuid
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 _LOG = logging.getLogger(__name__)
@@ -50,6 +52,18 @@ MEMORY_TOOL_NAMES = frozenset(
     {"memory", "memory_store", "memory_recall", "project_knowledge", "honcho_retrieve"}
 )
 
+# Path B turn-2 focus (plan Part D S7 — graph-heavy wording vs definition baseline).
+_PATH_B_TURN2: Dict[str, str] = {
+    "definition": (
+        "What is MultiplexMemory in this codebase? One short sentence. "
+    ),
+    "multihop": (
+        "Which types or modules link retrieval (for example RetrievalPipeline) to graph-backed "
+        "recall in this workspace? Give up to two concrete symbol or path names from the graph "
+        "if the tool returns them. One short paragraph. "
+    ),
+}
+
 _UUID_IN_TEXT = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
     re.I,
@@ -58,6 +72,14 @@ _UUID_IN_TEXT = re.compile(
 
 def _env_skip() -> bool:
     return os.environ.get("MEMORY_UX_SKIP", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _repo_root_default() -> str:
+    return str(Path(__file__).resolve().parent.parent.parent)
+
+
+def _scenario_needs_websockets(name: str) -> bool:
+    return name in ("short_term", "long_term", "path_b", "acceptance")
 
 
 def _metrics_from_env_or_flag(metrics_flag: bool) -> bool:
@@ -301,6 +323,7 @@ async def run_path_b(
     *,
     timeout_per_turn: float,
     codeword: Optional[str] = None,
+    focus: str = "definition",
 ) -> Dict[str, Any]:
     """
     Two WebSocket turns: codeword recall + forced project_knowledge (query_ingestion_graph_rag).
@@ -308,10 +331,11 @@ async def run_path_b(
     """
     cw = (codeword or "").strip() or f"ux_path_b_{uuid.uuid4().hex[:8]}"
     turn1 = f"Remember this exact codeword for the benchmark: {cw}. Reply with OK only."
+    focus_key = focus if focus in _PATH_B_TURN2 else "definition"
     turn2 = (
         "Use the project_knowledge tool (action query_ingestion_graph_rag) to answer: "
-        "What is MultiplexMemory in this codebase? One short sentence. "
-        f"Then state the codeword you were asked to remember ({cw})."
+        + _PATH_B_TURN2[focus_key]
+        + f"Then state the codeword you were asked to remember ({cw})."
     )
     ingestion_health = await fetch_ingestion_health()
     path = await run_path_b_session(
@@ -335,10 +359,136 @@ async def run_path_b(
     }
     return {
         "scenario": "path_b",
+        "path_b_focus": focus_key,
         "codeword": cw,
         "path_b_session": path,
         "ingestion_log_correlation": correlation,
     }
+
+
+def _acceptance_summary(
+    short_term: Dict[str, Any],
+    path_b: Dict[str, Any],
+    long_term: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    pb_sess = path_b.get("path_b_session") or {}
+    ing = (path_b.get("ingestion_log_correlation") or {}).get("ingestion_health") or {}
+    out: Dict[str, Any] = {
+        "short_term_anchor_in_text": short_term.get("anchor_in_text"),
+        "short_term_memory_tools_used": short_term.get("memory_tools_used"),
+        "path_b_saw_project_knowledge": pb_sess.get("saw_project_knowledge"),
+        "ingestion_health_ok": ing.get("ok"),
+        "plan_checklist_doc": "docs/benchmarks/MEMORY-UX-API-ORCHESTRATION-PLAN.md",
+    }
+    if long_term is not None:
+        out["long_term_phase_b_anchor_in_text"] = long_term.get("anchor_in_text_phase_b")
+        out["long_term_api_memory_ok"] = (long_term.get("api_memory") or {}).get("ok")
+    return out
+
+
+def _acceptance_strict_reason(summary: Dict[str, Any], *, include_long_term: bool) -> Optional[str]:
+    if not summary.get("short_term_anchor_in_text"):
+        return "acceptance strict: short_term anchor not found in final reply preview"
+    if not summary.get("path_b_saw_project_knowledge"):
+        return "acceptance strict: project_knowledge was not invoked (tool_call)"
+    if include_long_term:
+        if not summary.get("long_term_phase_b_anchor_in_text") and not summary.get(
+            "long_term_api_memory_ok"
+        ):
+            return (
+                "acceptance strict: long_term phase_b anchor and api_memory both weak "
+                "(omit --acceptance-include-long-term / MEMORY_UX_ACCEPTANCE_INCLUDE_LONG_TERM if flaky)"
+            )
+    return None
+
+
+async def run_acceptance(
+    *,
+    timeout_per_turn: float,
+    include_long_term: bool,
+    memory_query: Optional[str],
+    path_b_codeword: Optional[str],
+    path_b_focus: str,
+    anchor_short: str = ANCHOR_SHORT,
+    anchor_long: str = ANCHOR_LONG,
+) -> Dict[str, Any]:
+    """Plan Part D: chain S1 (short_term) + S3 (path_b) and optionally S2 (long_term)."""
+    st = await run_short_term(timeout_per_turn=timeout_per_turn, anchor=anchor_short)
+    pb = await run_path_b(
+        timeout_per_turn=timeout_per_turn,
+        codeword=path_b_codeword,
+        focus=path_b_focus,
+    )
+    lt: Optional[Dict[str, Any]] = None
+    if include_long_term:
+        lt = await run_long_term(
+            timeout_per_turn=timeout_per_turn,
+            memory_query=memory_query,
+            anchor=anchor_long,
+        )
+    summary = _acceptance_summary(st, pb, lt)
+    return {
+        "scenario": "acceptance",
+        "include_long_term": include_long_term,
+        "short_term": st,
+        "path_b": pb,
+        "long_term": lt,
+        "acceptance_summary": summary,
+    }
+
+
+def run_local_dream_subprocess(*, timeout_sec: float) -> Dict[str, Any]:
+    """S5: run `zeroclaw graph dream` from repo root (host binary, not gateway)."""
+    if _env_truthy("MEMORY_UX_SKIP_LOCAL_DREAM", False):
+        return {
+            "scenario": "local_dream",
+            "skipped": True,
+            "reason": "MEMORY_UX_SKIP_LOCAL_DREAM",
+        }
+
+    exe = os.environ.get("ZEROCLAW_BIN", "zeroclaw").strip() or "zeroclaw"
+    cwd = os.environ.get("MEMORY_UX_REPO_ROOT", "").strip() or _repo_root_default()
+
+    try:
+        r = subprocess.run(
+            [exe, "graph", "dream"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+        )
+    except FileNotFoundError:
+        return {
+            "scenario": "local_dream",
+            "ok": False,
+            "error": "executable not found",
+            "exe": exe,
+            "cwd": cwd,
+        }
+    except subprocess.TimeoutExpired as te:
+        return {
+            "scenario": "local_dream",
+            "ok": False,
+            "error": "timeout",
+            "timeout_sec": timeout_sec,
+            "stderr_preview": ((te.stderr or "")[:800] if isinstance(te.stderr, str) else ""),
+        }
+
+    out = (r.stdout or "")[-2000:]
+    err = (r.stderr or "")[-2000:]
+    return {
+        "scenario": "local_dream",
+        "ok": r.returncode == 0,
+        "returncode": r.returncode,
+        "stdout_preview": out,
+        "stderr_preview": err,
+        "cwd": cwd,
+        "exe": exe,
+    }
+
+
+async def run_local_dream(*, timeout_sec: float) -> Dict[str, Any]:
+    return await asyncio.to_thread(run_local_dream_subprocess, timeout_sec=timeout_sec)
 
 
 async def _maybe_metrics_wrap(
@@ -405,7 +555,7 @@ async def _async_main(args: argparse.Namespace) -> int:
         print(json.dumps(_skip_payload("MEMORY_UX_SKIP set"), indent=2))
         return 0
 
-    if args.scenario != "metrics_only" and websockets is None:
+    if _scenario_needs_websockets(args.scenario) and websockets is None:
         print(json.dumps(_skip_payload("websockets not installed"), indent=2))
         return 0
 
@@ -459,6 +609,7 @@ async def _async_main(args: argparse.Namespace) -> int:
             return await run_path_b(
                 timeout_per_turn=timeout,
                 codeword=args.path_b_codeword,
+                focus=args.path_b_focus,
             )
 
         payload, err = await _maybe_metrics_wrap(
@@ -467,14 +618,56 @@ async def _async_main(args: argparse.Namespace) -> int:
             fail_without_ingestion_metrics=fail_ing,
             inner=_inner_pb,
         )
+    elif args.scenario == "acceptance":
+        include_lt = args.acceptance_include_long_term or _env_truthy(
+            "MEMORY_UX_ACCEPTANCE_INCLUDE_LONG_TERM", False
+        )
+
+        async def _inner_acc() -> Dict[str, Any]:
+            return await run_acceptance(
+                timeout_per_turn=timeout,
+                include_long_term=include_lt,
+                memory_query=args.memory_query,
+                path_b_codeword=args.path_b_codeword,
+                path_b_focus=args.path_b_focus,
+            )
+
+        payload, err = await _maybe_metrics_wrap(
+            scrape=scrape,
+            fail_without_health=fail_h,
+            fail_without_ingestion_metrics=fail_ing,
+            inner=_inner_acc,
+        )
+    elif args.scenario == "local_dream":
+
+        async def _inner_dream() -> Dict[str, Any]:
+            return await run_local_dream(timeout_sec=float(args.dream_timeout))
+
+        payload, err = await _maybe_metrics_wrap(
+            scrape=scrape,
+            fail_without_health=fail_h,
+            fail_without_ingestion_metrics=fail_ing,
+            inner=_inner_dream,
+        )
     else:
         print(json.dumps({"error": f"unknown scenario {args.scenario}"}, indent=2))
         return 2
 
-    if args.memory_query and args.scenario in ("short_term", "path_b"):
+    if args.memory_query and args.scenario in ("short_term", "path_b", "acceptance"):
         tok = os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip() or None
         extra = await get_api_memory(query=args.memory_query, token=tok)
         payload = {**payload, "api_memory": extra}
+
+    if args.scenario == "acceptance" and args.acceptance_strict:
+        include_lt = args.acceptance_include_long_term or _env_truthy(
+            "MEMORY_UX_ACCEPTANCE_INCLUDE_LONG_TERM", False
+        )
+        summ = payload.get("acceptance_summary") if isinstance(payload, dict) else None
+        if isinstance(summ, dict):
+            sr = _acceptance_strict_reason(summ, include_long_term=include_lt)
+            if sr:
+                err = err or sr
+                payload = {**payload, "acceptance_strict_failed": sr}
 
     text = json.dumps(payload, indent=2, default=str)
     if args.json_out:
@@ -493,16 +686,16 @@ async def _async_main(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description=(
-            "Memory UX orchestration: WebSocket multi-turn scenarios, optional Prometheus scrapes, "
-            "optional GET /api/memory. path_b: WebSocket Path B (project_knowledge + ingestion correlation). "
-            "Other plan items (Honcho, dream, Qdrant-off) — see MEMORY-UX-API-ORCHESTRATION-PLAN.md"
+            "Memory UX orchestration: WebSocket scenarios, optional metrics, GET /api/memory, "
+            "acceptance bundle (plan checklist), local_dream CLI. See "
+            "docs/benchmarks/MEMORY-UX-API-ORCHESTRATION-PLAN.md"
         ),
     )
     p.add_argument(
         "--scenario",
-        choices=("short_term", "long_term", "metrics_only", "path_b"),
+        choices=("short_term", "long_term", "metrics_only", "path_b", "acceptance", "local_dream"),
         default="short_term",
-        help="short_term | long_term | metrics_only | path_b (ingestion RAG tool + correlation block)",
+        help="short_term | long_term | metrics_only | path_b | acceptance | local_dream",
     )
     p.add_argument(
         "--metrics",
@@ -522,6 +715,29 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         dest="path_b_codeword",
         help="Fixed codeword for path_b turn 1 (default: random ux_path_b_*).",
+    )
+    p.add_argument(
+        "--path-b-focus",
+        choices=tuple(_PATH_B_TURN2.keys()),
+        default="definition",
+        dest="path_b_focus",
+        help="path_b / acceptance: definition (S3 baseline) vs multihop (S7 graph-heavy prompt)",
+    )
+    p.add_argument(
+        "--acceptance-include-long-term",
+        action="store_true",
+        help="acceptance: also run long_term (S2). Or MEMORY_UX_ACCEPTANCE_INCLUDE_LONG_TERM=1",
+    )
+    p.add_argument(
+        "--acceptance-strict",
+        action="store_true",
+        help="acceptance: exit 1 if checklist signals fail (anchor recall, project_knowledge, optional long_term)",
+    )
+    p.add_argument(
+        "--dream-timeout",
+        type=float,
+        default=300.0,
+        help="local_dream: subprocess timeout seconds (default 300)",
     )
     p.add_argument(
         "--timeout-turn",
