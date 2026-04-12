@@ -1,0 +1,4 @@
+# Local JSON reports and scratch files — keep only README tracked
+*
+!.gitignore
+!README.md
