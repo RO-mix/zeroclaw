@@ -60,4 +60,6 @@ pub mod ocf_validation;
 pub mod relevance_benchmarks;
 pub mod production_readiness;
 
+pub mod graph_rag_benchmarks;
+
 pub use sota_memory_harness::*;

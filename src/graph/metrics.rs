@@ -21,6 +21,11 @@ pub struct GraphMetrics {
     queries_failed: AtomicU64,
     extractions_performed: AtomicU64,
     extractions_failed: AtomicU64,
+    graph_rag_queries: AtomicU64,
+    graph_rag_seed_hits: AtomicU64,
+    graph_rag_bfs_hits: AtomicU64,
+    graph_rag_latency_sum_us: AtomicU64,
+
     plans_created: AtomicU64,
     plans_completed: AtomicU64,
     plans_failed: AtomicU64,
@@ -98,6 +103,19 @@ impl GraphMetrics {
         self.extractions_failed.fetch_add(1, Ordering::Relaxed);
     }
 
+    // ── Graph-RAG metrics ──
+
+    /// Record a graph-RAG query with seed and BFS entity counts.
+    pub fn record_graph_rag_query(&self, seed_hits: u64, bfs_hits: u64, latency: Duration) {
+        self.graph_rag_queries.fetch_add(1, Ordering::Relaxed);
+        self.graph_rag_seed_hits
+            .fetch_add(seed_hits, Ordering::Relaxed);
+        self.graph_rag_bfs_hits
+            .fetch_add(bfs_hits, Ordering::Relaxed);
+        self.graph_rag_latency_sum_us
+            .fetch_add(latency.as_micros() as u64, Ordering::Relaxed);
+    }
+
     // ── Plan metrics ──
 
     /// Record a plan creation.
@@ -134,6 +152,7 @@ impl GraphMetrics {
         let queries = self.queries_executed.load(Ordering::Relaxed);
         let extractions = self.extractions_performed.load(Ordering::Relaxed);
         let actions = self.actions_executed.load(Ordering::Relaxed);
+        let rag_queries = self.graph_rag_queries.load(Ordering::Relaxed);
 
         MetricsSnapshot {
             entities_created: self.entities_created.load(Ordering::Relaxed),
@@ -152,6 +171,14 @@ impl GraphMetrics {
             extractions_failed: self.extractions_failed.load(Ordering::Relaxed),
             avg_extraction_latency_ms: if extractions > 0 {
                 (self.extraction_latency_sum_us.load(Ordering::Relaxed) / extractions / 1000) as f64
+            } else {
+                0.0
+            },
+            graph_rag_queries: rag_queries,
+            graph_rag_seed_hits: self.graph_rag_seed_hits.load(Ordering::Relaxed),
+            graph_rag_bfs_hits: self.graph_rag_bfs_hits.load(Ordering::Relaxed),
+            avg_graph_rag_latency_ms: if rag_queries > 0 {
+                (self.graph_rag_latency_sum_us.load(Ordering::Relaxed) / rag_queries / 1000) as f64
             } else {
                 0.0
             },
@@ -236,6 +263,32 @@ impl GraphMetrics {
             snap.extractions_failed
         ));
 
+        // Graph-RAG metrics
+        output.push_str("# HELP zeroclaw_graph_rag_queries_total Total graph-RAG queries\n");
+        output.push_str("# TYPE zeroclaw_graph_rag_queries_total counter\n");
+        output.push_str(&format!(
+            "zeroclaw_graph_rag_queries_total {}\n",
+            snap.graph_rag_queries
+        ));
+
+        output.push_str(
+            "# HELP zeroclaw_graph_rag_seed_hits_total Total seed entities from graph-RAG\n",
+        );
+        output.push_str("# TYPE zeroclaw_graph_rag_seed_hits_total counter\n");
+        output.push_str(&format!(
+            "zeroclaw_graph_rag_seed_hits_total {}\n",
+            snap.graph_rag_seed_hits
+        ));
+
+        output.push_str(
+            "# HELP zeroclaw_graph_rag_bfs_hits_total Total BFS-expanded entities from graph-RAG\n",
+        );
+        output.push_str("# TYPE zeroclaw_graph_rag_bfs_hits_total counter\n");
+        output.push_str(&format!(
+            "zeroclaw_graph_rag_bfs_hits_total {}\n",
+            snap.graph_rag_bfs_hits
+        ));
+
         // Plan metrics
         output.push_str("# HELP zeroclaw_graph_plans_total Total plans created\n");
         output.push_str("# TYPE zeroclaw_graph_plans_total counter\n");
@@ -285,6 +338,10 @@ pub struct MetricsSnapshot {
     pub extractions_performed: u64,
     pub extractions_failed: u64,
     pub avg_extraction_latency_ms: f64,
+    pub graph_rag_queries: u64,
+    pub graph_rag_seed_hits: u64,
+    pub graph_rag_bfs_hits: u64,
+    pub avg_graph_rag_latency_ms: f64,
     pub plans_created: u64,
     pub plans_completed: u64,
     pub plans_failed: u64,
@@ -315,6 +372,12 @@ impl MetricsSnapshot {
                 "performed": self.extractions_performed,
                 "failed": self.extractions_failed,
                 "avg_latency_ms": self.avg_extraction_latency_ms,
+            },
+            "graph_rag": {
+                "queries": self.graph_rag_queries,
+                "seed_hits": self.graph_rag_seed_hits,
+                "bfs_hits": self.graph_rag_bfs_hits,
+                "avg_latency_ms": self.avg_graph_rag_latency_ms,
             },
             "plans": {
                 "created": self.plans_created,

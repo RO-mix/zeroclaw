@@ -126,8 +126,10 @@ impl PipelinedMemoryLoader {
             stage_timeout_ms,
             cognitive_memory: None,
             grafeo_url: None,
+            grafeo_namespace: None,
             use_rrf_fusion: true,
             rrf_k: 60,
+            graph_rag_hops: 2,
         };
 
         Self {
@@ -156,9 +158,11 @@ impl PipelinedMemoryLoader {
             cache_ttl: Duration::from_secs(300),
             stage_timeout_ms,
             cognitive_memory,
-            grafeo_url,
+            grafeo_url: grafeo_url.clone(),
+            grafeo_namespace: None,
             use_rrf_fusion: true,
             rrf_k: 60,
+            graph_rag_hops: 2,
         };
 
         Self {

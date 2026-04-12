@@ -473,6 +473,208 @@ curl -X POST http://localhost:7474/query \
 
 ---
 
+## B9: SOTA Graph-RAG Integration Benchmark
+
+**ID:** `sota-graphrag-integration`
+**Периодичность:** При изменениях в `src/memory/retrieval.rs`, `services/ingestion_service/core/`, или Graph-RAG pipeline
+**Branch:** `feature/sota-memory`
+
+### Обзор
+
+10-фазный бенчмарк, тестирующий полный Graph-RAG pipeline: от ingestion документа до multi-turn диалогов с LLM-as-a-Judge оценкой. Объединяет unit-тесты, integration-тесты, micro-бенчмарки алгоритмов и Prometheus-метрики.
+
+### Компоненты
+
+| Файл | Назначение |
+|------|-----------|
+| `tests/pilot/sota_benchmark_full.py` | Master orchestrator (10 фаз) |
+| `tests/pilot/benchmark_graphrag.py` | 8 Graph-RAG запросов L1-L4 |
+| `tests/pilot/multi_turn_judge.py` | 5 multi-turn диалогов + LLM-as-a-Judge |
+| `tests/pilot/prometheus_collector.py` | Prometheus scrape + delta |
+| `tests/pilot/ingest_benchmark_doc.py` | Ingestion документа в Qdrant + Grafeo |
+| `tests/pilot/test_integration_graphrag.py` | 6 Python integration тестов (real services) |
+| `tests/e2e/graph_rag_benchmarks.rs` | 6 Rust E2E тестов |
+
+### 10 фаз
+
+| Фаза | Название | Что делает |
+|------|---------|-----------|
+| 1 | Service Health | Проверка 7 backend-сервисов (Qdrant, Grafeo, Honcho, Embedding, Ingestion, Gateway, Redis) |
+| 2 | Ingest | Ingestion `sota-hybrid-memory.md`: chunking, entity extraction, embedding, upsert в Qdrant + Grafeo |
+| 3 | Prometheus Baseline | Scrape `/metrics` до бенчмарка |
+| 4 | Graph-RAG Queries | 8 запросов разной сложности (L1-L4) через `/v1/query` |
+| 5 | Multi-Turn Judge | 5 сценариев multi-turn диалогов с scoring |
+| 6 | Ablation | Сравнение full pipeline vs vector-only |
+| 7 | Prometheus Post | Scrape `/metrics` после бенчмарка, вычисление дельт |
+| 8 | Ingestion Metrics | Сбор `/v1/metrics` из Ingestion Service |
+| 9 | Algo Micro-Benchmarks | QueryDecomposer (20 запросов), Grafeo algos (PageRank, Louvain, CC, BFS), AgREE loop (10 cases), Qdrant search modes |
+| 10 | Report | Unified JSON + console отчёт |
+
+### Метрики
+
+#### Pipeline Latency (фаза 4)
+
+| Метрика | Описание | Target |
+|---------|----------|--------|
+| `decompose_ms` | QueryDecomposer latency | < 10 |
+| `vector_search_ms` | Qdrant search per sub-question | < 200 |
+| `graph_seeds_ms` | Grafeo keyword seed lookup | < 100 |
+| `local_graph_ms` | LocalGraphBuilder build+analyze | < 500 |
+| `agree_ms` | AgREE evaluation loop | < 100 |
+| `total_query_ms` | Full `/v1/query` pipeline | < 2000 |
+
+#### IR Quality (фаза 4)
+
+| Метрика | Описание | Target |
+|---------|----------|--------|
+| `entity_hit_rate` | Queries with non-zero entity matches | > 0.6 |
+| `agree_sufficient_rate` | Queries reaching SUFFICIENT verdict | > 0.5 |
+| `avg_passages` | Average passages per query | > 3 |
+| `avg_sub_questions` | Average sub-questions per query | > 1.5 |
+
+#### LLM-as-a-Judge (фаза 5)
+
+| Метрика | Описание | Target | Weight |
+|---------|----------|--------|--------|
+| `relevance` | Релевантность ответа запросу | > 0.7 | 0.25 |
+| `completeness` | Полнота ответа | > 0.6 | 0.20 |
+| `precision` | Точность/фокусированность | > 0.7 | 0.15 |
+| `hallucination_free` | Отсутствие галлюцинаций | > 0.9 | 0.15 |
+| `evidence_grounded` | Цитирование источников | > 0.5 | 0.15 |
+| `context_used` | Использование памяти vs параметрического знания | > 0.4 | 0.10 |
+
+#### Algorithm Micro-Benchmarks (фаза 9)
+
+| Алгоритм | Категория | Target |
+|----------|-----------|--------|
+| QueryDecomposer.decompose | decomposer | < 5ms avg |
+| Grafeo PageRank | grafeo | < 100ms |
+| Grafeo Louvain | grafeo | < 100ms |
+| Grafeo ConnectedComponents | grafeo | < 50ms |
+| Grafeo BFS | grafeo | < 50ms |
+| AgREE.evaluate | agree | < 2ms avg |
+| Qdrant dense search | qdrant | < 100ms |
+
+#### Prometheus Counters (дельты, фаза 7)
+
+| Counter | Описание |
+|---------|----------|
+| `zeroclaw_graph_rag_queries_total` | Количество graph-RAG запросов |
+| `zeroclaw_graph_rag_seed_entities_total` | Seed-сущности найденные |
+| `zeroclaw_graph_rag_stage_duration_seconds` | Histogram длительности graph_rag stage |
+| `zeroclaw_tool_calls_total{tool="project_knowledge"}` | Вызовы project_knowledge tool |
+| `zeroclaw_llm_requests_total` | LLM вызовы по модели |
+| `zeroclaw_cache_hits_total` | Cache hits |
+
+### 5 Multi-Turn сценариев
+
+| ID | Название | Turns | Тестирует |
+|----|---------|-------|-----------|
+| `knowledge_accumulation` | Knowledge Accumulation | 3 | Store → recall → cross-reference |
+| `graph_rag_activation` | Graph-RAG Activation | 4 | RAG hint → deep query → comparison |
+| `context_evolution` | Context Window Evolution | 5 | Progressive follow-ups → synthesis → summary |
+| `contradiction_handling` | Contradiction Handling | 3 | Store → correct → recall latest |
+| `degradation_awareness` | Degradation Awareness | 3 | Baseline → RAG → graceful degradation |
+
+### Rust E2E тесты
+
+| Тест | Что проверяет |
+|------|--------------|
+| `test_graph_vector_bidirectional_linking` | Grafeo entity → Qdrant chunks → round-trip, MERGE idempotency |
+| `test_qdrant_hybrid_search` | Dense vector search, score threshold, result ordering |
+| `test_grafeo_native_algorithms` | PageRank, Connected Components, BFS traversal |
+| `test_enriched_triplet_schema` | Meta-properties survive ingestion, ON MATCH SET updates |
+| `test_retrieval_pipeline_graph_rag_stage` | Full RetrievalPipeline с graph_rag stage |
+| `test_graceful_degradation_graph_rag` | Grafeo down → fallback, no panic |
+
+### Pipeline Instrumentation
+
+Timer/counter instrumentation добавлена в:
+
+**Python (Ingestion Service):**
+- `query_decomposer.py`: `decompose_deterministic`, `decompose_llm_refine`, `extract_keywords`, `decompose_total`, `decompose_complex`
+- `local_graph_builder.py`: `local_graph_build`, `local_graph_analyze`, `local_graph_cleanup`, `grafeo_pagerank`, `grafeo_louvain`, `grafeo_connected_components`, `grafeo_betweenness`
+- `agree_loop.py`: `agree_evaluate`, `agree_sufficient`, `agree_gaps_found`, `agree_max_iterations`
+- `schema_graph_builder.py`: `schema_extract_markdown`, `schema_extract_custom`, `schema_extract_full`
+- `app.py /v1/query`: per-step `record_latency` → MetricsCollector
+
+**Rust (ZeroClaw):**
+- `src/observability/prometheus.rs`: `zeroclaw_graph_rag_queries_total`, `zeroclaw_graph_rag_seed_entities_total`, `zeroclaw_graph_rag_stage_duration_seconds`
+- `src/graph/metrics.rs`: `graph_rag_queries`, `graph_rag_seed_hits`, `graph_rag_bfs_hits`, `graph_rag_latency_sum_us`
+- `src/memory/retrieval.rs`: timing + `GraphMetrics.record_graph_rag_query()` в `query_graph_rag()`
+
+### Команды запуска
+
+```bash
+# Full benchmark (все 10 фаз)
+python tests/pilot/sota_benchmark_full.py --output benchmarks/sota-full.json
+
+# Только определённые фазы
+python tests/pilot/sota_benchmark_full.py --phases 1,4,9 --output benchmarks/sota-quick.json
+
+# С LLM-as-a-Judge scoring (требует Gateway)
+python tests/pilot/sota_benchmark_full.py --llm-judge --output benchmarks/sota-judge.json
+
+# Только Graph-RAG запросы
+python tests/pilot/benchmark_graphrag.py
+
+# Только multi-turn диалоги
+python tests/pilot/multi_turn_judge.py --scenario graph_rag_activation
+
+# Prometheus delta
+python tests/pilot/prometheus_collector.py --wait 30 --output metrics_delta.json
+
+# Rust E2E тесты (требует Docker stack)
+cargo test --test test_e2e graph_rag_benchmarks -- --nocapture
+
+# Python integration тесты (требует Docker stack)
+python -m pytest tests/pilot/test_integration_graphrag.py -v
+
+# Unit тесты (без Docker)
+python -m pytest tests/pilot/ -m "not integration" -q
+```
+
+### Формат отчёта
+
+```
+══════════════════════════════════════════════════════════════════════
+  SOTA Integration Benchmark Report
+  2026-04-12T10:00:00
+  Total Duration: 45230ms
+══════════════════════════════════════════════════════════════════════
+
+  Service Health:
+    [OK] qdrant: http://localhost:6444 (12ms)
+    [OK] grafeo: http://localhost:7474 (8ms)
+    [OK] honcho: http://localhost:8000 (15ms)
+    [OK] embedding: localhost:7777
+    [OK] ingestion: http://localhost:8888 (5ms)
+
+  Phase Summary:
+    [OK] Phase 1: Service Health Check (45ms)
+    [OK] Phase 2: Ingest Benchmark Document (3200ms)
+    [OK] Phase 3: Prometheus Baseline (120ms)
+    [OK] Phase 4: Graph-RAG Queries (8500ms)
+    [OK] Phase 5: Multi-Turn Judge (25000ms)
+    [OK] Phase 6: Ablation Study (4100ms)
+    [OK] Phase 7: Prometheus Post-Benchmark (80ms)
+    [OK] Phase 8: Ingestion Metrics (50ms)
+    [OK] Phase 9: Algorithm Micro-Benchmarks (2800ms)
+    [OK] Phase 10: Report Generation (10ms)
+
+  Algorithm Micro-Benchmarks:
+    decomposer: 20/20 passed, avg=1.2ms, p50=0.8ms, max=5.1ms
+    grafeo: 4/4 passed, avg=45ms, p50=38ms, max=92ms
+    agree: 8/10 passed, avg=0.3ms, p50=0.2ms, max=1.1ms
+
+  Overall Summary:
+    phases_passed: 10
+    overall_status: PASSED
+══════════════════════════════════════════════════════════════════════
+```
+
+---
+
 ## Версионирование
 
 | Версия | Дата | Изменения |
@@ -480,3 +682,4 @@ curl -X POST http://localhost:7474/query \
 | 1.0.0 | 2024-01-15 | Initial benchmark specification |
 | 1.1.0 | TBD | Add reranker benchmarks |
 | 1.2.0 | TBD | Add cognitive/graph stage benchmarks |
+| 2.0.0 | 2026-04-12 | B9: SOTA Graph-RAG Integration Benchmark (10-phase orchestrator, multi-turn judge, Prometheus metrics, algorithm micro-benchmarks) |

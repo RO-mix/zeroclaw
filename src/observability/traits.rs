@@ -113,6 +113,13 @@ pub enum ObserverEvent {
     },
     /// Recovery from a failed deployment has completed.
     RecoveryCompleted { deploy_id: String },
+    /// A graph-RAG retrieval query completed.
+    GraphRagQuery {
+        seed_entities: u64,
+        bfs_entities: u64,
+        duration: Duration,
+        success: bool,
+    },
 }
 
 /// Numeric metrics emitted by the agent runtime.
@@ -142,6 +149,8 @@ pub enum ObserverMetric {
     DeploymentLeadTime(Duration),
     /// Time elapsed to recover from a failed deployment.
     RecoveryTime(Duration),
+    /// Duration of a graph-RAG retrieval stage.
+    GraphRagStageDuration(Duration),
 }
 
 /// Core observability trait for recording agent runtime telemetry.

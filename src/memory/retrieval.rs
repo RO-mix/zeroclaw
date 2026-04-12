@@ -29,7 +29,7 @@ struct CachedResult {
 /// Multi-stage retrieval pipeline configuration.
 #[derive(Clone)]
 pub struct RetrievalConfig {
-    /// Ordered list of stages: "cache", "fts", "vector", "cognitive", "graph".
+    /// Ordered list of stages: "cache", "fts", "vector", "cognitive", "graph", "graph_rag".
     pub stages: Vec<String>,
     /// FTS score above which to early-return without vector stage.
     pub fts_early_return_score: f64,
@@ -41,12 +41,16 @@ pub struct RetrievalConfig {
     pub stage_timeout_ms: u64,
     /// Optional cognitive memory backend (Honcho) for "cognitive" stage.
     pub cognitive_memory: Option<Arc<dyn Memory>>,
-    /// Optional Grafeo URL for "graph" stage.
+    /// Optional Grafeo URL for "graph" and "graph_rag" stages.
     pub grafeo_url: Option<String>,
+    /// Grafeo namespace for graph_rag queries (e.g. "sota_benchmark").
+    pub grafeo_namespace: Option<String>,
     /// Enable RRF (Reciprocal Rank Fusion) for multi-stage results.
     pub use_rrf_fusion: bool,
     /// RRF k parameter (smoothing constant, typically 60).
     pub rrf_k: u32,
+    /// BFS traversal depth for graph_rag evidence chains (default: 2).
+    pub graph_rag_hops: usize,
 }
 
 impl std::fmt::Debug for RetrievalConfig {
@@ -59,8 +63,10 @@ impl std::fmt::Debug for RetrievalConfig {
             .field("stage_timeout_ms", &self.stage_timeout_ms)
             .field("cognitive_memory", &self.cognitive_memory.as_ref().map(|_| "Some(...)"))
             .field("grafeo_url", &self.grafeo_url)
+            .field("grafeo_namespace", &self.grafeo_namespace)
             .field("use_rrf_fusion", &self.use_rrf_fusion)
             .field("rrf_k", &self.rrf_k)
+            .field("graph_rag_hops", &self.graph_rag_hops)
             .finish()
     }
 }
@@ -75,8 +81,10 @@ impl Default for RetrievalConfig {
             stage_timeout_ms: 500,
             cognitive_memory: None,
             grafeo_url: None,
+            grafeo_namespace: None,
             use_rrf_fusion: true,
             rrf_k: 60,
+            graph_rag_hops: 2,
         }
     }
 }
@@ -290,6 +298,47 @@ impl RetrievalPipeline {
                         }
                     }
                 }
+                "graph_rag" => {
+                    if let Some(ref url) = self.config.grafeo_url {
+                        let ns = self.config.grafeo_namespace.as_deref().unwrap_or("default");
+                        match tokio::time::timeout(
+                            timeout,
+                            self.query_graph_rag(
+                                url,
+                                query,
+                                ns,
+                                limit,
+                                self.config.graph_rag_hops,
+                            ),
+                        )
+                        .await
+                        {
+                            Ok(Ok(entries)) => {
+                                tracing::debug!(
+                                    "retrieval pipeline: graph_rag stage returned {} entries",
+                                    entries.len()
+                                );
+                                let ranked: Vec<(String, f32)> = entries
+                                    .iter()
+                                    .map(|e| (e.key.clone(), e.score.unwrap_or(0.6) as f32))
+                                    .collect();
+                                stage_results.push(ranked);
+                                for entry in entries {
+                                    entry_map.insert(entry.key.clone(), entry);
+                                }
+                            }
+                            Ok(Err(e)) => {
+                                tracing::warn!("retrieval pipeline: graph_rag stage failed: {e}");
+                            }
+                            Err(_) => {
+                                tracing::warn!(
+                                    "retrieval pipeline: graph_rag stage timed out after {}ms",
+                                    self.config.stage_timeout_ms
+                                );
+                            }
+                        }
+                    }
+                }
                 other => {
                     tracing::warn!("retrieval pipeline: unknown stage '{other}', skipping");
                 }
@@ -424,6 +473,269 @@ impl RetrievalPipeline {
         Ok(entries)
     }
 
+    /// Graph-RAG retrieval: query Grafeo for entities matching keywords,
+    /// traverse BFS for evidence chains, collect source_chunk_ids.
+    ///
+    /// Returns entities with their content and linked chunk references.
+    /// Chunk resolution from Qdrant is handled by the caller.
+    async fn query_graph_rag(
+        &self,
+        grafeo_url: &str,
+        query: &str,
+        namespace: &str,
+        limit: usize,
+        hops: usize,
+    ) -> anyhow::Result<Vec<MemoryEntry>> {
+        let t_start = std::time::Instant::now();
+
+        let keywords: Vec<&str> = query
+            .split_whitespace()
+            .filter(|w| w.len() > 2)
+            .take(6)
+            .collect();
+
+        if keywords.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_millis(self.config.stage_timeout_ms))
+            .build()?;
+
+        let base = grafeo_url.trim_end_matches('/');
+
+        // Phase 1: Find seed entities by keyword match, return with source_chunk_ids
+        let keyword_pattern = keywords
+            .iter()
+            .map(|w| w.replace('\'', "\\'"))
+            .collect::<Vec<_>>()
+            .join("|");
+
+        let seed_cypher = format!(
+            "MATCH (n) WHERE n.namespace = '{}' AND n.name =~ '(?i).*({}).*' \
+             RETURN n.id, n.name, n.label, n.description, n.source_chunk_ids, n.confidence \
+             LIMIT {}",
+            namespace, keyword_pattern, limit
+        );
+
+        let seed_resp = client
+            .post(format!("{}/cypher", base))
+            .json(&serde_json::json!({ "query": seed_cypher }))
+            .send()
+            .await?;
+
+        if !seed_resp.status().is_success() {
+            return Err(anyhow::anyhow!(
+                "Grafeo graph_rag seed query failed: {}",
+                seed_resp.status()
+            ));
+        }
+
+        let seed_result: serde_json::Value = seed_resp.json().await?;
+        let seed_rows = Self::parse_grafeo_rows(&seed_result);
+
+        if seed_rows.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut entries = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut bfs_frontier: Vec<String> = Vec::new();
+
+        for row in &seed_rows {
+            let id = row.get("n.id").and_then(|v| v.as_str()).unwrap_or("");
+            if id.is_empty() || !seen_ids.insert(id.to_string()) {
+                continue;
+            }
+
+            let name = row.get("n.name").and_then(|v| v.as_str()).unwrap_or(id);
+            let label = row.get("n.label").and_then(|v| v.as_str()).unwrap_or("Entity");
+            let desc = row
+                .get("n.description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let confidence = row
+                .get("n.confidence")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.5);
+
+            let chunk_ids = row
+                .get("n.source_chunk_ids")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+
+            let content = if desc.is_empty() {
+                format!("[{}] {}", label, name)
+            } else {
+                format!("[{}] {}: {}", label, name, desc)
+            };
+
+            entries.push(MemoryEntry {
+                id: id.to_string(),
+                key: format!("graph_rag:{}", id),
+                content: if chunk_ids.is_empty() {
+                    content
+                } else {
+                    format!("{} (chunks: {})", content, chunk_ids)
+                },
+                category: super::traits::MemoryCategory::Core,
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                session_id: None,
+                score: Some(confidence),
+                namespace: namespace.to_string(),
+                importance: Some(confidence),
+                superseded_by: None,
+            });
+
+            bfs_frontier.push(id.to_string());
+        }
+
+        let seed_count = entries.len() as u64;
+
+        // Phase 2: BFS expansion (1-N hops) for evidence chains
+        if hops > 0 && !bfs_frontier.is_empty() {
+            let seed_ids = bfs_frontier
+                .iter()
+                .map(|id| format!("'{}'", id.replace('\'', "\\'")))
+                .collect::<Vec<_>>()
+                .join(", ");
+
+            let bfs_cypher = format!(
+                "MATCH (a)-[r]-(b) WHERE a.id IN [{}] AND b.namespace = '{}' \
+                 RETURN DISTINCT b.id, b.name, b.label, b.description, \
+                 b.source_chunk_ids, b.confidence, type(r) as rel_type \
+                 LIMIT {}",
+                seed_ids,
+                namespace,
+                limit
+            );
+
+            if let Ok(bfs_resp) = client
+                .post(format!("{}/cypher", base))
+                .json(&serde_json::json!({ "query": bfs_cypher }))
+                .send()
+                .await
+            {
+                if bfs_resp.status().is_success() {
+                    if let Ok(bfs_result) = bfs_resp.json::<serde_json::Value>().await {
+                        let bfs_rows = Self::parse_grafeo_rows(&bfs_result);
+
+                        for row in &bfs_rows {
+                            let id = row.get("b.id").and_then(|v| v.as_str()).unwrap_or("");
+                            if id.is_empty() || !seen_ids.insert(id.to_string()) {
+                                continue;
+                            }
+
+                            let name =
+                                row.get("b.name").and_then(|v| v.as_str()).unwrap_or(id);
+                            let label = row
+                                .get("b.label")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Entity");
+                            let desc = row
+                                .get("b.description")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let rel = row
+                                .get("rel_type")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("RELATED");
+                            let confidence = row
+                                .get("b.confidence")
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(0.4);
+
+                            let content = if desc.is_empty() {
+                                format!("[{}] {} (via {})", label, name, rel)
+                            } else {
+                                format!("[{}] {}: {} (via {})", label, name, desc, rel)
+                            };
+
+                            // BFS-expanded entities get a discount on score
+                            entries.push(MemoryEntry {
+                                id: id.to_string(),
+                                key: format!("graph_rag:{}", id),
+                                content,
+                                category: super::traits::MemoryCategory::Core,
+                                timestamp: chrono::Utc::now().to_rfc3339(),
+                                session_id: None,
+                                score: Some(confidence * 0.8),
+                                namespace: namespace.to_string(),
+                                importance: Some(confidence * 0.8),
+                                superseded_by: None,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        let elapsed = t_start.elapsed();
+        let bfs_count = entries.len() as u64 - seed_count;
+        tracing::info!(
+            seed_entities = seed_count,
+            bfs_entities = bfs_count,
+            duration_ms = elapsed.as_millis(),
+            "graph_rag query completed"
+        );
+
+        crate::graph::metrics::global_metrics().record_graph_rag_query(
+            seed_count,
+            bfs_count,
+            elapsed,
+        );
+
+        Ok(entries)
+    }
+
+    /// Parse Grafeo response into a list of row maps.
+    ///
+    /// Handles both `{columns, rows}` and `{results: [{...}]}` response formats.
+    fn parse_grafeo_rows(result: &serde_json::Value) -> Vec<HashMap<String, serde_json::Value>> {
+        // Format 1: {columns: [...], rows: [[...], ...]}
+        if let (Some(cols), Some(rows)) = (
+            result.get("columns").and_then(|c| c.as_array()),
+            result.get("rows").and_then(|r| r.as_array()),
+        ) {
+            let col_names: Vec<&str> = cols.iter().filter_map(|c| c.as_str()).collect();
+            return rows
+                .iter()
+                .filter_map(|row| {
+                    let cells = row.as_array()?;
+                    let mut map = HashMap::new();
+                    for (i, col) in col_names.iter().enumerate() {
+                        if let Some(val) = cells.get(i) {
+                            map.insert(col.to_string(), val.clone());
+                        }
+                    }
+                    Some(map)
+                })
+                .collect();
+        }
+
+        // Format 2: {results: [{col1: val1, ...}, ...]}
+        if let Some(results) = result.get("results").and_then(|r| r.as_array()) {
+            return results
+                .iter()
+                .filter_map(|row| {
+                    row.as_object().map(|obj| {
+                        obj.iter()
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
+                    })
+                })
+                .collect();
+        }
+
+        Vec::new()
+    }
+
     /// Invalidate the hot cache (e.g. after a store operation).
     pub fn invalidate_cache(&self) {
         self.hot_cache.lock().clear();
@@ -532,6 +844,8 @@ mod tests {
         assert_eq!(config.stage_timeout_ms, 500);
         assert!(config.cognitive_memory.is_none());
         assert!(config.grafeo_url.is_none());
+        assert!(config.grafeo_namespace.is_none());
+        assert_eq!(config.graph_rag_hops, 2);
     }
 
     #[test]
@@ -541,6 +855,7 @@ mod tests {
         assert!(debug_str.contains("RetrievalConfig"));
         assert!(debug_str.contains("stages"));
         assert!(debug_str.contains("use_rrf_fusion"));
+        assert!(debug_str.contains("graph_rag_hops"));
     }
 
     #[test]
@@ -564,6 +879,58 @@ mod tests {
         };
         assert!(config.grafeo_url.is_some());
         assert_eq!(config.grafeo_url.as_ref().unwrap(), "http://localhost:8000");
+    }
+
+    #[test]
+    fn retrieval_config_with_graph_rag() {
+        let config = RetrievalConfig {
+            stages: vec!["cache".into(), "vector".into(), "graph_rag".into()],
+            grafeo_url: Some("http://localhost:8000".into()),
+            grafeo_namespace: Some("sota_benchmark".into()),
+            graph_rag_hops: 3,
+            ..Default::default()
+        };
+        assert!(config.stages.contains(&"graph_rag".to_string()));
+        assert_eq!(config.grafeo_namespace.as_deref(), Some("sota_benchmark"));
+        assert_eq!(config.graph_rag_hops, 3);
+    }
+
+    #[test]
+    fn parse_grafeo_rows_columns_format() {
+        let result = serde_json::json!({
+            "columns": ["n.id", "n.name", "n.label"],
+            "rows": [
+                ["id1", "Qdrant", "Technology"],
+                ["id2", "Grafeo", "Technology"]
+            ]
+        });
+
+        let rows = RetrievalPipeline::parse_grafeo_rows(&result);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].get("n.id").and_then(|v| v.as_str()), Some("id1"));
+        assert_eq!(rows[0].get("n.name").and_then(|v| v.as_str()), Some("Qdrant"));
+        assert_eq!(rows[1].get("n.label").and_then(|v| v.as_str()), Some("Technology"));
+    }
+
+    #[test]
+    fn parse_grafeo_rows_results_format() {
+        let result = serde_json::json!({
+            "results": [
+                {"n.id": "id1", "n.name": "Entity1"},
+                {"n.id": "id2", "n.name": "Entity2"}
+            ]
+        });
+
+        let rows = RetrievalPipeline::parse_grafeo_rows(&result);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].get("n.id").and_then(|v| v.as_str()), Some("id1"));
+    }
+
+    #[test]
+    fn parse_grafeo_rows_empty() {
+        let result = serde_json::json!({});
+        let rows = RetrievalPipeline::parse_grafeo_rows(&result);
+        assert!(rows.is_empty());
     }
 
     #[test]

@@ -1,16 +1,18 @@
-/// Multiplexed memory backend: 4-layer "Tri-Brain + Graph" architecture.
+/// Multiplexed memory backend: 5-layer architecture.
 ///
 /// Used when `backend = "hybrid"`.
 /// - SQLite: Always enabled (primary storage + FTS5 + local vectors)
 /// - Qdrant: Enabled when `[memory.qdrant].url` is configured
 /// - Grafeo: Enabled when `[memory.grafeo].enabled = true`
 /// - Honcho: Enabled when `[memory.honcho].enabled = true`
+/// - KnowledgeGraph: Enabled when `[knowledge].enabled = true` (local SQLite graph)
 ///
 /// Includes `hybrid_recall` for graph-first retrieval strategy.
 use crate::config::schema::{GrafeoConfig, HonchoConfig, QdrantConfig};
 use crate::memory::embeddings::EmbeddingProvider;
 use crate::memory::grafeo::GrafeoMemory;
 use crate::memory::honcho::HonchoMemory;
+use crate::memory::knowledge_graph::KnowledgeGraph;
 use crate::memory::qdrant::QdrantMemory;
 use crate::memory::sqlite::SqliteMemory;
 use crate::memory::traits::{ExportFilter, Memory, MemoryCategory, MemoryEntry, ProceduralMessage};
@@ -25,6 +27,7 @@ pub struct MultiplexMemory {
     vector: Option<Arc<QdrantMemory>>,
     graph: Option<Arc<GrafeoMemory>>,
     cognitive: Option<Arc<HonchoMemory>>,
+    local_graph: Option<Arc<KnowledgeGraph>>,
 }
 
 impl MultiplexMemory {
@@ -39,7 +42,18 @@ impl MultiplexMemory {
             vector: vector.map(Arc::new),
             graph: graph.map(Arc::new),
             cognitive: cognitive.map(Arc::new),
+            local_graph: None,
         }
+    }
+
+    pub fn with_knowledge_graph(mut self, kg: Arc<KnowledgeGraph>) -> Self {
+        self.local_graph = Some(kg);
+        self
+    }
+
+    /// Inject a KnowledgeGraph after construction (e.g. when shared with tools).
+    pub fn set_knowledge_graph(&mut self, kg: Arc<KnowledgeGraph>) {
+        self.local_graph = Some(kg);
     }
 }
 
@@ -445,6 +459,7 @@ pub struct RecallSources {
     pub qdrant_count: usize,
     pub honcho_count: usize,
     pub graph_count: usize,
+    pub knowledge_graph_count: usize,
     pub degraded: bool,
     pub errors: Vec<String>,
 }
@@ -458,8 +473,8 @@ pub struct GraphEntity {
 }
 
 impl MultiplexMemory {
-    /// Graph-first hybrid recall: query all 4 layers in parallel,
-    /// merge results. Graceful degradation on failures.
+    /// Graph-first hybrid recall: query all 5 layers in parallel,
+    /// merge results, populate graph_entities. Graceful degradation on failures.
     pub async fn hybrid_recall(
         &self,
         query: &str,
@@ -496,10 +511,73 @@ impl MultiplexMemory {
             }
         };
 
-        let (sqlite_result, qdrant_result, grafeo_result, honcho_result) =
-            tokio::join!(sqlite_future, qdrant_future, grafeo_future, honcho_future);
+        let kg = self.local_graph.clone();
+        let kg_query = query.to_string();
+        let kg_limit = limit / 2;
+        let kg_future = async move {
+            let Some(kg) = kg else {
+                return Ok::<_, anyhow::Error>((Vec::new(), Vec::new()));
+            };
+            tokio::task::spawn_blocking(move || {
+                let search_results = kg.query_by_similarity(&kg_query, kg_limit)?;
 
-        // SQLite (primary) - always required
+                let mut entities = Vec::new();
+                let mut entries = Vec::new();
+
+                for sr in search_results {
+                    let node = &sr.node;
+                    let mut props = HashMap::new();
+                    for tag in &node.tags {
+                        props.entry("tags".to_string())
+                            .and_modify(|v: &mut serde_json::Value| {
+                                if let Some(arr) = v.as_array_mut() {
+                                    arr.push(serde_json::Value::String(tag.clone()));
+                                }
+                            })
+                            .or_insert_with(|| serde_json::json!([tag]));
+                    }
+                    if let Some(ref proj) = node.source_project {
+                        props.insert(
+                            "source_project".to_string(),
+                            serde_json::Value::String(proj.clone()),
+                        );
+                    }
+
+                    entities.push(GraphEntity {
+                        id: node.id.clone(),
+                        name: node.title.clone(),
+                        entity_type: node.node_type.as_str().to_string(),
+                        properties: props,
+                    });
+
+                    entries.push(MemoryEntry {
+                        id: node.id.clone(),
+                        key: format!("kg:{}", node.title),
+                        content: node.content.clone(),
+                        category: MemoryCategory::Core,
+                        timestamp: node.updated_at.to_rfc3339(),
+                        session_id: None,
+                        score: Some(sr.score),
+                        namespace: "knowledge_graph".into(),
+                        importance: Some(sr.score),
+                        superseded_by: None,
+                    });
+                }
+
+                Ok((entities, entries))
+            })
+            .await?
+        };
+
+        let (sqlite_result, qdrant_result, grafeo_result, honcho_result, kg_result) =
+            tokio::join!(
+                sqlite_future,
+                qdrant_future,
+                grafeo_future,
+                honcho_future,
+                kg_future
+            );
+
         match sqlite_result {
             Ok(entries) => {
                 sources.sqlite_count = entries.len();
@@ -511,7 +589,6 @@ impl MultiplexMemory {
             }
         }
 
-        // Qdrant (vector) - optional
         match qdrant_result {
             Ok(entries) => {
                 sources.qdrant_count = entries.len();
@@ -526,7 +603,6 @@ impl MultiplexMemory {
             }
         }
 
-        // Grafeo (graph) - optional
         match grafeo_result {
             Ok(entries) => {
                 sources.graph_count = entries.len();
@@ -541,7 +617,6 @@ impl MultiplexMemory {
             }
         }
 
-        // Honcho (cognitive) - optional
         match honcho_result {
             Ok(entries) => {
                 sources.honcho_count = entries.len();
@@ -556,7 +631,22 @@ impl MultiplexMemory {
             }
         }
 
-        // Sort by importance/relevance and limit
+        let mut graph_entities = Vec::new();
+        match kg_result {
+            Ok((entities, entries)) => {
+                sources.knowledge_graph_count = entities.len();
+                graph_entities = entities;
+                for entry in entries {
+                    if !all_entries.iter().any(|e| e.key == entry.key) {
+                        all_entries.push(entry);
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::debug!("knowledge_graph recall skipped: {}", e);
+            }
+        }
+
         all_entries.sort_by(|a, b| {
             b.importance
                 .partial_cmp(&a.importance)
@@ -571,6 +661,7 @@ impl MultiplexMemory {
             qdrant = sources.qdrant_count,
             grafeo = sources.graph_count,
             honcho = sources.honcho_count,
+            knowledge_graph = sources.knowledge_graph_count,
             degraded = sources.degraded,
             elapsed_ms = elapsed,
             "hybrid_recall complete"
@@ -578,7 +669,7 @@ impl MultiplexMemory {
 
         Ok(HybridRecallResult {
             entries: all_entries,
-            graph_entities: Vec::new(),
+            graph_entities,
             sources,
         })
     }
@@ -586,11 +677,12 @@ impl MultiplexMemory {
 
 /// Build the sota_hybrid memory backend.
 ///
-/// Returns `MultiplexMemory` with:
+/// Returns `MultiplexMemory` with up to 5 layers:
 /// - SQLite (always enabled)
 /// - Qdrant (if url configured)
 /// - Grafeo (if enabled)
 /// - Honcho (if enabled)
+/// - KnowledgeGraph (if provided)
 pub fn build_sota_hybrid(
     sqlite: SqliteMemory,
     qdrant_cfg: &QdrantConfig,
@@ -598,7 +690,18 @@ pub fn build_sota_hybrid(
     honcho_cfg: &HonchoConfig,
     embedder: Arc<dyn EmbeddingProvider>,
 ) -> anyhow::Result<Box<dyn Memory>> {
-    // Build Qdrant if URL is configured
+    build_sota_hybrid_with_kg(sqlite, qdrant_cfg, grafeo_cfg, honcho_cfg, embedder, None)
+}
+
+/// Build with an optional pre-created KnowledgeGraph (shared with tools).
+pub fn build_sota_hybrid_with_kg(
+    sqlite: SqliteMemory,
+    qdrant_cfg: &QdrantConfig,
+    grafeo_cfg: &GrafeoConfig,
+    honcho_cfg: &HonchoConfig,
+    embedder: Arc<dyn EmbeddingProvider>,
+    knowledge_graph: Option<Arc<KnowledgeGraph>>,
+) -> anyhow::Result<Box<dyn Memory>> {
     let qdrant = qdrant_cfg
         .url
         .as_ref()
@@ -612,7 +715,6 @@ pub fn build_sota_hybrid(
             QdrantMemory::new_lazy(url, &qdrant_cfg.collection, qdrant_cfg.api_key.clone(), embedder)
         });
 
-    // Build Grafeo if enabled
     let grafeo = if grafeo_cfg.enabled {
         tracing::info!(
             "sota_hybrid: Grafeo graph layer enabled (url: {}, namespace: {})",
@@ -624,7 +726,6 @@ pub fn build_sota_hybrid(
         None
     };
 
-    // Build Honcho if enabled
     let honcho = if honcho_cfg.enabled {
         tracing::info!(
             "sota_hybrid: Honcho cognitive layer enabled (url: {})",
@@ -635,25 +736,37 @@ pub fn build_sota_hybrid(
         None
     };
 
+    let has_kg = knowledge_graph.is_some();
+
+    let mut mux = MultiplexMemory::new(sqlite, qdrant, grafeo, honcho);
+    if let Some(kg) = knowledge_graph {
+        mux = mux.with_knowledge_graph(kg);
+    }
+
     let layers = vec![
         "SQLite (primary)".to_string(),
-        if qdrant.is_some() {
+        if mux.vector.is_some() {
             "Qdrant (vector)".to_string()
         } else {
             "Qdrant (disabled)".to_string()
         },
-        if grafeo.is_some() {
+        if mux.graph.is_some() {
             "Grafeo (graph)".to_string()
         } else {
             "Grafeo (disabled)".to_string()
         },
-        if honcho.is_some() {
+        if mux.cognitive.is_some() {
             "Honcho (cognitive)".to_string()
         } else {
             "Honcho (disabled)".to_string()
         },
+        if has_kg {
+            "KnowledgeGraph (local)".to_string()
+        } else {
+            "KnowledgeGraph (disabled)".to_string()
+        },
     ];
     tracing::info!("sota_hybrid: Memory layers: {}", layers.join(" + "));
 
-    Ok(Box::new(MultiplexMemory::new(sqlite, qdrant, grafeo, honcho)))
+    Ok(Box::new(mux))
 }

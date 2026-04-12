@@ -436,6 +436,9 @@ impl Observer for OtelObserver {
             | ObserverEvent::RecoveryCompleted { .. } => {
                 // DORA deployment events: OTel pass-through not yet implemented.
             }
+            ObserverEvent::GraphRagQuery { .. } => {
+                // Graph-RAG events: OTel pass-through not yet implemented.
+            }
         }
     }
 
@@ -478,6 +481,9 @@ impl Observer for OtelObserver {
             }
             ObserverMetric::DeploymentLeadTime(_) | ObserverMetric::RecoveryTime(_) => {
                 // DORA metrics: OTel pass-through not yet implemented.
+            }
+            ObserverMetric::GraphRagStageDuration(_) => {
+                // Graph-RAG metrics: OTel pass-through not yet implemented.
             }
         }
     }

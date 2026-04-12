@@ -12,6 +12,10 @@ use uuid::Uuid;
 ///
 /// Uses Qdrant's REST API for vector storage and semantic search.
 /// Requires an embedding provider for converting text to vectors.
+///
+/// When `use_named_vectors` is enabled, the collection uses named vector
+/// fields (`"dense"`, `"sparse"`) which enables hybrid search via RRF fusion.
+/// Legacy mode (default) uses a single unnamed vector for backward compatibility.
 pub struct QdrantMemory {
     client: reqwest::Client,
     base_url: String,
@@ -20,6 +24,8 @@ pub struct QdrantMemory {
     embedder: Arc<dyn EmbeddingProvider>,
     /// Tracks whether collection has been initialized (lazy init for sync factory).
     initialized: OnceCell<()>,
+    /// When true, collection uses named vectors ("dense"+"sparse") for hybrid search.
+    use_named_vectors: bool,
 }
 
 impl QdrantMemory {
@@ -37,11 +43,8 @@ impl QdrantMemory {
         embedder: Arc<dyn EmbeddingProvider>,
     ) -> Result<Self> {
         let mem = Self::new_lazy(url, collection, api_key, embedder);
-
-        // Ensure collection exists with correct schema
         mem.ensure_collection().await?;
         mem.initialized.set(()).ok();
-
         Ok(mem)
     }
 
@@ -55,6 +58,20 @@ impl QdrantMemory {
         api_key: Option<String>,
         embedder: Arc<dyn EmbeddingProvider>,
     ) -> Self {
+        Self::new_lazy_ex(url, collection, api_key, embedder, false)
+    }
+
+    /// Create with explicit named-vectors mode.
+    ///
+    /// When `named_vectors` is true, the collection uses `"dense"` + `"sparse"`
+    /// named vector fields, enabling Qdrant-native RRF hybrid search.
+    pub fn new_lazy_ex(
+        url: &str,
+        collection: &str,
+        api_key: Option<String>,
+        embedder: Arc<dyn EmbeddingProvider>,
+        named_vectors: bool,
+    ) -> Self {
         let base_url = url.trim_end_matches('/').to_string();
         let client = crate::config::build_runtime_proxy_client("memory.qdrant");
 
@@ -65,6 +82,7 @@ impl QdrantMemory {
             api_key,
             embedder,
             initialized: OnceCell::new(),
+            use_named_vectors: named_vectors,
         }
     }
 
@@ -93,14 +111,12 @@ impl QdrantMemory {
     async fn ensure_collection(&self) -> Result<()> {
         let dims = self.embedder.dimensions();
         if dims == 0 {
-            // Noop embedder — skip vector collection setup
             tracing::warn!(
                 "Qdrant memory using noop embedder (0 dimensions); vector search disabled"
             );
             return Ok(());
         }
 
-        // Check if collection exists
         let resp = self
             .request(
                 reqwest::Method::GET,
@@ -110,13 +126,8 @@ impl QdrantMemory {
             .await;
 
         match resp {
-            Ok(r) if r.status().is_success() => {
-                // Collection exists
-                return Ok(());
-            }
-            Ok(r) if r.status().as_u16() == 404 => {
-                // Collection doesn't exist, create it
-            }
+            Ok(r) if r.status().is_success() => return Ok(()),
+            Ok(r) if r.status().as_u16() == 404 => { /* create below */ }
             Ok(r) => {
                 let status = r.status();
                 let text = r.text().await.unwrap_or_default();
@@ -127,13 +138,28 @@ impl QdrantMemory {
             }
         }
 
-        // Create collection with vector config
-        let create_body = serde_json::json!({
-            "vectors": {
-                "size": dims,
-                "distance": "Cosine"
-            }
-        });
+        let create_body = if self.use_named_vectors {
+            serde_json::json!({
+                "vectors": {
+                    "dense": {
+                        "size": dims,
+                        "distance": "Cosine"
+                    }
+                },
+                "sparse_vectors": {
+                    "sparse": {
+                        "modifier": "idf"
+                    }
+                }
+            })
+        } else {
+            serde_json::json!({
+                "vectors": {
+                    "size": dims,
+                    "distance": "Cosine"
+                }
+            })
+        };
 
         let resp = self
             .request(
@@ -152,9 +178,10 @@ impl QdrantMemory {
         }
 
         tracing::info!(
-            "Created Qdrant collection '{}' with {} dimensions",
+            "Created Qdrant collection '{}' (dims={}, named_vectors={})",
             self.collection,
-            dims
+            dims,
+            self.use_named_vectors
         );
 
         Ok(())
@@ -178,26 +205,32 @@ impl QdrantMemory {
         }
     }
 
-    /// Build a Qdrant Prefetch query body for dense vector search.
+    /// Build a Qdrant Prefetch query body for dense-only search.
     ///
-    /// Uses the Query API (v1.10+) with prefetch for better performance.
-    /// When sparse vectors are available, this enables RRF fusion.
+    /// Uses the Query API (v1.10+) with prefetch. When `use_named_vectors`
+    /// is enabled, references the `"dense"` named vector explicitly.
     fn build_prefetch_search(
         &self,
         embedding: &[f32],
         limit: usize,
         filter: Option<&serde_json::Value>,
     ) -> serde_json::Value {
+        let prefetch = if self.use_named_vectors {
+            serde_json::json!({
+                "query": embedding,
+                "using": "dense",
+                "limit": limit * 2
+            })
+        } else {
+            serde_json::json!({
+                "query": embedding,
+                "limit": limit * 2
+            })
+        };
+
         let mut body = serde_json::json!({
-            "prefetch": [
-                {
-                    "query": embedding,
-                    "limit": limit * 2
-                }
-            ],
-            "query": {
-                "fusion": "rrf"
-            },
+            "prefetch": [prefetch],
+            "query": { "fusion": "rrf" },
             "limit": limit,
             "with_payload": true
         });
@@ -305,9 +338,13 @@ impl QdrantMemory {
         let resp = match resp {
             Ok(r) if r.status().is_success() => r,
             _ => {
-                // Fallback to simple search
+                let fallback_vector = if self.use_named_vectors {
+                    serde_json::json!({ "dense": embedding })
+                } else {
+                    serde_json::json!(embedding)
+                };
                 let fallback_body = serde_json::json!({
-                    "vector": embedding,
+                    "vector": fallback_vector,
                     "limit": limit,
                     "with_payload": true,
                     "filter": filter,
@@ -329,6 +366,192 @@ impl QdrantMemory {
             anyhow::bail!("Qdrant hybrid search failed ({status}): {text}");
         }
 
+        self.parse_query_response(resp).await
+    }
+
+    /// Upsert a point with both dense and sparse vectors (named-vectors mode).
+    ///
+    /// The sparse vector uses BM25 indices/values computed externally.
+    /// Falls back to dense-only if sparse data is not provided.
+    #[allow(dead_code)]
+    pub async fn store_hybrid(
+        &self,
+        key: &str,
+        content: &str,
+        category: MemoryCategory,
+        session_id: Option<&str>,
+        sparse_indices: Option<&[u32]>,
+        sparse_values: Option<&[f32]>,
+        extra_entity_ids: Vec<String>,
+        extra_doc_id: Option<String>,
+        extra_chunk_id: Option<String>,
+    ) -> Result<()> {
+        self.ensure_initialized().await?;
+
+        let combined_text = format!("{}\n{}", key, content);
+        let embedding = self.embedder.embed_one(&combined_text).await?;
+        if embedding.is_empty() {
+            anyhow::bail!("Qdrant requires non-zero dimensional embeddings");
+        }
+
+        let id = Uuid::new_v4().to_string();
+        let timestamp = Utc::now().to_rfc3339();
+
+        let payload = MemoryPayload {
+            key: key.to_string(),
+            content: content.to_string(),
+            category: Self::category_to_str(&category),
+            timestamp,
+            session_id: session_id.map(str::to_string),
+            entity_ids: extra_entity_ids,
+            doc_id: extra_doc_id,
+            chunk_id: extra_chunk_id,
+            section: None,
+            headings: Vec::new(),
+            namespace: None,
+        };
+
+        let _ = self.forget(key).await;
+
+        let vector_value =
+            if let (Some(si), Some(sv)) = (sparse_indices, sparse_values) {
+                serde_json::json!({
+                    "dense": embedding,
+                    "sparse": { "indices": si, "values": sv }
+                })
+            } else if self.use_named_vectors {
+                serde_json::json!({ "dense": embedding })
+            } else {
+                serde_json::json!(embedding)
+            };
+
+        let upsert_body = serde_json::json!({
+            "points": [{
+                "id": id,
+                "vector": vector_value,
+                "payload": payload
+            }]
+        });
+
+        let resp = self
+            .request(
+                reqwest::Method::PUT,
+                &format!("/collections/{}/points", self.collection),
+            )
+            .query(&[("wait", "true")])
+            .json(&upsert_body)
+            .send()
+            .await
+            .context("failed to upsert point to Qdrant")?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Qdrant hybrid upsert failed ({status}): {text}");
+        }
+
+        Ok(())
+    }
+
+    /// Retrieve chunks by entity ID from payload filter.
+    ///
+    /// Scrolls for points whose `entity_ids` payload field contains the given ID.
+    #[allow(dead_code)]
+    pub async fn get_chunks_by_entity(&self, entity_id: &str) -> Result<Vec<MemoryEntry>> {
+        self.ensure_initialized().await?;
+
+        let scroll_body = serde_json::json!({
+            "filter": {
+                "must": [{
+                    "key": "entity_ids",
+                    "match": { "any": [entity_id] }
+                }]
+            },
+            "limit": 100,
+            "with_payload": true
+        });
+
+        let resp = self
+            .request(
+                reqwest::Method::POST,
+                &format!("/collections/{}/points/scroll", self.collection),
+            )
+            .json(&scroll_body)
+            .send()
+            .await
+            .context("failed to scroll Qdrant by entity_id")?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Qdrant entity scroll failed ({status}): {text}");
+        }
+
+        let result: QdrantScrollResult = resp.json().await?;
+        Ok(Self::scroll_points_to_entries(result.result.points))
+    }
+
+    /// Retrieve specific chunks by their chunk_id payload values.
+    #[allow(dead_code)]
+    pub async fn get_chunks_by_ids(&self, chunk_ids: &[String]) -> Result<Vec<MemoryEntry>> {
+        if chunk_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.ensure_initialized().await?;
+
+        let scroll_body = serde_json::json!({
+            "filter": {
+                "should": chunk_ids.iter().map(|cid| {
+                    serde_json::json!({
+                        "key": "chunk_id",
+                        "match": { "value": cid }
+                    })
+                }).collect::<Vec<_>>()
+            },
+            "limit": chunk_ids.len().min(1000),
+            "with_payload": true
+        });
+
+        let resp = self
+            .request(
+                reqwest::Method::POST,
+                &format!("/collections/{}/points/scroll", self.collection),
+            )
+            .json(&scroll_body)
+            .send()
+            .await
+            .context("failed to scroll Qdrant by chunk_ids")?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Qdrant chunk_id scroll failed ({status}): {text}");
+        }
+
+        let result: QdrantScrollResult = resp.json().await?;
+        Ok(Self::scroll_points_to_entries(result.result.points))
+    }
+
+    /// Extract entity_ids from a set of memory entries (Direction 2 linking).
+    #[allow(dead_code)]
+    pub fn extract_entity_ids_from_payloads(
+        raw_payloads: &[serde_json::Value],
+    ) -> Vec<String> {
+        let mut ids = Vec::new();
+        for p in raw_payloads {
+            if let Some(arr) = p.get("entity_ids").and_then(|v| v.as_array()) {
+                for id in arr.iter().filter_map(|v| v.as_str()) {
+                    if !ids.contains(&id.to_string()) {
+                        ids.push(id.to_string());
+                    }
+                }
+            }
+        }
+        ids
+    }
+
+    /// Parse a Qdrant /query or /search response into MemoryEntry list.
+    async fn parse_query_response(&self, resp: reqwest::Response) -> Result<Vec<MemoryEntry>> {
         let text = resp.text().await?;
         let result: QdrantSearchResult = serde_json::from_str(&text).or_else(|_| {
             #[derive(Deserialize)]
@@ -345,7 +568,7 @@ impl QdrantMemory {
             })
         })?;
 
-        let entries = result
+        Ok(result
             .result
             .into_iter()
             .filter_map(|point| {
@@ -369,13 +592,40 @@ impl QdrantMemory {
                     superseded_by: None,
                 })
             })
-            .collect();
+            .collect())
+    }
 
-        Ok(entries)
+    fn scroll_points_to_entries(points: Vec<QdrantPoint>) -> Vec<MemoryEntry> {
+        points
+            .into_iter()
+            .filter_map(|point| {
+                let payload = point.payload?;
+                let id = match &point.id {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    _ => return None,
+                };
+                Some(MemoryEntry {
+                    id,
+                    key: payload.key,
+                    content: payload.content,
+                    category: Self::parse_category(&payload.category),
+                    timestamp: payload.timestamp,
+                    session_id: payload.session_id,
+                    score: None,
+                    namespace: "default".into(),
+                    importance: None,
+                    superseded_by: None,
+                })
+            })
+            .collect()
     }
 }
 
-/// Qdrant point payload structure
+/// Qdrant point payload structure.
+///
+/// New fields for graph-vector bidirectional linking are all optional/defaulted
+/// so that existing points without them deserialize correctly.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct MemoryPayload {
     key: String,
@@ -384,6 +634,18 @@ struct MemoryPayload {
     timestamp: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    entity_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    doc_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chunk_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    section: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    headings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    namespace: Option<String>,
 }
 
 /// Qdrant search result
@@ -448,16 +710,27 @@ impl Memory for QdrantMemory {
             category: Self::category_to_str(&category),
             timestamp,
             session_id: session_id.map(str::to_string),
+            entity_ids: Vec::new(),
+            doc_id: None,
+            chunk_id: None,
+            section: None,
+            headings: Vec::new(),
+            namespace: None,
         };
 
         // Delete any existing point with the same key first
         let _ = self.forget(key).await;
 
-        // Upsert point
+        let vector_value = if self.use_named_vectors {
+            serde_json::json!({ "dense": embedding })
+        } else {
+            serde_json::json!(embedding)
+        };
+
         let upsert_body = serde_json::json!({
             "points": [{
                 "id": id,
-                "vector": embedding,
+                "vector": vector_value,
                 "payload": payload
             }]
         });
@@ -537,12 +810,16 @@ impl Memory for QdrantMemory {
             .send()
             .await;
 
-        // If /query (prefetch) fails (older Qdrant), fall back to /search
         let resp = match resp {
             Ok(r) if r.status().is_success() => r,
             _ => {
+                let fallback_vector = if self.use_named_vectors {
+                    serde_json::json!({ "dense": embedding })
+                } else {
+                    serde_json::json!(embedding)
+                };
                 let fallback_body = serde_json::json!({
-                    "vector": embedding,
+                    "vector": fallback_vector,
                     "limit": limit,
                     "with_payload": true,
                     "filter": filter,
@@ -564,51 +841,8 @@ impl Memory for QdrantMemory {
             anyhow::bail!("Qdrant search failed ({status}): {text}");
         }
 
-        // Try to parse as QueryResponse (prefetch) first, then SearchResult
-        let text = resp.text().await?;
-        let result: QdrantSearchResult = serde_json::from_str(&text).or_else(|_| {
-            // Prefetch returns {"result": {"points": [...]}}
-            #[derive(Deserialize)]
-            struct QueryResponse {
-                result: QueryPoints,
-            }
-            #[derive(Deserialize)]
-            struct QueryPoints {
-                points: Vec<QdrantScoredPoint>,
-            }
-            let qr: QueryResponse = serde_json::from_str(&text)?;
-            Ok::<_, serde_json::Error>(QdrantSearchResult {
-                result: qr.result.points,
-            })
-        })?;
+        let mut entries = self.parse_query_response(resp).await?;
 
-        let mut entries: Vec<MemoryEntry> = result
-            .result
-            .into_iter()
-            .filter_map(|point| {
-                let payload = point.payload?;
-                let id = match &point.id {
-                    serde_json::Value::String(s) => s.clone(),
-                    serde_json::Value::Number(n) => n.to_string(),
-                    _ => return None,
-                };
-
-                Some(MemoryEntry {
-                    id,
-                    key: payload.key,
-                    content: payload.content,
-                    category: Self::parse_category(&payload.category),
-                    timestamp: payload.timestamp,
-                    session_id: payload.session_id,
-                    score: Some(point.score),
-                    namespace: "default".into(),
-                    importance: None,
-                    superseded_by: None,
-                })
-            })
-            .collect();
-
-        // Filter by time range if specified
         if let Some(s) = since {
             entries.retain(|e| e.timestamp.as_str() >= s);
         }
@@ -651,30 +885,8 @@ impl Memory for QdrantMemory {
         }
 
         let result: QdrantScrollResult = resp.json().await?;
-
-        let entry = result.result.points.into_iter().next().and_then(|point| {
-            let payload = point.payload?;
-            let id = match &point.id {
-                serde_json::Value::String(s) => s.clone(),
-                serde_json::Value::Number(n) => n.to_string(),
-                _ => return None,
-            };
-
-            Some(MemoryEntry {
-                id,
-                key: payload.key,
-                content: payload.content,
-                category: Self::parse_category(&payload.category),
-                timestamp: payload.timestamp,
-                session_id: payload.session_id,
-                score: None,
-                namespace: "default".into(),
-                importance: None,
-                superseded_by: None,
-            })
-        });
-
-        Ok(entry)
+        let mut entries = Self::scroll_points_to_entries(result.result.points);
+        Ok(entries.pop())
     }
 
     async fn list(
@@ -727,35 +939,7 @@ impl Memory for QdrantMemory {
         }
 
         let result: QdrantScrollResult = resp.json().await?;
-
-        let entries = result
-            .result
-            .points
-            .into_iter()
-            .filter_map(|point| {
-                let payload = point.payload?;
-                let id = match &point.id {
-                    serde_json::Value::String(s) => s.clone(),
-                    serde_json::Value::Number(n) => n.to_string(),
-                    _ => return None,
-                };
-
-                Some(MemoryEntry {
-                    id,
-                    key: payload.key,
-                    content: payload.content,
-                    category: Self::parse_category(&payload.category),
-                    timestamp: payload.timestamp,
-                    session_id: payload.session_id,
-                    score: None,
-                    namespace: "default".into(),
-                    importance: None,
-                    superseded_by: None,
-                })
-            })
-            .collect();
-
-        Ok(entries)
+        Ok(Self::scroll_points_to_entries(result.result.points))
     }
 
     async fn forget(&self, key: &str) -> Result<bool> {
@@ -873,6 +1057,12 @@ mod tests {
             category: "core".into(),
             timestamp: "2026-02-20T00:00:00Z".into(),
             session_id: Some("session-1".into()),
+            entity_ids: Vec::new(),
+            doc_id: None,
+            chunk_id: None,
+            section: None,
+            headings: Vec::new(),
+            namespace: None,
         };
 
         let json = serde_json::to_string(&payload).unwrap();
@@ -889,10 +1079,115 @@ mod tests {
             category: "core".into(),
             timestamp: "2026-02-20T00:00:00Z".into(),
             session_id: None,
+            entity_ids: Vec::new(),
+            doc_id: None,
+            chunk_id: None,
+            section: None,
+            headings: Vec::new(),
+            namespace: None,
         };
 
         let json = serde_json::to_string(&payload).unwrap();
         assert!(!json.contains("session_id"));
+    }
+
+    #[test]
+    fn memory_payload_skips_empty_graph_fields() {
+        let payload = MemoryPayload {
+            key: "k".into(),
+            content: "c".into(),
+            category: "core".into(),
+            timestamp: "2026-01-01T00:00:00Z".into(),
+            session_id: None,
+            entity_ids: Vec::new(),
+            doc_id: None,
+            chunk_id: None,
+            section: None,
+            headings: Vec::new(),
+            namespace: None,
+        };
+
+        let json = serde_json::to_string(&payload).unwrap();
+        assert!(!json.contains("entity_ids"));
+        assert!(!json.contains("doc_id"));
+        assert!(!json.contains("chunk_id"));
+        assert!(!json.contains("section"));
+        assert!(!json.contains("headings"));
+        assert!(!json.contains("namespace"));
+    }
+
+    #[test]
+    fn memory_payload_serializes_graph_fields_when_present() {
+        let payload = MemoryPayload {
+            key: "k".into(),
+            content: "c".into(),
+            category: "core".into(),
+            timestamp: "2026-01-01T00:00:00Z".into(),
+            session_id: None,
+            entity_ids: vec!["ent_abc".into(), "ent_def".into()],
+            doc_id: Some("sota-hybrid-memory.md".into()),
+            chunk_id: Some("ch_003".into()),
+            section: Some("Architecture".into()),
+            headings: vec!["SOTA Memory".into()],
+            namespace: Some("sota_benchmark".into()),
+        };
+
+        let json = serde_json::to_string(&payload).unwrap();
+        assert!(json.contains("ent_abc"));
+        assert!(json.contains("ent_def"));
+        assert!(json.contains("sota-hybrid-memory.md"));
+        assert!(json.contains("ch_003"));
+        assert!(json.contains("Architecture"));
+        assert!(json.contains("SOTA Memory"));
+        assert!(json.contains("sota_benchmark"));
+    }
+
+    #[test]
+    fn memory_payload_deserializes_old_format_without_graph_fields() {
+        let old_json = r#"{
+            "key": "old_key",
+            "content": "old content",
+            "category": "core",
+            "timestamp": "2025-01-01T00:00:00Z",
+            "session_id": "sess-1"
+        }"#;
+
+        let payload: MemoryPayload = serde_json::from_str(old_json).unwrap();
+        assert_eq!(payload.key, "old_key");
+        assert_eq!(payload.content, "old content");
+        assert!(payload.entity_ids.is_empty());
+        assert!(payload.doc_id.is_none());
+        assert!(payload.chunk_id.is_none());
+        assert!(payload.section.is_none());
+        assert!(payload.headings.is_empty());
+        assert!(payload.namespace.is_none());
+    }
+
+    #[test]
+    fn memory_payload_roundtrips_with_graph_fields() {
+        let payload = MemoryPayload {
+            key: "k".into(),
+            content: "c".into(),
+            category: "core".into(),
+            timestamp: "2026-01-01T00:00:00Z".into(),
+            session_id: None,
+            entity_ids: vec!["e1".into(), "e2".into()],
+            doc_id: Some("doc.md".into()),
+            chunk_id: Some("ch_001".into()),
+            section: Some("Intro".into()),
+            headings: vec!["H1".into(), "H2".into()],
+            namespace: Some("ns".into()),
+        };
+
+        let json = serde_json::to_string(&payload).unwrap();
+        let restored: MemoryPayload = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(restored.entity_ids, vec!["e1", "e2"]);
+        assert_eq!(restored.doc_id.as_deref(), Some("doc.md"));
+        assert_eq!(restored.chunk_id.as_deref(), Some("ch_001"));
+        assert_eq!(restored.section.as_deref(), Some("Intro"));
+        assert_eq!(restored.headings, vec!["H1", "H2"]);
+        assert_eq!(restored.namespace.as_deref(), Some("ns"));
     }
 
     #[test]
@@ -945,5 +1240,104 @@ mod tests {
             qdrant.build_hybrid_search(&dense, &sparse_indices, &sparse_values, 10, None, Some(60));
 
         assert_eq!(body["query"]["rrf"]["k"], 60);
+    }
+
+    #[test]
+    fn new_lazy_ex_sets_named_vectors_flag() {
+        use super::super::embeddings::NoopEmbedding;
+        let embedder = Arc::new(NoopEmbedding);
+
+        let legacy = QdrantMemory::new_lazy("http://localhost:6333", "test", None, embedder.clone());
+        assert!(!legacy.use_named_vectors);
+
+        let named = QdrantMemory::new_lazy_ex(
+            "http://localhost:6333", "test", None, embedder, true,
+        );
+        assert!(named.use_named_vectors);
+    }
+
+    #[test]
+    fn build_prefetch_search_legacy_has_no_using() {
+        use super::super::embeddings::NoopEmbedding;
+        let embedder = Arc::new(NoopEmbedding);
+        let qdrant = QdrantMemory::new_lazy("http://localhost:6333", "test", None, embedder);
+
+        let body = qdrant.build_prefetch_search(&[0.1, 0.2], 5, None);
+        let pf = &body["prefetch"][0];
+        assert!(pf.get("using").is_none());
+    }
+
+    #[test]
+    fn build_prefetch_search_named_uses_dense() {
+        use super::super::embeddings::NoopEmbedding;
+        let embedder = Arc::new(NoopEmbedding);
+        let qdrant = QdrantMemory::new_lazy_ex(
+            "http://localhost:6333", "test", None, embedder, true,
+        );
+
+        let body = qdrant.build_prefetch_search(&[0.1, 0.2], 5, None);
+        let pf = &body["prefetch"][0];
+        assert_eq!(pf["using"], "dense");
+    }
+
+    #[test]
+    fn extract_entity_ids_from_payloads_deduplicates() {
+        let payloads = vec![
+            serde_json::json!({"entity_ids": ["a", "b"]}),
+            serde_json::json!({"entity_ids": ["b", "c"]}),
+            serde_json::json!({"other": 123}),
+        ];
+
+        let ids = QdrantMemory::extract_entity_ids_from_payloads(&payloads);
+        assert_eq!(ids, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn extract_entity_ids_from_empty_payloads() {
+        let ids = QdrantMemory::extract_entity_ids_from_payloads(&[]);
+        assert!(ids.is_empty());
+    }
+
+    #[test]
+    fn scroll_points_to_entries_handles_mixed_ids() {
+        let points = vec![
+            QdrantPoint {
+                id: serde_json::json!("uuid-str"),
+                payload: Some(MemoryPayload {
+                    key: "k1".into(),
+                    content: "c1".into(),
+                    category: "core".into(),
+                    timestamp: "2026-01-01T00:00:00Z".into(),
+                    session_id: None,
+                    entity_ids: vec!["e1".into()],
+                    doc_id: None,
+                    chunk_id: Some("ch_001".into()),
+                    section: None,
+                    headings: Vec::new(),
+                    namespace: None,
+                }),
+            },
+            QdrantPoint {
+                id: serde_json::json!(42),
+                payload: Some(MemoryPayload {
+                    key: "k2".into(),
+                    content: "c2".into(),
+                    category: "daily".into(),
+                    timestamp: "2026-01-02T00:00:00Z".into(),
+                    session_id: None,
+                    entity_ids: Vec::new(),
+                    doc_id: None,
+                    chunk_id: None,
+                    section: None,
+                    headings: Vec::new(),
+                    namespace: None,
+                }),
+            },
+        ];
+
+        let entries = QdrantMemory::scroll_points_to_entries(points);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].id, "uuid-str");
+        assert_eq!(entries[1].id, "42");
     }
 }

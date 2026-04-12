@@ -243,7 +243,272 @@ async def metrics():
         return {"error": str(e)}
 
 
+# ---------------------------------------------------------------------------
+# Graph-RAG query pipeline endpoints
+# ---------------------------------------------------------------------------
+
+class QueryRequest(BaseModel):
+    query: str
+    namespace: str = "default"
+    top_k: int = 10
+    max_agree_iterations: int = 2
+    include_analysis: bool = True
+
+class DecomposeRequest(BaseModel):
+    query: str
+
+class ChunksRequest(BaseModel):
+    chunk_ids: List[str]
+    namespace: str = "default"
+
+
+@app.post("/v1/decompose", dependencies=[Depends(verify_api_key)])
+async def decompose_query(req: DecomposeRequest):
+    """Decompose a query into sub-questions (deterministic, no LLM)."""
+    from core.query_decomposer import QueryDecomposer
+
+    qd = QueryDecomposer()
+    result = qd.decompose(req.query)
+
+    return {
+        "original_query": result.original_query,
+        "tier": result.tier.name,
+        "is_complex": result.is_complex,
+        "intent": result.intent.intent.name,
+        "keywords": result.keywords,
+        "sub_questions": [
+            {"text": sq.text, "keywords": sq.keywords, "weight": sq.weight}
+            for sq in result.sub_questions
+        ],
+        "tree": {
+            "node_type": result.tree.node_type.name,
+            "cost": result.tree.cost,
+            "children_count": len(result.tree.children),
+        },
+    }
+
+
+@app.post("/v1/chunks", dependencies=[Depends(verify_api_key)])
+async def get_chunks(req: ChunksRequest):
+    """Fetch specific chunks by ID from Qdrant."""
+    from core.qdrant_client import QdrantClientWrapper
+
+    qdrant = QdrantClientWrapper()
+    collection = qdrant.collection_name(req.namespace)
+
+    try:
+        results = qdrant.client.scroll(
+            collection_name=collection,
+            scroll_filter=None,
+            limit=len(req.chunk_ids),
+            with_payload=True,
+            with_vectors=False,
+        )
+        points = results[0] if results else []
+        chunks = []
+        requested = set(req.chunk_ids)
+        for point in points:
+            cid = point.payload.get("chunk_id", "")
+            if cid in requested:
+                chunks.append({
+                    "chunk_id": cid,
+                    "text": point.payload.get("text", ""),
+                    "doc_id": point.payload.get("doc_id", ""),
+                    "section": point.payload.get("section", ""),
+                    "entity_ids": point.payload.get("entity_ids", []),
+                })
+        return {"chunks": chunks, "found": len(chunks), "requested": len(req.chunk_ids)}
+    except Exception as e:
+        _LOG.error("Chunk fetch failed", error=str(e))
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/v1/query", dependencies=[Depends(verify_api_key)])
+async def graph_rag_query(req: QueryRequest):
+    """Full Graph-RAG query pipeline.
+
+    Pipeline steps:
+    1. QueryDecomposer.decompose(query)
+    2. Qdrant hybrid search per sub-question
+    3. Static graph seed lookup via Grafeo
+    4. LocalGraphBuilder.build(passages) -> temp namespace
+    5. LocalGraphBuilder.analyze() -> graph analytics
+    6. AgREE evaluate -> re-query if gaps (max N iterations)
+    7. Return evidence chains + analysis metadata
+    8. Cleanup temp namespace
+    """
+    import time
+    from core.query_decomposer import QueryDecomposer
+    from core.local_graph_builder import LocalGraphBuilder, Passage
+    from core.agree_loop import AgREELoop, AgREEConfig, Verdict
+    from core.grafeo_client import GrafeoClient
+    from core.qdrant_client import QdrantClientWrapper
+    from core.embedding_client import EmbeddingClient
+
+    t_start = time.monotonic()
+    pipeline_log = []
+
+    qd = QueryDecomposer()
+    decomp = qd.decompose(req.query)
+    pipeline_log.append({"step": "decompose", "tier": decomp.tier.name,
+                         "sub_questions": len(decomp.sub_questions)})
+
+    embedding_client = EmbeddingClient()
+    qdrant = QdrantClientWrapper()
+    all_passages: List[dict] = []
+    seen_chunk_ids: set = set()
+
+    t_search = time.monotonic()
+    for sq in decomp.sub_questions:
+        try:
+            embeddings = await embedding_client.get_embeddings([sq.text])
+            if embeddings:
+                results = await qdrant.search(
+                    namespace=req.namespace,
+                    query_vector=embeddings[0],
+                    limit=req.top_k,
+                )
+                for r in results:
+                    cid = r.get("chunk_id", "")
+                    if cid and cid not in seen_chunk_ids:
+                        seen_chunk_ids.add(cid)
+                        all_passages.append(r)
+        except Exception as e:
+            _LOG.warning("Search failed for sub-question", sq=sq.text[:80], error=str(e))
+
+    pipeline_log.append({"step": "vector_search", "passages": len(all_passages),
+                         "ms": int((time.monotonic() - t_search) * 1000)})
+
+    t_graph_seed = time.monotonic()
+    grafeo = GrafeoClient()
+    graph_seed_chunks: List[str] = []
+    try:
+        for kw in decomp.keywords[:5]:
+            kw_esc = kw.replace("'", "\\'")
+            cypher = (
+                f"MATCH (n) WHERE n.name =~ '(?i).*{kw_esc}.*' "
+                f"AND (n.namespace = '{req.namespace}' OR n.namespace IS NULL) "
+                f"RETURN n.source_chunk_ids LIMIT 5"
+            )
+            result = await grafeo._execute_cypher(cypher)
+            for row in result.get("rows", []):
+                if row and isinstance(row[0], list):
+                    graph_seed_chunks.extend(row[0])
+                elif row and isinstance(row[0], str):
+                    graph_seed_chunks.extend(row[0].split("|"))
+    except Exception as e:
+        _LOG.warning("Grafeo seed lookup failed (non-fatal)", error=str(e))
+
+    pipeline_log.append({"step": "graph_seeds", "seed_chunks": len(graph_seed_chunks),
+                         "ms": int((time.monotonic() - t_graph_seed) * 1000)})
+
+    passages = [
+        Passage(
+            chunk_id=p.get("chunk_id", ""),
+            text=p.get("text", ""),
+            doc_id=p.get("doc_id", ""),
+            score=p.get("score", 0.0),
+        )
+        for p in all_passages
+    ]
+
+    t_local_graph = time.monotonic()
+    builder = LocalGraphBuilder(grafeo)
+    await builder.build(passages)
+    analysis = await builder.analyze()
+    pipeline_log.append({"step": "local_graph", "nodes": analysis.node_count,
+                         "edges": analysis.edge_count,
+                         "ms": int((time.monotonic() - t_local_graph) * 1000)})
+
+    t_agree = time.monotonic()
+    agree_config = AgREEConfig(max_iterations=req.max_agree_iterations)
+    agree = AgREELoop(agree_config)
+    eval_result = agree.evaluate(analysis, decomp.sub_questions, decomp.keywords)
+
+    agree_iterations = 1
+    while eval_result.verdict == Verdict.GAPS_FOUND and agree_iterations < req.max_agree_iterations:
+        agree_iterations += 1
+        for rsq in eval_result.refined_sub_questions:
+            try:
+                embeddings = await embedding_client.get_embeddings([rsq.text])
+                if embeddings:
+                    results = await qdrant.search(
+                        namespace=req.namespace,
+                        query_vector=embeddings[0],
+                        limit=5,
+                    )
+                    for r in results:
+                        cid = r.get("chunk_id", "")
+                        if cid and cid not in seen_chunk_ids:
+                            seen_chunk_ids.add(cid)
+                            passages.append(Passage(
+                                chunk_id=cid, text=r.get("text", ""),
+                                doc_id=r.get("doc_id", ""), score=r.get("score", 0.0),
+                            ))
+            except Exception:
+                pass
+
+        await builder.cleanup()
+        builder = LocalGraphBuilder(grafeo)
+        await builder.build(passages)
+        analysis = await builder.analyze()
+        eval_result = agree.evaluate(analysis, decomp.sub_questions, decomp.keywords)
+
+    pipeline_log.append({"step": "agree", "verdict": eval_result.verdict.name,
+                         "iterations": agree_iterations,
+                         "coverage": round(eval_result.coverage_score, 3),
+                         "ms": int((time.monotonic() - t_agree) * 1000)})
+
+    response = {
+        "query": req.query,
+        "sub_questions": [
+            {"text": sq.text, "keywords": sq.keywords}
+            for sq in decomp.sub_questions
+        ],
+        "passages": [
+            {"chunk_id": p.chunk_id, "doc_id": p.doc_id, "score": p.score}
+            for p in passages[:20]
+        ],
+        "evidence_chains": analysis.evidence_chains[:10],
+        "agree": {
+            "verdict": eval_result.verdict.name,
+            "iterations": agree_iterations,
+            "coverage_score": round(eval_result.coverage_score, 3),
+            "gaps": [
+                {"type": g.gap_type, "description": g.description}
+                for g in eval_result.gaps
+            ],
+        },
+        "graph_seeds": graph_seed_chunks[:20],
+        "keywords": decomp.keywords,
+        "total_ms": int((time.monotonic() - t_start) * 1000),
+    }
+
+    if req.include_analysis:
+        response["analysis"] = {
+            "node_count": analysis.node_count,
+            "edge_count": analysis.edge_count,
+            "connected_components": analysis.connected_components,
+            "communities": len(analysis.communities),
+            "pagerank_top": analysis.pagerank_top[:5],
+            "bridges": analysis.bridges[:5],
+        }
+
+    response["pipeline_log"] = pipeline_log
+
+    from core.metrics import record_latency, increment as metrics_increment
+    for step in pipeline_log:
+        ms = step.get("ms")
+        if ms is not None:
+            record_latency(f"pipeline_{step['step']}", float(ms))
+    record_latency("pipeline_total", float(response["total_ms"]))
+    metrics_increment("pipeline_queries")
+
+    await builder.cleanup()
+
+    return response
+
+
 if __name__ == "__main__":
     import uvicorn
-    # Привязка к 127.0.0.1 для безопасности
     uvicorn.run(app, host="127.0.0.1", port=8888)

@@ -124,6 +124,15 @@ impl Observer for LogObserver {
             ObserverEvent::RecoveryCompleted { deploy_id } => {
                 info!(deploy_id = %deploy_id, "recovery.completed");
             }
+            ObserverEvent::GraphRagQuery {
+                seed_entities,
+                bfs_entities,
+                duration,
+                success,
+            } => {
+                let ms = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+                info!(seed = seed_entities, bfs = bfs_entities, duration_ms = ms, success = success, "graph_rag.query");
+            }
         }
     }
 
@@ -162,6 +171,10 @@ impl Observer for LogObserver {
             ObserverMetric::RecoveryTime(d) => {
                 let ms = u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
                 info!(recovery_time_ms = ms, "metric.recovery_time");
+            }
+            ObserverMetric::GraphRagStageDuration(d) => {
+                let ms = u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+                info!(duration_ms = ms, "metric.graph_rag_stage_duration");
             }
         }
     }

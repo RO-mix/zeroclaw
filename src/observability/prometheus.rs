@@ -35,6 +35,11 @@ pub struct PrometheusObserver {
     hand_duration: HistogramVec,
     hand_findings: IntCounterVec,
 
+    // Graph-RAG
+    graph_rag_queries: IntCounterVec,
+    graph_rag_seed_entities: prometheus::IntCounter,
+    graph_rag_stage_duration: Histogram,
+
     // DORA
     deployments_total: IntCounterVec,
     deployment_lead_time: Histogram,
@@ -191,6 +196,30 @@ impl PrometheusObserver {
         )
         .expect("valid metric");
 
+        let graph_rag_queries = IntCounterVec::new(
+            prometheus::Opts::new(
+                "zeroclaw_graph_rag_queries_total",
+                "Total graph-RAG retrieval queries by outcome",
+            ),
+            &["success"],
+        )
+        .expect("valid metric");
+
+        let graph_rag_seed_entities = prometheus::IntCounter::new(
+            "zeroclaw_graph_rag_seed_entities_total",
+            "Total seed entities found by graph-RAG queries",
+        )
+        .expect("valid metric");
+
+        let graph_rag_stage_duration = Histogram::with_opts(
+            HistogramOpts::new(
+                "zeroclaw_graph_rag_stage_duration_seconds",
+                "Graph-RAG retrieval stage duration in seconds",
+            )
+            .buckets(vec![0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0]),
+        )
+        .expect("valid metric");
+
         let deployments_total = IntCounterVec::new(
             prometheus::Opts::new("zeroclaw_deployments_total", "Total deployments by status"),
             &["status"],
@@ -252,6 +281,15 @@ impl PrometheusObserver {
         registry.register(Box::new(hand_runs.clone())).ok();
         registry.register(Box::new(hand_duration.clone())).ok();
         registry.register(Box::new(hand_findings.clone())).ok();
+        registry
+            .register(Box::new(graph_rag_queries.clone()))
+            .ok();
+        registry
+            .register(Box::new(graph_rag_seed_entities.clone()))
+            .ok();
+        registry
+            .register(Box::new(graph_rag_stage_duration.clone()))
+            .ok();
         registry.register(Box::new(deployments_total.clone())).ok();
         registry
             .register(Box::new(deployment_lead_time.clone()))
@@ -284,6 +322,9 @@ impl PrometheusObserver {
             hand_runs,
             hand_duration,
             hand_findings,
+            graph_rag_queries,
+            graph_rag_seed_entities,
+            graph_rag_stage_duration,
             deployments_total,
             deployment_lead_time,
             deployment_failure_rate,
@@ -426,6 +467,18 @@ impl Observer for PrometheusObserver {
                     .with_label_values(&[hand_name.as_str()])
                     .observe(*duration_ms as f64 / 1000.0);
             }
+            ObserverEvent::GraphRagQuery {
+                seed_entities,
+                duration,
+                success,
+                ..
+            } => {
+                let s = if *success { "true" } else { "false" };
+                self.graph_rag_queries.with_label_values(&[s]).inc();
+                self.graph_rag_seed_entities.inc_by(*seed_entities);
+                self.graph_rag_stage_duration
+                    .observe(duration.as_secs_f64());
+            }
             ObserverEvent::DeploymentCompleted { .. } => {
                 self.deployments_total.with_label_values(&["success"]).inc();
                 let s = self
@@ -493,6 +546,9 @@ impl Observer for PrometheusObserver {
                 self.hand_runs
                     .with_label_values(&[hand_name.as_str(), success_str])
                     .inc();
+            }
+            ObserverMetric::GraphRagStageDuration(d) => {
+                self.graph_rag_stage_duration.observe(d.as_secs_f64());
             }
             ObserverMetric::DeploymentLeadTime(d) => {
                 self.deployment_lead_time.observe(d.as_secs_f64());

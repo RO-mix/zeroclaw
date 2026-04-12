@@ -39,6 +39,16 @@ pub struct ExtractedEntity {
     pub entity_type: String,
     #[serde(default)]
     pub relations: Vec<EntityRelation>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub confidence: Option<f64>,
+    #[serde(default)]
+    pub source_chunk_ids: Vec<String>,
+    #[serde(default)]
+    pub source_doc_ids: Vec<String>,
+    #[serde(default)]
+    pub extraction_tier: Option<String>,
 }
 
 /// Relationship between entities.
@@ -47,6 +57,12 @@ pub struct EntityRelation {
     pub target: String,
     #[serde(rename = "type")]
     pub relation_type: String,
+    #[serde(default)]
+    pub confidence: Option<f64>,
+    #[serde(default)]
+    pub evidence_text: Option<String>,
+    #[serde(default)]
+    pub source_chunk_ids: Vec<String>,
 }
 
 const CONSOLIDATION_SYSTEM_PROMPT: &str = r#"You are a memory consolidation engine. Given a conversation turn, extract structured data.
@@ -265,7 +281,7 @@ fn fact_content_key(fact: &str) -> String {
     }
 }
 
-/// Build a JSON string compatible with GrafeoMemory's GraphExtraction format.
+/// Build a JSON string compatible with GrafeoMemory's enriched GraphExtraction format.
 fn build_graph_extraction_json(entities: &[ExtractedEntity]) -> String {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
@@ -279,7 +295,12 @@ fn build_graph_extraction_json(entities: &[ExtractedEntity]) -> String {
             "id": id,
             "name": entity.name,
             "label": entity.entity_type,
-            "aliases": []
+            "aliases": [],
+            "source_chunk_ids": entity.source_chunk_ids,
+            "source_doc_ids": entity.source_doc_ids,
+            "description": entity.description.as_deref().unwrap_or(""),
+            "confidence": entity.confidence.unwrap_or(0.5),
+            "extraction_tier": entity.extraction_tier.as_deref().unwrap_or("consolidation"),
         }));
 
         for rel in &entity.relations {
@@ -288,13 +309,17 @@ fn build_graph_extraction_json(entities: &[ExtractedEntity]) -> String {
                 .to_lowercase()
                 .replace(|c: char| !c.is_alphanumeric(), "_");
 
-            // Ensure target node exists
             if !nodes.iter().any(|n| n["id"] == target_id) {
                 nodes.push(serde_json::json!({
                     "id": target_id,
                     "name": rel.target,
                     "label": "Entity",
-                    "aliases": []
+                    "aliases": [],
+                    "source_chunk_ids": rel.source_chunk_ids,
+                    "source_doc_ids": [],
+                    "description": "",
+                    "confidence": rel.confidence.unwrap_or(0.3),
+                    "extraction_tier": "consolidation_inferred",
                 }));
             }
 
@@ -302,7 +327,11 @@ fn build_graph_extraction_json(entities: &[ExtractedEntity]) -> String {
                 "from": id,
                 "to": target_id,
                 "type": rel.relation_type,
-                "weight": 1.0
+                "weight": 1.0,
+                "confidence": rel.confidence.unwrap_or(0.5),
+                "source_chunk_ids": rel.source_chunk_ids,
+                "evidence_text": rel.evidence_text.as_deref().unwrap_or(""),
+                "extraction_tier": "consolidation",
             }));
         }
     }
