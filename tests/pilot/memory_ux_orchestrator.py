@@ -6,7 +6,8 @@
 #
 # Scenarios: short_term, long_term, path_b, acceptance (plan checklist S1–S3[+S2]),
 # local_dream (S5). Optional: --fetch-session-transcript → GET /api/sessions/{id}/messages (plan S1).
-# Qdrant-off (S6) — manual config A/B. Scope: SOTA hybrid (no Honcho).
+# retrieval_metrics_snapshot: S6 helper — scrape /metrics + /v1/metrics, filter lines, optional JSON diff.
+# Qdrant-off still needs two daemon configs; script does not flip config. Scope: SOTA hybrid (no Honcho).
 
 from __future__ import annotations
 
@@ -40,7 +41,9 @@ from gateway_ws_benchmark import (
     _recv_until_done,
     _ws_connect_kwargs,
     fetch_gateway_health,
+    fetch_gateway_metrics_text,
     fetch_ingestion_health,
+    fetch_ingestion_metrics_json,
     gateway_ws_uri,
     path_b_metrics_begin,
     path_b_metrics_end,
@@ -68,6 +71,17 @@ _PATH_B_TURN2: Dict[str, str] = {
 _UUID_IN_TEXT = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
     re.I,
+)
+
+# Substrings for lines kept from gateway /metrics (S6 baseline vs Qdrant-off A/B runs).
+_DEFAULT_RETRIEVAL_METRIC_KEYWORDS: Tuple[str, ...] = (
+    "zeroclaw_graph_rag",
+    "zeroclaw_tool_calls",
+    "zeroclaw_errors",
+    "zeroclaw_cache_",
+    "qdrant",
+    "vector",
+    "embedding",
 )
 
 
@@ -318,6 +332,180 @@ def _collect_session_ids_for_transcript(data: Any, scenario: str) -> List[str]:
         if isinstance(lt, dict):
             add(lt.get("phase_a_session_id"))
             add(lt.get("phase_b_session_id"))
+    return out
+
+
+def filter_retrieval_related_lines(
+    text: str,
+    keywords: Tuple[str, ...] = _DEFAULT_RETRIEVAL_METRIC_KEYWORDS,
+) -> Dict[str, Any]:
+    """Keep Prometheus sample lines whose substring matches any keyword (case-insensitive)."""
+    lines_out: List[str] = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        sl = s.lower()
+        if any(k.lower() in sl for k in keywords):
+            lines_out.append(s)
+    return {
+        "matching_lines": lines_out,
+        "line_count": len(lines_out),
+        "keywords": list(keywords),
+    }
+
+
+def _parse_prom_line_value(line: str) -> Tuple[str, Optional[float]]:
+    s = line.strip()
+    if s.startswith("#") or not s or " " not in s:
+        return s, None
+    metric, val_str = s.rsplit(None, 1)
+    try:
+        return metric, float(val_str)
+    except ValueError:
+        return metric, None
+
+
+def samples_dict_from_lines(lines: List[str]) -> Dict[str, float]:
+    out: Dict[str, float] = {}
+    for ln in lines:
+        k, v = _parse_prom_line_value(ln)
+        if v is not None:
+            out[k] = v
+    return out
+
+
+def compare_retrieval_snapshots(
+    baseline_lines: List[str],
+    current_lines: List[str],
+) -> Dict[str, Any]:
+    a = samples_dict_from_lines(baseline_lines)
+    b = samples_dict_from_lines(current_lines)
+    keys_a, keys_b = set(a), set(b)
+    added = sorted(keys_b - keys_a)
+    removed = sorted(keys_a - keys_b)
+    common = keys_a & keys_b
+    changed: List[Dict[str, Any]] = []
+    for k in sorted(common):
+        va, vb = a[k], b[k]
+        if va != vb:
+            changed.append({"metric": k, "baseline": va, "current": vb, "delta": vb - va})
+    return {
+        "baseline_sample_keys": len(a),
+        "current_sample_keys": len(b),
+        "added_series": added[:80],
+        "removed_series": removed[:80],
+        "changed_values": changed[:200],
+        "added_count": len(added),
+        "removed_count": len(removed),
+        "changed_count": len(changed),
+    }
+
+
+def _extract_retrieval_lines_from_saved_report(data: Any) -> Optional[List[str]]:
+    if not isinstance(data, dict):
+        return None
+    rml = data.get("retrieval_metric_lines")
+    if isinstance(rml, dict):
+        m = rml.get("matching_lines")
+        if isinstance(m, list):
+            return [str(x) for x in m]
+    return None
+
+
+async def run_retrieval_metrics_snapshot(
+    *,
+    compare_json_path: Optional[str],
+    extra_keywords_csv: Optional[str],
+) -> Dict[str, Any]:
+    """
+    Plan S6: capture gateway + ingestion metrics slices for A/B (e.g. Qdrant on vs off).
+    Does not change daemon config — compare two saved JSON reports.
+    """
+    gh = await fetch_gateway_health()
+    ih = await fetch_ingestion_health()
+    zm = await fetch_gateway_metrics_text()
+    im = await fetch_ingestion_metrics_json()
+
+    keywords = list(_DEFAULT_RETRIEVAL_METRIC_KEYWORDS)
+    if extra_keywords_csv:
+        keywords.extend(
+            [x.strip() for x in extra_keywords_csv.split(",") if x.strip()]
+        )
+
+    text = zm.get("text") if isinstance(zm, dict) else ""
+    if not isinstance(text, str):
+        text = ""
+    filt = filter_retrieval_related_lines(text, tuple(keywords))
+
+    ing_hints: Dict[str, Any] = {}
+    imb = im.get("body") if isinstance(im, dict) else None
+    if isinstance(imb, dict):
+        for k, v in imb.items():
+            lk = str(k).lower()
+            if any(
+                x in lk
+                for x in (
+                    "qdrant",
+                    "vector",
+                    "embed",
+                    "graph",
+                    "grpc",
+                    "collection",
+                    "chunk",
+                    "grafeo",
+                )
+            ):
+                ing_hints[str(k)] = v
+
+    zm_meta = {
+        k: zm.get(k)
+        for k in ("ok", "status_code", "url", "chars", "truncated", "error", "skipped", "reason")
+        if isinstance(zm, dict) and k in zm
+    }
+    im_meta = {
+        k: im.get(k)
+        for k in ("ok", "status_code", "url", "error", "skipped", "reason")
+        if isinstance(im, dict) and k in im
+    }
+
+    out: Dict[str, Any] = {
+        "scenario": "retrieval_metrics_snapshot",
+        "plan_ref": "docs/benchmarks/MEMORY-UX-API-ORCHESTRATION-PLAN.md (Part D S6)",
+        "gateway_health": gh,
+        "ingestion_health": ih,
+        "zeroclaw_metrics_fetch": zm_meta,
+        "ingestion_metrics_fetch": im_meta,
+        "retrieval_metric_lines": filt,
+        "ingestion_metric_hints": ing_hints,
+        "s6_workflow_note": (
+            "A/B: (1) Save --json-out with current config (e.g. Qdrant on). "
+            "(2) Change config (e.g. disable [memory.qdrant]) and restart daemon. "
+            "(3) Run again with --compare-metrics-json <first.json>. "
+            "Interpret together with log_retrieval / behavior — Prometheus names vary by workload."
+        ),
+    }
+
+    if compare_json_path:
+        p = Path(compare_json_path)
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+        except OSError as e:
+            out["compare_error"] = f"cannot read {compare_json_path}: {e}"
+        except json.JSONDecodeError as e:
+            out["compare_error"] = f"invalid JSON {compare_json_path}: {e}"
+        else:
+            base_lines = _extract_retrieval_lines_from_saved_report(raw)
+            if base_lines is None:
+                out["compare_error"] = (
+                    f"no retrieval_metric_lines.matching_lines in {compare_json_path}"
+                )
+            else:
+                out["compare_against"] = str(p.resolve())
+                out["retrieval_metrics_diff"] = compare_retrieval_snapshots(
+                    base_lines,
+                    filt["matching_lines"],
+                )
     return out
 
 
@@ -772,6 +960,14 @@ async def _async_main(args: argparse.Namespace) -> int:
             fail_without_ingestion_metrics=fail_ing,
             inner=_inner_dream,
         )
+    elif args.scenario == "retrieval_metrics_snapshot":
+        cmp_path = (args.compare_metrics_json or "").strip() or None
+        extra_kw = (args.retrieval_metric_keywords or "").strip() or None
+        payload = await run_retrieval_metrics_snapshot(
+            compare_json_path=cmp_path,
+            extra_keywords_csv=extra_kw,
+        )
+        err = None
     else:
         print(json.dumps({"error": f"unknown scenario {args.scenario}"}, indent=2))
         return 2
@@ -831,15 +1027,26 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description=(
             "Memory UX orchestration: WebSocket scenarios, optional metrics, GET /api/memory, "
-            "optional session transcript API, acceptance bundle, local_dream CLI. See "
+            "session transcript API, retrieval_metrics_snapshot (S6 A/B), acceptance, local_dream. See "
             "docs/benchmarks/MEMORY-UX-API-ORCHESTRATION-PLAN.md"
         ),
     )
     p.add_argument(
         "--scenario",
-        choices=("short_term", "long_term", "metrics_only", "path_b", "acceptance", "local_dream"),
+        choices=(
+            "short_term",
+            "long_term",
+            "metrics_only",
+            "path_b",
+            "acceptance",
+            "local_dream",
+            "retrieval_metrics_snapshot",
+        ),
         default="short_term",
-        help="short_term | long_term | metrics_only | path_b | acceptance | local_dream",
+        help=(
+            "short_term | long_term | metrics_only | path_b | acceptance | local_dream | "
+            "retrieval_metrics_snapshot (S6: scrape metrics + optional diff vs saved JSON)"
+        ),
     )
     p.add_argument(
         "--metrics",
@@ -887,6 +1094,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--fetch-session-transcript",
         action="store_true",
         help="After WS scenarios, GET /api/sessions/{id}/messages per session (or MEMORY_UX_FETCH_SESSION_TRANSCRIPT=1)",
+    )
+    p.add_argument(
+        "--compare-metrics-json",
+        type=str,
+        default=None,
+        dest="compare_metrics_json",
+        help="retrieval_metrics_snapshot: prior --json-out report; diff retrieval_metric_lines vs this run",
+    )
+    p.add_argument(
+        "--retrieval-metric-keywords",
+        type=str,
+        default=None,
+        dest="retrieval_metric_keywords",
+        help="retrieval_metrics_snapshot: extra comma-separated substrings to filter /metrics lines",
     )
     p.add_argument(
         "--timeout-turn",

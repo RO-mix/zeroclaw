@@ -7,6 +7,8 @@
 #   ZEROCLAW_METRICS_URL or ZEROCLAW_BASE_URL + /metrics
 #   INGESTION_METRICS_URL or INGESTION_BASE_URL + /v1/metrics (default http://127.0.0.1:8888)
 #   fetch_ingestion_health: GET INGESTION_BASE_URL/v1/health (from pilot host)
+#   fetch_gateway_metrics_text: full GET /metrics body (S6 snapshots)
+#   fetch_ingestion_metrics_json: GET INGESTION /v1/metrics JSON
 # CI / strict checks:
 #   ZEROCLAW_PATH_B_FAIL_WITHOUT_HEALTH=1 — fail phase if GET /health is not 2xx
 #   ZEROCLAW_PATH_B_FAIL_WITHOUT_INGESTION_METRICS=1 — fail if ingestion /v1/metrics unreachable
@@ -143,6 +145,54 @@ async def fetch_gateway_metrics_head() -> Dict[str, Any]:
                 "url": url,
                 "body_chars": len(text),
                 "note": "Prometheus observer may be disabled; non-200 is recorded, not a hard failure.",
+            }
+    except Exception as e:
+        return {"ok": False, "error": str(e), "url": url}
+
+
+async def fetch_gateway_metrics_text(*, max_bytes: int = 8_000_000) -> Dict[str, Any]:
+    """GET full Prometheus exposition from gateway /metrics (for offline filtering / S6 snapshots)."""
+    if httpx is None:
+        return {"ok": False, "skipped": True, "reason": "httpx not installed"}
+    url = _zeroclaw_metrics_url()
+    try:
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            r = await client.get(url)
+            text = r.text or ""
+            raw = text.encode("utf-8")
+            truncated = len(raw) > max_bytes
+            if truncated:
+                text = raw[:max_bytes].decode("utf-8", errors="ignore")
+            return {
+                "ok": r.status_code == 200,
+                "status_code": r.status_code,
+                "url": url,
+                "text": text,
+                "chars": len(text),
+                "truncated": truncated,
+            }
+    except Exception as e:
+        return {"ok": False, "error": str(e), "url": url}
+
+
+async def fetch_ingestion_metrics_json() -> Dict[str, Any]:
+    """GET Ingestion /v1/metrics (JSON) for S6 / ops snapshots."""
+    if httpx is None:
+        return {"ok": False, "skipped": True, "reason": "httpx not installed"}
+    url = _ingestion_metrics_url()
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            r = await client.get(url)
+            body: Optional[Any] = None
+            try:
+                body = r.json()
+            except (json.JSONDecodeError, ValueError):
+                body = {"raw_preview": (r.text or "")[:1500]}
+            return {
+                "ok": r.status_code == 200,
+                "status_code": r.status_code,
+                "url": url,
+                "body": body,
             }
     except Exception as e:
         return {"ok": False, "error": str(e), "url": url}
