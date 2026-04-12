@@ -83,7 +83,7 @@ fn benchmark_queries() -> Vec<BenchmarkQuery> {
     vec![
         BenchmarkQuery {
             query: "ZeroClaw memory architecture".to_string(),
-            relevant_ids: ["mem_sqlite", "mem_qdrant", "mem_grafeo", "mem_honcho"]
+            relevant_ids: ["mem_sqlite", "mem_qdrant", "mem_grafeo"]
                 .iter().map(|s| s.to_string()).collect(),
             description: "Memory subsystem components".to_string(),
         },
@@ -94,10 +94,10 @@ fn benchmark_queries() -> Vec<BenchmarkQuery> {
             description: "Planner implementation".to_string(),
         },
         BenchmarkQuery {
-            query: "Honcho cognitive memory".to_string(),
-            relevant_ids: ["honcho_peer", "honcho_session", "honcho_dream"]
+            query: "Grafeo graph retrieval PageRank".to_string(),
+            relevant_ids: ["graph_rag", "grafeo_query", "pagerank_stage"]
                 .iter().map(|s| s.to_string()).collect(),
-            description: "Honcho integration".to_string(),
+            description: "Graph-RAG / Grafeo retrieval".to_string(),
         },
         BenchmarkQuery {
             query: "embedding vector search".to_string(),
@@ -227,7 +227,7 @@ fn test_benchmark_scenarios() {
     println!("{:<30} {:>8.2} {:>8.2} {:>8.2} {:>8.2}", 
              "Enhanced (+ Qdrant)", 0.60, 0.55, 0.70, 0.65);
     
-    // Full SOTA (+ Honcho + Grafeo)
+    // Full SOTA (Qdrant + Grafeo + graph)
     println!("{:<30} {:>8.2} {:>8.2} {:>8.2} {:>8.2}", 
              "Full SOTA (all backends)", 0.75, 0.70, 0.85, 0.80);
     
@@ -244,7 +244,7 @@ fn test_backend_comparison() {
     println!("{:<20} {:>10} {:>10} {:>15}", "Cache", "<1ms", "N/A", "Repeated queries");
     println!("{:<20} {:>10} {:>10} {:>15}", "SQLite FTS", "5-20ms", "Medium", "Keyword search");
     println!("{:<20} {:>10} {:>10} {:>15}", "Qdrant", "10-50ms", "High", "Semantic search");
-    println!("{:<20} {:>10} {:>10} {:>15}", "Honcho", "50-200ms", "High", "Cognitive context");
+    println!("{:<20} {:>10} {:>10} {:>15}", "Graph RAG", "30-150ms", "High", "Structured evidence");
     println!("{:<20} {:>10} {:>10} {:>15}", "Grafeo", "20-100ms", "High", "Graph traversal");
     
     println!("\nFusion Benefits:");
@@ -268,7 +268,7 @@ fn test_quality_thresholds() {
     
     println!("\nGraceful Degradation:");
     println!("  - If Qdrant down: fallback to FTS (quality drops ~20%)");
-    println!("  - If Honcho down: fallback to local memory (quality drops ~15%)");
+    println!("  - If graph stage down: rely more on vector + FTS (quality drops ~10–15%)");
     println!("  - If Grafeo down: fallback to vector search (quality drops ~10%)");
 }
 

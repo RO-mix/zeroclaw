@@ -155,7 +155,7 @@ def extract_graph(chunks: List[Chunk]) -> Dict[str, Any]:
     )
 
     builder = SchemaGraphBuilder()
-    builder.register_type("MemoryLayer", [r"SQLite|Qdrant|Grafeo|Honcho|KnowledgeGraph"],
+    builder.register_type("MemoryLayer", [r"SQLite|Qdrant|Grafeo|KnowledgeGraph"],
                           default_properties={"domain": "memory"})
     builder.register_type("Algorithm", [r"BFS|PageRank|Louvain|RRF|BM25|MMR|ColBERT|BGE"],
                           default_properties={"domain": "retrieval"})

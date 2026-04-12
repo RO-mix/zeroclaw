@@ -1,7 +1,7 @@
 //! Graceful Degradation Tests
 //!
 //! Tests that verify the SOTA memory system degrades gracefully when
-//! external services (Qdrant, Grafeo, Honcho) become unavailable.
+//! external services (Qdrant, Grafeo, etc.) become unavailable.
 //!
 //! Run with: cargo test --test test_e2e graceful_degradation -- --nocapture
 
@@ -346,10 +346,10 @@ async fn test_connection_drop_handling() -> Result<()> {
 fn test_degradation_config_variants() {
     // Full SOTA config
     let full = SotaTestConfig::full();
-    assert!(full.honcho_enabled);
+    assert!(!full.honcho_enabled);
     assert!(full.grafeo_enabled);
     assert!(full.qdrant_enabled);
-    println!("Full config: all backends enabled");
+    println!("Full config: SOTA hybrid (SQLite + Qdrant + Grafeo pipeline, no Honcho)");
 
     // SQLite only (baseline)
     let baseline = SotaTestConfig::sqlite_only();
@@ -360,7 +360,7 @@ fn test_degradation_config_variants() {
 
     // Degraded (Qdrant down)
     let degraded = SotaTestConfig::degraded();
-    assert!(degraded.honcho_enabled);
+    assert!(!degraded.honcho_enabled);
     assert!(degraded.grafeo_enabled);
     assert!(!degraded.qdrant_enabled);
     println!("Degraded config: Qdrant disabled");

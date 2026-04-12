@@ -39,7 +39,7 @@ def test_extract_keywords_russian():
 
 def test_extract_keywords_limit():
     words = ["MultiplexMemory", "QdrantMemory", "GrafeoMemory", "SQLite",
-             "Honcho", "KnowledgeGraph", "Pipeline", "Retrieval", "Agent"]
+             "Consolidation", "KnowledgeGraph", "Pipeline", "Retrieval", "Agent"]
     long_query = " ".join(words)
     kw = extract_keywords(long_query, max_keywords=5)
     assert len(kw) == 5

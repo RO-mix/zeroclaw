@@ -2,8 +2,8 @@
 //!
 //! Compares performance across different memory configurations:
 //! - Baseline (SQLite only)
-//! - Enhanced (Honcho + SQLite)
-//! - Full SOTA (all backends)
+//! - Enhanced (SQLite + Qdrant vector)
+//! - Full SOTA (SQLite + Qdrant + Grafeo)
 //! - Degraded mode
 //!
 //! Run with: cargo test --test test_e2e benchmarks -- --nocapture
@@ -20,7 +20,7 @@ use tempfile::TempDir;
 fn benchmark_corpus() -> Vec<(&'static str, &'static str)> {
     vec![
         ("rust_basics", "Rust is a systems programming language focused on safety, speed, and concurrency. It achieves memory safety without garbage collection."),
-        ("memory_arch", "The SOTA hybrid memory architecture combines SQLite for persistence, Qdrant for vector search, Grafeo for knowledge graphs, and Honcho for cognitive memory."),
+        ("memory_arch", "The SOTA hybrid memory architecture combines SQLite for persistence, Qdrant for vector search, and Grafeo for knowledge graphs."),
         ("retrieval_pipeline", "The RetrievalPipeline orchestrates multi-stage retrieval: cache lookup, full-text search, vector similarity, cognitive recall, and graph traversal."),
         ("librarian_rrf", "The Librarian module implements Reciprocal Rank Fusion (RRF) to merge results from multiple retrieval backends with configurable k parameter."),
         ("graceful_degradation", "Graceful degradation ensures the system continues operating when external services fail. SQLite provides the fallback layer."),
@@ -433,13 +433,16 @@ async fn test_benchmark_comparison_summary() -> Result<()> {
     println!("\nService Availability:");
     println!("  Grafeo:    {}", if status.grafeo { "✓" } else { "✗" });
     println!("  Qdrant:    {}", if status.qdrant { "✓" } else { "✗" });
-    println!("  Honcho:    {}", if status.honcho { "✓" } else { "✗" });
+    println!(
+        "  Honcho (optional): {}",
+        if status.honcho { "✓" } else { "✗" }
+    );
     println!("  Embedding: {}", if status.embedding { "✓" } else { "✗" });
 
     println!("\nConfiguration Variants:");
     println!("  1. SQLite Baseline: FTS-only, no external services");
-    println!("  2. Honcho Enhanced: SQLite + Honcho cognitive memory");
-    println!("  3. Full SOTA: All backends (SQLite + Qdrant + Grafeo + Honcho)");
+    println!("  2. Vector Enhanced: SQLite + Qdrant");
+    println!("  3. Full SOTA: SQLite + Qdrant + Grafeo graph stages");
     println!("  4. Degraded: Full SOTA with Qdrant unavailable");
 
     println!("\nExpected Performance Characteristics:");
@@ -447,7 +450,7 @@ async fn test_benchmark_comparison_summary() -> Result<()> {
     println!("  │ Configuration   │ Latency  │ Quality  │ Resilience│");
     println!("  ├─────────────────┼──────────┼──────────┼──────────┤");
     println!("  │ SQLite Baseline │ Fastest  │ Basic    │ Highest  │");
-    println!("  │ Honcho Enhanced │ Fast     │ Good     │ High     │");
+    println!("  │ Vector Enhanced │ Fast     │ Good     │ High     │");
     println!("  │ Full SOTA       │ Medium   │ Best     │ Medium   │");
     println!("  │ Degraded        │ Medium   │ Good     │ High     │");
     println!("  └─────────────────┴──────────┴──────────┴──────────┘");

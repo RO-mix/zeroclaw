@@ -296,7 +296,6 @@ def analyze_trace_for_turn(
         "sqlite",
         "qdrant",
         "grafeo",
-        "honcho",
     )
 
     seen_mem: set = set()
@@ -367,7 +366,7 @@ SCENARIOS: List[dict] = [
         "name": "Knowledge Accumulation",
         "turns": [
             {
-                "message": "Remember this: ZeroClaw uses 5 memory layers - SQLite, Qdrant, Grafeo, Honcho, and KnowledgeGraph",
+                "message": "Remember this: ZeroClaw SOTA hybrid memory uses SQLite, Qdrant, Grafeo, and KnowledgeGraph",
                 "expected_keywords": ["ok", "stored", "remember", "noted"],
                 "action": "store",
             },
@@ -377,7 +376,6 @@ SCENARIOS: List[dict] = [
                     "SQLite",
                     "Qdrant",
                     "Grafeo",
-                    "Honcho",
                     "KnowledgeGraph",
                 ],
                 "action": "recall",

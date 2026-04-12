@@ -1,15 +1,12 @@
 //! SOTA Memory E2E Test Harness
 //!
 //! Provides infrastructure for testing the SOTA Hybrid Memory system
-//! with real services (Grafeo, Qdrant, Honcho, Embedding Service).
+//! with real services (Grafeo, Qdrant, Embedding; Honcho optional / not required).
 //!
 //! Run with: cargo test --test e2e sota_memory -- --nocapture
 //!
-//! Required services:
-//! - Grafeo: http://localhost:7474
-//! - Qdrant: http://localhost:6444
-//! - Honcho: http://localhost:8000
-//! - Embedding Service: localhost:7777 (gRPC)
+//! `ServiceStatus::all_available()` requires Grafeo, Qdrant, and Embedding (gRPC port).
+//! Honcho is still reported in `ServiceStatus::honcho` but does not gate readiness.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -31,10 +28,10 @@ pub struct ServiceStatus {
 }
 
 impl ServiceStatus {
-    /// Check if all services are available
+    /// SOTA hybrid stack ready (no Honcho required).
     #[allow(dead_code)]
     pub fn all_available(&self) -> bool {
-        self.grafeo && self.qdrant && self.honcho && self.embedding
+        self.grafeo && self.qdrant && self.embedding
     }
 
     /// Check if core services (Grafeo, Qdrant) are available
@@ -175,7 +172,7 @@ impl Default for SotaTestConfig {
                 "graph".into(),
             ],
             stage_timeout_ms: 500,
-            honcho_enabled: true,
+            honcho_enabled: false,
             grafeo_enabled: true,
             qdrant_enabled: true,
             session_id: None,
@@ -202,22 +199,24 @@ impl SotaTestConfig {
         }
     }
 
-    /// Honcho + SQLite (enhanced)
+    /// Honcho + SQLite (enhanced) — opt-in cognitive layer
     pub fn honcho_sqlite() -> Self {
         Self {
             retrieval_stages: vec!["cache".into(), "fts".into(), "cognitive".into()],
             grafeo_enabled: false,
             qdrant_enabled: false,
+            honcho_enabled: true,
             ..Default::default()
         }
     }
 
-    /// Honcho only (for comparison)
+    /// Honcho only (for comparison) — opt-in
     pub fn honcho_only() -> Self {
         Self {
             retrieval_stages: vec!["cognitive".into()],
             grafeo_enabled: false,
             qdrant_enabled: false,
+            honcho_enabled: true,
             ..Default::default()
         }
     }
@@ -732,7 +731,7 @@ mod tests {
     fn test_sota_config_variants() {
         let full = SotaTestConfig::full();
         assert!(full.use_retrieval_pipeline);
-        assert!(full.honcho_enabled);
+        assert!(!full.honcho_enabled);
         assert!(full.grafeo_enabled);
 
         let baseline = SotaTestConfig::sqlite_only();
@@ -741,6 +740,9 @@ mod tests {
 
         let degraded = SotaTestConfig::degraded();
         assert!(!degraded.qdrant_enabled);
-        assert!(degraded.honcho_enabled);
+        assert!(!degraded.honcho_enabled);
+
+        let honcho_enh = SotaTestConfig::honcho_sqlite();
+        assert!(honcho_enh.honcho_enabled);
     }
 }

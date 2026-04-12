@@ -393,8 +393,6 @@ async fn test_ingestion_service_http() -> Result<()> {
 #[tokio::test]
 #[ignore = "Requires Grafeo and SQLite setup"]
 async fn test_hybrid_recall_graph_first() -> Result<()> {
-    use zeroclaw::config::schema::HonchoConfig;
-    use zeroclaw::memory::honcho::HonchoMemory;
     use zeroclaw::memory::sota_hybrid::MultiplexMemory;
     use zeroclaw::memory::sqlite::SqliteMemory;
     use zeroclaw::memory::traits::{Memory, MemoryCategory};
@@ -405,15 +403,8 @@ async fn test_hybrid_recall_graph_first() -> Result<()> {
     // Create SQLite memory (uses workspace_dir, creates memory/brain.db inside)
     let sqlite = SqliteMemory::new(workspace_path)?;
 
-    // Create Honcho memory (disabled for this test)
-    let honcho_cfg = HonchoConfig {
-        enabled: false,
-        ..Default::default()
-    };
-    let honcho = HonchoMemory::new(honcho_cfg);
-
-    // Create multiplex memory (SQLite + optional Qdrant + Grafeo + Honcho)
-    let memory = MultiplexMemory::new(sqlite, None, None, Some(honcho));
+    // Multiplex without cognitive (Honcho) layer — SOTA hybrid focus
+    let memory = MultiplexMemory::new(sqlite, None, None, None);
 
     // Store some test data
     memory
@@ -554,8 +545,6 @@ async fn test_incremental_reindex_e2e() -> Result<()> {
 #[tokio::test]
 #[ignore = "Requires SQLite setup"]
 async fn test_graceful_degradation() -> Result<()> {
-    use zeroclaw::config::schema::HonchoConfig;
-    use zeroclaw::memory::honcho::HonchoMemory;
     use zeroclaw::memory::sota_hybrid::MultiplexMemory;
     use zeroclaw::memory::sqlite::SqliteMemory;
     use zeroclaw::memory::traits::{Memory, MemoryCategory};
@@ -566,15 +555,8 @@ async fn test_graceful_degradation() -> Result<()> {
     // Create SQLite memory
     let sqlite = SqliteMemory::new(workspace_path)?;
 
-    // Create Honcho memory pointing to non-existent service
-    let honcho_cfg = HonchoConfig {
-        enabled: true,
-        url: "http://localhost:99999".to_string(), // Non-existent
-        ..Default::default()
-    };
-    let honcho = HonchoMemory::new(honcho_cfg);
-
-    let memory = MultiplexMemory::new(sqlite, None, None, Some(honcho));
+    // No vector/graph/cognitive backends — SQLite path should still serve recall
+    let memory = MultiplexMemory::new(sqlite, None, None, None);
 
     // Store test data in SQLite
     memory
@@ -586,7 +568,7 @@ async fn test_graceful_degradation() -> Result<()> {
         )
         .await?;
 
-    // Hybrid recall should still work even if Honcho is down
+    // Hybrid recall should still work from SQLite when optional backends are absent
     let result = memory
         .hybrid_recall("degradation", 10, None)
         .await?;

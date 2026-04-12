@@ -5,7 +5,7 @@
 # daemon terminal. For unattended runs, narrow tools via policy or use auto_approve where safe.
 #
 # Scenarios: short_term, long_term, path_b, acceptance (plan checklist S1–S3[+S2]),
-# local_dream (S5: zeroclaw graph dream). Honcho (S4), Qdrant-off (S6) — still manual.
+# local_dream (S5: zeroclaw graph dream). Qdrant-off (S6) — manual. Scope: SOTA hybrid (no Honcho).
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ from gateway_ws_benchmark import (
 ANCHOR_SHORT = "UXANCHOR_7f3a"
 ANCHOR_LONG = "UXANCHOR_LONG_9c21"
 MEMORY_TOOL_NAMES = frozenset(
-    {"memory", "memory_store", "memory_recall", "project_knowledge", "honcho_retrieve"}
+    {"memory", "memory_store", "memory_recall", "project_knowledge"}
 )
 
 # Path B turn-2 focus (plan Part D S7 — graph-heavy wording vs definition baseline).

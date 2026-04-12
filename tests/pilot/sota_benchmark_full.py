@@ -30,7 +30,6 @@ _LOG = logging.getLogger("sota_benchmark")
 SERVICES = {
     "qdrant": "http://localhost:6444",
     "grafeo": "http://localhost:7474",
-    "honcho": "http://localhost:8000",
     "embedding": "localhost:7777",
     "ingestion": "http://localhost:8888",
     "gateway": "http://localhost:3000",
@@ -117,7 +116,6 @@ async def check_service_health() -> List[ServiceHealth]:
                 health_url = {
                     "qdrant": f"{url}/collections",
                     "grafeo": f"{url}/",
-                    "honcho": f"{url}/",
                     "ingestion": f"{url}/health",
                     "gateway": f"{url}/health",
                 }.get(name, f"{url}/")

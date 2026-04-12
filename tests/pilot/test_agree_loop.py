@@ -190,7 +190,7 @@ def test_keyword_coverage_partial():
         ],
     )
     sqs = [SubQuestion(text="test", keywords=["test"])]
-    result = agree.evaluate(analysis, sqs, ["MultiplexMemory", "Grafeo", "Honcho"])
+    result = agree.evaluate(analysis, sqs, ["MultiplexMemory", "Grafeo", "Qdrant"])
 
     assert result.keyword_coverage > 0.0
     assert result.keyword_coverage < 1.0

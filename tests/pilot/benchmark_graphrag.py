@@ -60,7 +60,7 @@ QUERIES: List[BenchmarkQuery] = [
     BenchmarkQuery(
         id="L1_01", level="L1",
         query="What backend types does MultiplexMemory support?",
-        expected_entities=["MultiplexMemory", "SQLite", "Qdrant", "Grafeo", "Honcho"],
+        expected_entities=["MultiplexMemory", "SQLite", "Qdrant", "Grafeo"],
         expected_topics=["memory layers"],
     ),
     BenchmarkQuery(
@@ -104,8 +104,8 @@ QUERIES: List[BenchmarkQuery] = [
     ),
     BenchmarkQuery(
         id="L4_02", level="L4",
-        query="Design a minimal test scenario that exercises all five memory layers, both graphs, the BGE reranker, and the AgREE loop. What would the expected evidence chain look like?",
-        expected_entities=["MultiplexMemory", "SQLite", "Qdrant", "Grafeo", "Honcho", "KnowledgeGraph", "BGE", "AgREE"],
+        query="Design a minimal test scenario that exercises the core SOTA hybrid memory layers (SQLite, Qdrant, Grafeo, KnowledgeGraph), both graphs, the BGE reranker, and the AgREE loop. What would the expected evidence chain look like?",
+        expected_entities=["MultiplexMemory", "SQLite", "Qdrant", "Grafeo", "KnowledgeGraph", "BGE", "AgREE"],
         expected_topics=["testing", "evidence chains", "integration"],
     ),
 ]
