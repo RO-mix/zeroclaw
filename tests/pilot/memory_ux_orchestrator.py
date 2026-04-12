@@ -1,0 +1,469 @@
+# UX / memory research harness: multi-turn WebSocket + optional metrics + GET /api/memory.
+# See docs/benchmarks/MEMORY-UX-API-ORCHESTRATION-PLAN.md
+#
+# Supervised autonomy: with [autonomy] level = "supervised", tool approval may block in the
+# daemon terminal. For unattended runs, narrow tools via policy or use auto_approve where safe.
+#
+# Extension points (manual or future work): Path B + ingestion correlation (X-Request-ID),
+# Honcho tools, local graph dream, Qdrant-off comparison — not automated in this script v1.
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import sys
+import uuid
+from typing import Any, Dict, List, Optional, Tuple
+
+_LOG = logging.getLogger(__name__)
+
+try:
+    import websockets  # type: ignore
+except ImportError:  # pragma: no cover
+    websockets = None
+
+try:
+    import httpx  # type: ignore
+except ImportError:  # pragma: no cover
+    httpx = None
+
+from gateway_ws_benchmark import (
+    _env_truthy,
+    _http_base,
+    _recv_until_done,
+    _ws_connect_kwargs,
+    fetch_gateway_health,
+    gateway_ws_uri,
+    path_b_metrics_begin,
+    path_b_metrics_end,
+)
+
+ANCHOR_SHORT = "UXANCHOR_7f3a"
+ANCHOR_LONG = "UXANCHOR_LONG_9c21"
+MEMORY_TOOL_NAMES = frozenset({"memory", "project_knowledge", "honcho_retrieve"})
+
+
+def _env_skip() -> bool:
+    return os.environ.get("MEMORY_UX_SKIP", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _metrics_from_env_or_flag(metrics_flag: bool) -> bool:
+    if metrics_flag:
+        return True
+    return _env_truthy("MEMORY_UX_SCRAPE_METRICS", False)
+
+
+def _tool_names_from_events(events: List[Dict[str, Any]]) -> List[str]:
+    names: List[str] = []
+    for e in events:
+        if e.get("type") != "tool_call":
+            continue
+        n = e.get("name")
+        if isinstance(n, str):
+            names.append(n)
+    return names
+
+
+def _memory_tools_used_across(per_turn: List[Dict[str, Any]]) -> bool:
+    for t in per_turn:
+        for n in t.get("tool_names", []):
+            if n in MEMORY_TOOL_NAMES:
+                return True
+    return False
+
+
+async def ws_multi_turn(
+    *,
+    session_id: str,
+    turns: List[str],
+    timeout_per_turn: float,
+) -> Dict[str, Any]:
+    """Run N user turns on one WebSocket with a fixed session_id."""
+    if websockets is None:
+        raise RuntimeError("websockets package not installed (pip install websockets)")
+
+    uri = gateway_ws_uri(session_id=session_id)
+    per_turn: List[Dict[str, Any]] = []
+
+    async with websockets.connect(uri, **_ws_connect_kwargs()) as ws:  # type: ignore
+        first = json.loads(await asyncio.wait_for(ws.recv(), timeout=30.0))
+        if first.get("type") != "session_start":
+            raise RuntimeError(f"expected session_start, got: {first}")
+
+        for i, content in enumerate(turns):
+            await ws.send(json.dumps({"type": "message", "content": content}))
+            events, full = await _recv_until_done(ws, timeout_per_turn)
+            tool_names = _tool_names_from_events(events)
+            per_turn.append(
+                {
+                    "index": i,
+                    "event_count": len(events),
+                    "tool_names": tool_names,
+                    "response_preview": (full or "")[:400],
+                }
+            )
+
+    return {
+        "session_id": session_id,
+        "gateway_ws_path": uri.split("?")[0],
+        "session_start": {
+            "message_count": first.get("message_count"),
+            "resumed": first.get("resumed"),
+        },
+        "per_turn": per_turn,
+    }
+
+
+async def get_api_memory(
+    *,
+    query: Optional[str],
+    token: str,
+) -> Dict[str, Any]:
+    """GET /api/memory with Bearer token."""
+    if httpx is None:
+        return {"ok": False, "skipped": True, "reason": "httpx not installed"}
+
+    base = _http_base().rstrip("/")
+    url = f"{base}/api/memory"
+    headers = {"Authorization": f"Bearer {token}"}
+    params: Dict[str, str] = {}
+    if query:
+        params["query"] = query
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            r = await client.get(url, headers=headers, params=params or None)
+    except Exception as e:
+        return {"ok": False, "error": str(e), "url": url}
+
+    body: Any = None
+    try:
+        body = r.json()
+    except (json.JSONDecodeError, ValueError):
+        body = {"raw": (r.text or "")[:500]}
+
+    entries: List[Any] = []
+    if isinstance(body, dict):
+        raw_entries = body.get("entries")
+        if isinstance(raw_entries, list):
+            entries = raw_entries[:3]
+
+    return {
+        "ok": 200 <= r.status_code < 300,
+        "status_code": r.status_code,
+        "url": url,
+        "entry_count": len(body.get("entries", [])) if isinstance(body, dict) else 0,
+        "entries_preview": entries,
+    }
+
+
+def _short_term_turns(anchor: str = ANCHOR_SHORT) -> List[str]:
+    return [
+        f"Remember this exact code word for this conversation only: {anchor}. Reply with ACK.",
+        "Briefly: what is 2+2? One word.",
+        f"What was the exact code word I asked you to remember? Reply with only that token.",
+    ]
+
+
+def _long_term_phase_a_turns(anchor: str = ANCHOR_LONG) -> List[str]:
+    return [
+        f"Remember the code word {anchor} for later sessions; use memory tools if your policy allows. "
+        "Reply OK when done.",
+    ]
+
+
+def _long_term_phase_b_turns(_anchor: str = ANCHOR_LONG) -> List[str]:
+    # Do not put the anchor in the user message — recall must come from memory/tools.
+    return [
+        "What was the long-term code word you were asked to remember in an earlier session? "
+        "Reply with only that token.",
+    ]
+
+
+def _evaluate_anchor(
+    *,
+    anchor: str,
+    per_turn: List[Dict[str, Any]],
+) -> Tuple[bool, bool]:
+    """Returns (anchor_in_text, memory_tools_used)."""
+    last_preview = ""
+    if per_turn:
+        last_preview = per_turn[-1].get("response_preview") or ""
+    anchor_lower = anchor.lower()
+    in_text = anchor_lower in (last_preview or "").lower()
+    mem_tools = _memory_tools_used_across(per_turn)
+    return in_text, mem_tools
+
+
+async def run_short_term(
+    *,
+    timeout_per_turn: float,
+    anchor: str = ANCHOR_SHORT,
+) -> Dict[str, Any]:
+    sid = str(uuid.uuid4())
+    turns = _short_term_turns(anchor)
+    out = await ws_multi_turn(session_id=sid, turns=turns, timeout_per_turn=timeout_per_turn)
+    per_turn = out["per_turn"]
+    anchor_in_text, memory_tools_used = _evaluate_anchor(anchor=anchor, per_turn=per_turn)
+    out["scenario"] = "short_term"
+    out["anchor"] = anchor
+    out["anchor_in_text"] = anchor_in_text
+    out["memory_tools_used"] = memory_tools_used
+    return out
+
+
+async def run_long_term(
+    *,
+    timeout_per_turn: float,
+    memory_query: Optional[str],
+    anchor: str = ANCHOR_LONG,
+) -> Dict[str, Any]:
+    sid_a = str(uuid.uuid4())
+    phase_a = await ws_multi_turn(
+        session_id=sid_a,
+        turns=_long_term_phase_a_turns(anchor),
+        timeout_per_turn=timeout_per_turn,
+    )
+    sid_b = str(uuid.uuid4())
+    phase_b = await ws_multi_turn(
+        session_id=sid_b,
+        turns=_long_term_phase_b_turns(anchor),
+        timeout_per_turn=timeout_per_turn,
+    )
+
+    a_in_text_a, mem_a = _evaluate_anchor(anchor=anchor, per_turn=phase_a["per_turn"])
+    a_in_text_b, mem_b = _evaluate_anchor(anchor=anchor, per_turn=phase_b["per_turn"])
+
+    token = os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip()
+    api_memory: Optional[Dict[str, Any]] = None
+    q = memory_query if memory_query is not None else anchor
+    if token:
+        api_memory = await get_api_memory(query=q, token=token)
+    else:
+        api_memory = {"ok": False, "skipped": True, "reason": "ZEROCLAW_GATEWAY_TOKEN not set"}
+
+    return {
+        "scenario": "long_term",
+        "anchor": anchor,
+        "phase_a_session_id": sid_a,
+        "phase_b_session_id": sid_b,
+        "phase_a": phase_a,
+        "phase_b": phase_b,
+        "anchor_in_text_phase_a": a_in_text_a,
+        "anchor_in_text_phase_b": a_in_text_b,
+        "memory_tools_used_phase_a": mem_a,
+        "memory_tools_used_phase_b": mem_b,
+        "api_memory": api_memory,
+    }
+
+
+async def run_metrics_only() -> Dict[str, Any]:
+    collector, meta = await path_b_metrics_begin()
+    summary: Dict[str, Any] = {"baseline": meta}
+    if collector is not None:
+        summary["after"] = await path_b_metrics_end(collector)
+    return {"scenario": "metrics_only", "metrics": summary}
+
+
+async def _maybe_metrics_wrap(
+    *,
+    scrape: bool,
+    fail_without_health: bool,
+    fail_without_ingestion_metrics: bool,
+    inner: Any,
+) -> Tuple[Dict[str, Any], Optional[str]]:
+    """
+    Runs optional metrics snapshot around async callable inner() -> dict.
+    Returns (report, error_reason or None).
+    """
+    if not scrape:
+        return await inner(), None
+
+    gh = await fetch_gateway_health()
+    if fail_without_health and not gh.get("ok"):
+        return (
+            {"gateway_health": gh},
+            "gateway /health check failed (ZEROCLAW_PATH_B_FAIL_WITHOUT_HEALTH)",
+        )
+
+    collector, meta = await path_b_metrics_begin()
+    if fail_without_ingestion_metrics and not meta.get("ingestion_scrape_ok"):
+        return (
+            {"metrics": meta, "gateway_health": gh},
+            "ingestion /v1/metrics unreachable (ZEROCLAW_PATH_B_FAIL_WITHOUT_INGESTION_METRICS)",
+        )
+
+    try:
+        report = await inner()
+    except Exception as e:
+        err = str(e)
+        if collector is not None:
+            try:
+                end_summary = await path_b_metrics_end(collector)
+                return (
+                    {"error": err, "metrics": {**meta, "after_session": end_summary}},
+                    err,
+                )
+            except Exception:
+                pass
+        return {"error": err, "metrics": meta}, err
+
+    if collector is not None:
+        try:
+            end_summary = await path_b_metrics_end(collector)
+            report = {**report, "metrics": {"baseline": meta, "after_session": end_summary}}
+        except Exception as e:
+            report = {**report, "metrics": {**meta, "after_session_error": str(e)}}
+    else:
+        report = {**report, "metrics": meta}
+
+    return report, None
+
+
+def _skip_payload(reason: str) -> Dict[str, Any]:
+    return {"skipped": True, "reason": reason, "script": "memory_ux_orchestrator"}
+
+
+async def _async_main(args: argparse.Namespace) -> int:
+    if _env_skip():
+        print(json.dumps(_skip_payload("MEMORY_UX_SKIP set"), indent=2))
+        return 0
+
+    if args.scenario != "metrics_only" and websockets is None:
+        print(json.dumps(_skip_payload("websockets not installed"), indent=2))
+        return 0
+
+    fail_h = args.fail_without_health or _env_truthy("ZEROCLAW_PATH_B_FAIL_WITHOUT_HEALTH", False)
+    fail_ing = args.fail_without_ingestion_metrics or _env_truthy(
+        "ZEROCLAW_PATH_B_FAIL_WITHOUT_INGESTION_METRICS", False
+    )
+    scrape = _metrics_from_env_or_flag(args.metrics)
+    timeout = float(args.timeout_turn)
+
+    inner_report: Any
+    err: Optional[str] = None
+
+    if args.scenario == "metrics_only":
+        inner_report = await run_metrics_only()
+        payload = inner_report
+        if args.memory_query and os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip():
+            payload = {
+                **inner_report,
+                "api_memory": await get_api_memory(
+                    query=args.memory_query,
+                    token=os.environ["ZEROCLAW_GATEWAY_TOKEN"].strip(),
+                ),
+            }
+    elif args.scenario == "short_term":
+
+        async def _inner() -> Dict[str, Any]:
+            return await run_short_term(timeout_per_turn=timeout)
+
+        payload, err = await _maybe_metrics_wrap(
+            scrape=scrape,
+            fail_without_health=fail_h,
+            fail_without_ingestion_metrics=fail_ing,
+            inner=_inner,
+        )
+    elif args.scenario == "long_term":
+
+        async def _inner_lt() -> Dict[str, Any]:
+            return await run_long_term(
+                timeout_per_turn=timeout,
+                memory_query=args.memory_query,
+            )
+
+        payload, err = await _maybe_metrics_wrap(
+            scrape=scrape,
+            fail_without_health=fail_h,
+            fail_without_ingestion_metrics=fail_ing,
+            inner=_inner_lt,
+        )
+    else:
+        print(json.dumps({"error": f"unknown scenario {args.scenario}"}, indent=2))
+        return 2
+
+    if args.memory_query and args.scenario == "short_term":
+        tok = os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip()
+        if tok:
+            extra = await get_api_memory(query=args.memory_query, token=tok)
+            payload = {**payload, "api_memory": extra}
+
+    text = json.dumps(payload, indent=2, default=str)
+    if args.json_out:
+        from pathlib import Path
+
+        p = Path(args.json_out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    print(text)
+
+    if err:
+        return 1
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description=(
+            "Memory UX orchestration: WebSocket multi-turn scenarios, optional Prometheus scrapes, "
+            "optional GET /api/memory. Extension scenarios S3–S7 (ingestion, Honcho, dream, "
+            "Qdrant-off) are manual or future work — see docs/benchmarks/MEMORY-UX-API-ORCHESTRATION-PLAN.md"
+        ),
+    )
+    p.add_argument(
+        "--scenario",
+        choices=("short_term", "long_term", "metrics_only"),
+        default="short_term",
+        help="short_term: 3+ turns one session; long_term: two sessions + api memory; metrics_only: scrape only",
+    )
+    p.add_argument(
+        "--metrics",
+        action="store_true",
+        help="Scrape ZeroClaw + Ingestion metrics before/after (or MEMORY_UX_SCRAPE_METRICS=1)",
+    )
+    p.add_argument(
+        "--memory-query",
+        type=str,
+        default=None,
+        help="After run, GET /api/memory?query=... (Bearer from ZEROCLAW_GATEWAY_TOKEN). "
+        "For long_term default query is the anchor if omitted.",
+    )
+    p.add_argument(
+        "--timeout-turn",
+        type=float,
+        default=180.0,
+        help="Max seconds per turn waiting for done (default 180)",
+    )
+    p.add_argument(
+        "--json-out",
+        type=str,
+        default=None,
+        help="Write full JSON report to this path",
+    )
+    p.add_argument(
+        "--fail-without-health",
+        action="store_true",
+        help="Fail when metrics mode if GET /health is not OK (env: ZEROCLAW_PATH_B_FAIL_WITHOUT_HEALTH)",
+    )
+    p.add_argument(
+        "--fail-without-ingestion-metrics",
+        action="store_true",
+        help="Fail when metrics mode if Ingestion /v1/metrics baseline fails (env)",
+    )
+    return p
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    parser = build_parser()
+    args = parser.parse_args()
+    rc = asyncio.run(_async_main(args))
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()
