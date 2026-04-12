@@ -63,7 +63,7 @@ storage:
 
 Ingestion reads **`[memory.project].inference_hub_grpc`** from the same TOML as the ZeroClaw daemon when **`ZEROCLAW_CONFIG_DIR`** points at that directory (read-only mount in `docker-compose.prod.yml`).
 
-Example (host file under `.zeroclaw`, e.g. `workspace/config.toml`):
+Example: host `.zeroclaw/config.toml` (same path as the daemon with `ZEROCLAW_CONFIG_DIR`). If the key is absent there, ingestion tries `.zeroclaw/workspace/config.toml`.
 
 ```toml
 [memory.project]
