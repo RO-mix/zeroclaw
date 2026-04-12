@@ -5,7 +5,8 @@
 # daemon terminal. For unattended runs, narrow tools via policy or use auto_approve where safe.
 #
 # Scenarios: short_term, long_term, path_b, acceptance (plan checklist S1–S3[+S2]),
-# local_dream (S5: zeroclaw graph dream). Qdrant-off (S6) — manual. Scope: SOTA hybrid (no Honcho).
+# local_dream (S5). Optional: --fetch-session-transcript → GET /api/sessions/{id}/messages (plan S1).
+# Qdrant-off (S6) — manual config A/B. Scope: SOTA hybrid (no Honcho).
 
 from __future__ import annotations
 
@@ -86,6 +87,12 @@ def _metrics_from_env_or_flag(metrics_flag: bool) -> bool:
     if metrics_flag:
         return True
     return _env_truthy("MEMORY_UX_SCRAPE_METRICS", False)
+
+
+def _fetch_transcript_from_env_or_flag(flag: bool) -> bool:
+    if flag:
+        return True
+    return _env_truthy("MEMORY_UX_FETCH_SESSION_TRANSCRIPT", False)
 
 
 def _tool_names_from_events(events: List[Dict[str, Any]]) -> List[str]:
@@ -195,6 +202,122 @@ async def get_api_memory(
     }
     if r.status_code >= 400:
         out["response_preview"] = (r.text or "")[:800]
+    return out
+
+
+def _shrink_session_messages_payload(
+    body: Any, *, max_messages: int = 40, content_preview: int = 280
+) -> Any:
+    """Trim transcript JSON for reports (full text can be large)."""
+    if not isinstance(body, dict):
+        return body
+    msgs = body.get("messages")
+    if not isinstance(msgs, list):
+        return body
+    total = len(msgs)
+    tail = msgs[-max_messages:] if total > max_messages else msgs
+    slim: List[Any] = []
+    for m in tail:
+        if not isinstance(m, dict):
+            slim.append(m)
+            continue
+        c = m.get("content")
+        if isinstance(c, str) and len(c) > content_preview:
+            c = c[:content_preview] + "…"
+        slim.append({"role": m.get("role"), "content": c})
+    out = dict(body)
+    out["messages"] = slim
+    out["messages_total"] = total
+    out["messages_omitted_head"] = max(0, total - len(slim))
+    return out
+
+
+async def get_session_messages(
+    *,
+    session_id: str,
+    token: Optional[str] = None,
+) -> Dict[str, Any]:
+    """GET /api/sessions/{id}/messages (gateway WebSocket transcript if persistence enabled)."""
+    if httpx is None:
+        return {"ok": False, "skipped": True, "reason": "httpx not installed"}
+
+    sid = (session_id or "").strip()
+    if not sid:
+        return {"ok": False, "error": "empty session_id"}
+
+    base = _http_base().rstrip("/")
+    url = f"{base}/api/sessions/{sid}/messages"
+    headers: Dict[str, str] = {}
+    tok = (token or "").strip()
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            r = await client.get(url, headers=headers or None)
+    except Exception as e:
+        return {"ok": False, "error": str(e), "url": url}
+
+    body: Any = None
+    try:
+        body = r.json()
+    except (json.JSONDecodeError, ValueError):
+        body = {"raw": (r.text or "")[:800]}
+
+    out: Dict[str, Any] = {
+        "ok": 200 <= r.status_code < 300,
+        "status_code": r.status_code,
+        "url": url,
+        "session_id": sid,
+    }
+    if isinstance(body, dict):
+        out["session_persistence"] = body.get("session_persistence", True)
+        out["message_count_reported"] = len(body.get("messages", [])) if isinstance(
+            body.get("messages"), list
+        ) else None
+        out["body"] = _shrink_session_messages_payload(body)
+    else:
+        out["body"] = body
+    if r.status_code >= 400:
+        out["response_preview"] = (r.text or "")[:800]
+    return out
+
+
+def _collect_session_ids_for_transcript(data: Any, scenario: str) -> List[str]:
+    """Gather WS session_id values from a scenario report for transcript fetch."""
+    out: List[str] = []
+    seen: set = set()
+
+    def add(x: Any) -> None:
+        if isinstance(x, str) and x.strip() and x not in seen:
+            seen.add(x)
+            out.append(x)
+
+    if not isinstance(data, dict):
+        return out
+
+    if scenario == "short_term":
+        add(data.get("session_id"))
+    elif scenario == "path_b":
+        ps = data.get("path_b_session")
+        if isinstance(ps, dict):
+            add(ps.get("session_id"))
+    elif scenario == "long_term":
+        add(data.get("phase_a_session_id"))
+        add(data.get("phase_b_session_id"))
+    elif scenario == "acceptance":
+        st = data.get("short_term")
+        if isinstance(st, dict):
+            add(st.get("session_id"))
+        pb = data.get("path_b")
+        if isinstance(pb, dict):
+            pbs = pb.get("path_b_session")
+            if isinstance(pbs, dict):
+                add(pbs.get("session_id"))
+        lt = data.get("long_term")
+        if isinstance(lt, dict):
+            add(lt.get("phase_a_session_id"))
+            add(lt.get("phase_b_session_id"))
     return out
 
 
@@ -669,6 +792,27 @@ async def _async_main(args: argparse.Namespace) -> int:
                 err = err or sr
                 payload = {**payload, "acceptance_strict_failed": sr}
 
+    if _fetch_transcript_from_env_or_flag(args.fetch_session_transcript):
+        if isinstance(payload, dict) and args.scenario in (
+            "short_term",
+            "long_term",
+            "path_b",
+            "acceptance",
+        ):
+            tok = os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip() or None
+            sids = _collect_session_ids_for_transcript(payload, args.scenario)
+            transcripts: Dict[str, Any] = {}
+            for sid in sids:
+                transcripts[sid] = await get_session_messages(session_id=sid, token=tok)
+            payload = {
+                **payload,
+                "session_transcripts": transcripts,
+                "session_transcript_note": (
+                    "GET /api/sessions/{id}/messages; requires auth when gateway pairing is on; "
+                    "empty messages if session persistence disabled."
+                ),
+            }
+
     text = json.dumps(payload, indent=2, default=str)
     if args.json_out:
         from pathlib import Path
@@ -687,7 +831,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description=(
             "Memory UX orchestration: WebSocket scenarios, optional metrics, GET /api/memory, "
-            "acceptance bundle (plan checklist), local_dream CLI. See "
+            "optional session transcript API, acceptance bundle, local_dream CLI. See "
             "docs/benchmarks/MEMORY-UX-API-ORCHESTRATION-PLAN.md"
         ),
     )
@@ -738,6 +882,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=300.0,
         help="local_dream: subprocess timeout seconds (default 300)",
+    )
+    p.add_argument(
+        "--fetch-session-transcript",
+        action="store_true",
+        help="After WS scenarios, GET /api/sessions/{id}/messages per session (or MEMORY_UX_FETCH_SESSION_TRANSCRIPT=1)",
     )
     p.add_argument(
         "--timeout-turn",
