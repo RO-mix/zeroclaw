@@ -196,9 +196,10 @@ extraction_hints: []
     assert_eq!(schema.entity_types.len(), 1);
     assert_eq!(schema.relation_types.len(), 1);
 
-    // Wrap and validate
+    // Wrap and validate (`GraphSchema::name` is schema id; human title is `DomainSchema::name`)
     let wrapper = DomainSchemaWrapper::new(schema);
-    assert_eq!(wrapper.name(), "Test Schema");
+    assert_eq!(wrapper.name(), "test_schema");
+    assert_eq!(wrapper.domain_schema().name, "Test Schema");
 
     // Verify entity types
     let entity_types = wrapper.entity_types();
@@ -286,7 +287,7 @@ fn test_court_schema_loading() -> Result<()> {
         assert!(schema.is_some(), "Court schema should be registered");
 
         let schema = schema.unwrap();
-        assert_eq!(schema.name(), "Court Case Schema");
+        assert_eq!(schema.name(), "court_v1");
 
         // Verify entity types
         let entity_types = schema.entity_types();
@@ -300,8 +301,8 @@ fn test_court_schema_loading() -> Result<()> {
             "Should have Document entity"
         );
         assert!(
-            entity_names.contains(&"CourtCase"),
-            "Should have CourtCase entity"
+            entity_names.contains(&"Claim"),
+            "Should have Claim entity (court_v1.yaml)"
         );
     } else {
         println!("Skipping court schema test - schema file not found");
@@ -411,8 +412,8 @@ async fn test_hybrid_recall_graph_first() -> Result<()> {
     };
     let honcho = HonchoMemory::new(honcho_cfg);
 
-    // Create multiplex memory
-    let memory = MultiplexMemory::new(sqlite, honcho);
+    // Create multiplex memory (SQLite + optional Qdrant + Grafeo + Honcho)
+    let memory = MultiplexMemory::new(sqlite, None, None, Some(honcho));
 
     // Store some test data
     memory
@@ -426,13 +427,7 @@ async fn test_hybrid_recall_graph_first() -> Result<()> {
 
     // Test hybrid recall
     let result = memory
-        .hybrid_recall(
-            "legal proceedings",
-            10,
-            Some("session_1"),
-            None, // No Grafeo URL for this test
-            Some("default"),
-        )
+        .hybrid_recall("legal proceedings", 10, Some("session_1"))
         .await?;
 
     assert!(!result.entries.is_empty(), "Should find stored entry");
@@ -450,13 +445,11 @@ async fn test_hybrid_recall_graph_first() -> Result<()> {
 #[ignore = "Requires Librarian and Ingestion services"]
 async fn test_project_query_tool_actions() -> Result<()> {
     use std::sync::Arc;
-    use tokio::sync::RwLock;
     use zeroclaw::config::Config;
     use zeroclaw::tools::project_query_tool::ProjectQueryTool;
     use zeroclaw::tools::traits::Tool;
 
-    let config = Config::default();
-    let config = Arc::new(RwLock::new(config));
+    let config = Arc::new(Config::default());
 
     let tool = ProjectQueryTool::new(config);
 
@@ -581,7 +574,7 @@ async fn test_graceful_degradation() -> Result<()> {
     };
     let honcho = HonchoMemory::new(honcho_cfg);
 
-    let memory = MultiplexMemory::new(sqlite, honcho);
+    let memory = MultiplexMemory::new(sqlite, None, None, Some(honcho));
 
     // Store test data in SQLite
     memory
@@ -595,13 +588,7 @@ async fn test_graceful_degradation() -> Result<()> {
 
     // Hybrid recall should still work even if Honcho is down
     let result = memory
-        .hybrid_recall(
-            "degradation",
-            10,
-            None,
-            Some("http://localhost:99998"), // Non-existent Grafeo
-            None,
-        )
+        .hybrid_recall("degradation", 10, None)
         .await?;
 
     // Should have results from SQLite even if other backends failed
