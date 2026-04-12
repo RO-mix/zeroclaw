@@ -51,10 +51,27 @@ redis:
   url: "redis://localhost:6380/0"
 
 inference_hub:
-  url: "localhost:50051"
+  url: "localhost:50051"   # fallback if ZeroClaw config / env not set
 
 storage:
   upload_dir: "/app/data/uploads"
   results_dir: "/app/data/results"
   retention_days: 7
 ```
+
+## ZeroClaw `config.toml` (single source of truth)
+
+Ingestion reads **`[memory.project].inference_hub_grpc`** from the same TOML as the ZeroClaw daemon when **`ZEROCLAW_CONFIG_DIR`** points at that directory (read-only mount in `docker-compose.prod.yml`).
+
+Example (host file under `.zeroclaw`, e.g. `workspace/config.toml`):
+
+```toml
+[memory.project]
+inference_hub_grpc = "host.docker.internal:50051"
+```
+
+Use `host:port` only (no `http://`). **`EMBEDDING_HUB_URL`** still overrides this if set (deployment escape hatch).
+
+## Grafeo / query-time local graph (Cypher contract)
+
+Эфемерный граф в `core/local_graph_builder.py` вызывает процедуры Grafeo с ожидаемыми именами колонок в `YIELD` (например `pagerank` → `score`, `betweenness_centrality` → `centrality`). При смене образа Grafeo или набора процедур сверяйте ошибки Cypher в `pipeline_log` с этим модулем; расхождение имён `YIELD` даёт пустые метрики или отказ шага без явного падения HTTP.

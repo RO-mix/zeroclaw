@@ -8,8 +8,9 @@ python-dotenv
 httpx
 requests
 aiohttp
-grpcio
-grpcio-tools
+# Generated gRPC stubs require grpcio>=1.80 (see protos/*_pb2_grpc.py runtime_version check)
+grpcio>=1.80.0
+grpcio-tools>=1.80.0
 protobuf
 structlog
 pytest
@@ -17,5 +18,6 @@ pytest-asyncio
 playwright
 msgpack
 pyyaml
+tomli>=2.0.0
 pytest-cov
 qdrant-client

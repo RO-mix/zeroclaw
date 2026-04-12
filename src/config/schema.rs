@@ -5349,6 +5349,12 @@ pub struct ProjectMemoryConfig {
     #[serde(default = "default_ingestion_grpc_url")]
     pub ingestion_grpc_url: String,
 
+    /// gRPC **target** (host:port, no `http://`) for the Inference Hub embedding service.
+    /// Ingestion (and other host-side companions) can read this from the same `config.toml` as ZeroClaw
+    /// when `ZEROCLAW_CONFIG_DIR` is mounted (see `services/ingestion_service`).
+    #[serde(default)]
+    pub inference_hub_grpc: Option<String>,
+
     /// HTTP endpoint for the Ingestion Service REST API (e.g., "http://localhost:8888").
     /// Used for file uploads from frontends.
     #[serde(default = "default_ingestion_http_url")]
@@ -5407,6 +5413,7 @@ impl Default for ProjectMemoryConfig {
             storage_path: None,
             offline_fallback: true,
             ingestion_grpc_url: default_ingestion_grpc_url(),
+            inference_hub_grpc: None,
             ingestion_http_url: default_ingestion_http_url(),
             librarian_api_url: None,
             qdrant_collection_prefix: default_qdrant_collection_prefix(),

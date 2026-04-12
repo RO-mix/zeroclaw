@@ -112,10 +112,11 @@ services:
     container_name: zeroclaw-ingestion-api
     restart: always
     command: ["python", "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8888"]
-    # Do not pass host .env EMBEDDING_HUB_URL=127.0.0.1 into the container — gRPC must reach the hub on the host.
+    # Inference Hub gRPC: set [memory.project].inference_hub_grpc in host .zeroclaw/.../config.toml
+    # (ZEROCLAW_CONFIG_DIR). Optional override: EMBEDDING_HUB_URL in .env.
     environment:
       - REDIS_URL=redis://redis:6379/0
-      - EMBEDDING_HUB_URL=host.docker.internal:50051
+      - ZEROCLAW_CONFIG_DIR=/zeroclaw-config-ro
       - QDRANT_URL=http://qdrant_zero:6333
       - GRAFEO_URL=http://grafeo:7474
       - INGEST_PORT=8888
@@ -124,6 +125,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./ingestion_data:/app/data
+      - ./.zeroclaw:/zeroclaw-config-ro:ro
     ports:
       - "8888:8888"   # REST API (for frontend file uploads)
       - "50052:50052" # gRPC (for CLI and agent tools)
@@ -149,13 +151,14 @@ services:
     command: ["celery", "-A", "tasks", "worker", "--loglevel=info", "--concurrency=2"]
     environment:
       - REDIS_URL=redis://redis:6379/0
-      - EMBEDDING_HUB_URL=host.docker.internal:50051
+      - ZEROCLAW_CONFIG_DIR=/zeroclaw-config-ro
       - QDRANT_URL=http://qdrant_zero:6333
       - GRAFEO_URL=http://grafeo:7474
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./ingestion_data:/app/data
+      - ./.zeroclaw:/zeroclaw-config-ro:ro
     networks:
       - zeroclaw_net
     depends_on:

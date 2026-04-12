@@ -151,11 +151,22 @@ def load_config() -> Settings:
         except Exception as e:
             _LOG.error(f"Failed to load config.yaml: {e}")
 
+    # Same config.toml as ZeroClaw daemon ([memory.project].inference_hub_grpc)
+    try:
+        from core.zeroclaw_config import read_inference_hub_grpc_from_zeroclaw
+
+        zc_hub = read_inference_hub_grpc_from_zeroclaw()
+        if zc_hub:
+            settings.inference_hub.url = zc_hub
+    except Exception as e:  # pragma: no cover
+        _LOG.warning("zeroclaw_config_merge_failed error=%s", e)
+
     # ENV Overrides
     settings.server.port = int(os.environ.get("INGEST_PORT", settings.server.port))
     settings.server.grpc_port = int(os.environ.get("INGEST_GRPC_PORT", settings.server.grpc_port))
     settings.server.api_key = os.environ.get("INGEST_API_KEY", settings.server.api_key)
     settings.redis.url = os.environ.get("REDIS_URL", settings.redis.url)
+    # Deployment override (wins over ZeroClaw config file)
     settings.inference_hub.url = os.environ.get("EMBEDDING_HUB_URL", settings.inference_hub.url)
     settings.qdrant.url = os.environ.get("QDRANT_URL", settings.qdrant.url)
     settings.grafeo.url = os.environ.get("GRAFEO_URL", settings.grafeo.url)
