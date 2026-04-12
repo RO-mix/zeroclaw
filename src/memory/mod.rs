@@ -16,6 +16,7 @@ pub mod lucid;
 pub mod markdown;
 pub mod namespaced;
 pub mod none;
+pub mod observation_store_sqlite;
 pub mod observations;
 pub mod peer_card;
 pub mod policy;
@@ -43,6 +44,7 @@ pub use lucid::LucidMemory;
 pub use markdown::MarkdownMemory;
 pub use namespaced::NamespacedMemory;
 pub use none::NoneMemory;
+pub use observation_store_sqlite::SqliteObservationStore;
 #[allow(unused_imports)]
 pub use policy::PolicyEnforcer;
 pub use qdrant::QdrantMemory;
@@ -377,7 +379,13 @@ pub fn create_memory_with_storage_and_routes(
                 &resolved_embedding.model,
                 resolved_embedding.dimensions,
             ));
-        return sota_hybrid::build_sota_hybrid(sqlite, &config.qdrant, &config.grafeo, &config.honcho, embedder);
+        return sota_hybrid::build_sota_hybrid(
+            sqlite,
+            &config.qdrant,
+            &config.grafeo,
+            &config.honcho,
+            embedder,
+        );
     }
 
     if matches!(backend_kind, MemoryBackendKind::Project) {

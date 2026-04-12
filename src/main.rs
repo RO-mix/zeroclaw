@@ -970,9 +970,12 @@ enum GraphCommands {
         /// Number of dreaming iterations
         #[arg(long, default_value = "1")]
         iterations: usize,
-        /// Focus on specific entity types
+        /// Focus hint (reserved for future filtering; logged only)
         #[arg(long)]
         focus: Option<String>,
+        /// Peer id in the cognitive observation store (default: user)
+        #[arg(long)]
+        peer: Option<String>,
     },
 
     /// Explain entity relationships and provenance
@@ -2542,7 +2545,80 @@ fn format_expiry(profile: &auth::profiles::AuthProfile) -> String {
     }
 }
 
+async fn run_graph_dream_command(
+    config: &Config,
+    iterations: usize,
+    peer: Option<String>,
+    focus: Option<String>,
+) -> Result<()> {
+    let peer_id = peer.unwrap_or_else(|| "user".to_string());
+    if let Some(ref f) = focus {
+        println!("Focus hint: {f} (reserved; all observation levels are considered for now)");
+    }
+
+    let store = zeroclaw::memory::SqliteObservationStore::new(&config.workspace_dir)?;
+    let n = store.count(&peer_id).await?;
+    if n == 0 {
+        eprintln!(
+            "Note: no observations in store for peer '{peer_id}'. \
+             The cycle may produce 0 new observations until explicit facts exist."
+        );
+    } else {
+        println!("Observations on file for peer '{peer_id}': {n}");
+    }
+
+    let provider_name = config.default_provider.as_deref().unwrap_or("openrouter");
+    let model_name = config
+        .default_model
+        .clone()
+        .unwrap_or_else(|| "gpt-4o-mini".into());
+    let provider_runtime_options =
+        zeroclaw::providers::provider_runtime_options_from_config(config);
+    let provider = zeroclaw::providers::create_routed_provider_with_options(
+        provider_name,
+        config.api_key.as_deref(),
+        config.api_url.as_deref(),
+        &config.reliability,
+        &config.model_routes,
+        &model_name,
+        &provider_runtime_options,
+    )?;
+
+    let mut dream_cfg = zeroclaw::dreaming::DreamingConfig::default();
+    dream_cfg.deduction.model = model_name.clone();
+    dream_cfg.induction.model = model_name;
+
+    let cycle = zeroclaw::dreaming::DreamingCycle::new(dream_cfg);
+
+    println!("Running {iterations} dreaming iteration(s) for peer '{peer_id}'...");
+    let mut total = 0usize;
+    for i in 1..=iterations {
+        let start = std::time::Instant::now();
+        let r = cycle.run(provider.as_ref(), &store, &peer_id).await?;
+        let ms = start.elapsed().as_millis() as u64;
+        zeroclaw::observability::log_dreaming("full_cycle", r.observations_created, ms);
+        total += r.observations_created;
+        println!(
+            "  Iteration {}/{}: +{} observation(s) (deduction_ok={}, induction_ok={})  [{ms}ms]",
+            i, iterations, r.observations_created, r.deduction_success, r.induction_success
+        );
+    }
+    println!("Dreaming finished. New observations this run: {total} (peer: {peer_id})");
+    Ok(())
+}
+
 async fn handle_graph_command(graph_command: GraphCommands, config: &Config) -> Result<()> {
+    let graph_command = match graph_command {
+        GraphCommands::Dream {
+            iterations,
+            focus,
+            peer,
+        } => {
+            return run_graph_dream_command(config, iterations, peer, focus).await;
+        }
+        other => other,
+    };
+
     use zeroclaw::graph::client::GrafeoClient;
     use zeroclaw::graph::knowledge::{EntityResolver, MergeResult};
 
@@ -2601,35 +2677,6 @@ async fn handle_graph_command(graph_command: GraphCommands, config: &Config) -> 
                 println!("  Skipped: {} entities", result.skipped_count);
                 println!("  Relations transferred: {}", result.relations_transferred);
             }
-            Ok(())
-        }
-
-        GraphCommands::Dream { iterations, focus } => {
-            println!("Running dreaming cycle ({} iterations)...", iterations);
-            if let Some(f) = &focus {
-                println!("  Focus: {}", f);
-            }
-
-            // Dreaming is triggered automatically during agent operation.
-            // This CLI command provides manual control for testing/debugging.
-            println!("\nNote: Dreaming cycles run automatically during agent operation.");
-            println!("This command triggers manual dreaming for the knowledge graph.");
-            println!();
-
-            // For now, show what would happen
-            println!("Planned operations:");
-            for i in 1..=iterations {
-                println!("  Iteration {}/{}:", i, iterations);
-                println!("    - Surprisal sampling (find anomalous observations)");
-                println!("    - Deduction specialist (derive logical necessities)");
-                println!("    - Induction specialist (find patterns)");
-            }
-
-            println!("\nTo enable full dreaming, ensure:");
-            println!("  1. Observation store is configured (memory.observations)");
-            println!("  2. Provider is configured for LLM inference");
-            println!("  3. Graph has entities with observations");
-
             Ok(())
         }
 

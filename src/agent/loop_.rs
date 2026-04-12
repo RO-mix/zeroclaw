@@ -1,3 +1,4 @@
+use crate::agent::memory_loader::load_memory_context_unified;
 use crate::approval::{ApprovalManager, ApprovalRequest, ApprovalResponse};
 use crate::config::Config;
 use crate::cost::types::BudgetCheck;
@@ -3517,7 +3518,10 @@ pub async fn run(
     // ── Hooks (integration plugins like Honcho) ────────────────────
     let hooks: Option<crate::hooks::HookRunner> = if config.hooks.enabled {
         let mut runner = crate::hooks::HookRunner::new();
-        for hook in crate::integrations::create_integration_hooks(&config) {
+        for hook in crate::integrations::create_integration_hooks_full(
+            &config,
+            config.workspace_dir.clone(),
+        ) {
             runner.register(hook);
         }
         if runner.is_empty() {
@@ -3966,13 +3970,14 @@ pub async fn run(
         }
 
         // Inject memory + hardware RAG context into user message
-        let mem_context = build_context(
-            mem.as_ref(),
+        let mem_context = load_memory_context_unified(
+            &config,
+            mem.clone(),
             &effective_msg,
-            config.memory.min_relevance_score,
             memory_session_id.as_deref(),
         )
-        .await;
+        .await
+        .unwrap_or_default();
         let rag_limit = if config.agent.compact_context { 2 } else { 5 };
         let hw_context = hardware_rag
             .as_ref()
@@ -4106,9 +4111,7 @@ pub async fn run(
         println!("{response}");
 
         // Memory consolidation: extract facts, entities, graph data
-        if config.memory.auto_save
-            && effective_msg.chars().count() >= AUTOSAVE_MIN_MESSAGE_CHARS
-        {
+        if config.memory.auto_save && effective_msg.chars().count() >= AUTOSAVE_MIN_MESSAGE_CHARS {
             tracing::info!("Starting memory consolidation for single-shot message");
             match crate::memory::consolidation::consolidate_turn(
                 provider.as_ref(),
@@ -4268,13 +4271,14 @@ pub async fn run(
             }
 
             // Inject memory + hardware RAG context into user message
-            let mem_context = build_context(
-                mem.as_ref(),
+            let mem_context = load_memory_context_unified(
+                &config,
+                mem.clone(),
                 &effective_input,
-                config.memory.min_relevance_score,
                 memory_session_id.as_deref(),
             )
-            .await;
+            .await
+            .unwrap_or_default();
             let rag_limit = if config.agent.compact_context { 2 } else { 5 };
             let hw_context = hardware_rag
                 .as_ref()
@@ -4835,13 +4839,10 @@ pub async fn process_message_with_mem(
     }
 
     let effective_msg_ref = effective_message.as_str();
-    let mem_context = build_context(
-        mem.as_ref(),
-        effective_msg_ref,
-        config.memory.min_relevance_score,
-        session_id,
-    )
-    .await;
+    let mem_context =
+        load_memory_context_unified(&config, mem.clone(), effective_msg_ref, session_id)
+            .await
+            .unwrap_or_default();
     let rag_limit = if config.agent.compact_context { 2 } else { 5 };
     let hw_context = hardware_rag
         .as_ref()

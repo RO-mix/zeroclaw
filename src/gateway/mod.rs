@@ -403,7 +403,10 @@ pub async fn run_gateway(
     let hooks: Option<std::sync::Arc<crate::hooks::HookRunner>> = if config.hooks.enabled {
         let mut runner = crate::hooks::HookRunner::new();
         // Register integration hooks (Honcho, etc.)
-        for hook in crate::integrations::create_integration_hooks(&config) {
+        for hook in crate::integrations::create_integration_hooks_full(
+            &config,
+            config.workspace_dir.clone(),
+        ) {
             runner.register(hook);
         }
         Some(std::sync::Arc::new(runner))

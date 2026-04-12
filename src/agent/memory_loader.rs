@@ -1,4 +1,4 @@
-use crate::memory::{self, decay, Memory, RetrievalConfig, RetrievalPipeline};
+use crate::memory::{self, Memory, RetrievalConfig, RetrievalPipeline, decay};
 use async_trait::async_trait;
 use std::fmt::Write;
 use std::sync::Arc;
@@ -251,6 +251,41 @@ impl MemoryLoader for PipelinedMemoryLoader {
 
         context.push_str("[/Memory context]\n\n");
         Ok(context)
+    }
+}
+
+/// Load memory context using the same rules as [`crate::agent::Agent::from_config`]:
+/// [`PipelinedMemoryLoader`] when `[memory] use_retrieval_pipeline` is true, otherwise
+/// [`DefaultMemoryLoader`]. Use this from gateway / `process_message` paths so retrieval
+/// stages apply consistently.
+pub async fn load_memory_context_unified(
+    config: &crate::config::Config,
+    memory: Arc<dyn Memory>,
+    user_message: &str,
+    session_id: Option<&str>,
+) -> anyhow::Result<String> {
+    if config.memory.use_retrieval_pipeline {
+        tracing::info!(
+            target: "memory",
+            stages = ?config.memory.retrieval_stages,
+            "Using PipelinedMemoryLoader for context (unified path)"
+        );
+        let loader = PipelinedMemoryLoader::new(
+            memory.clone(),
+            config.memory.retrieval_stages.clone(),
+            config.memory.stage_timeout_ms,
+            config.memory.fts_early_return_score,
+            5,
+            config.memory.min_relevance_score,
+        );
+        loader
+            .load_context(memory.as_ref(), user_message, session_id)
+            .await
+    } else {
+        let loader = DefaultMemoryLoader::new(5, config.memory.min_relevance_score);
+        loader
+            .load_context(memory.as_ref(), user_message, session_id)
+            .await
     }
 }
 

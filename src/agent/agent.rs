@@ -626,7 +626,10 @@ impl Agent {
                 config.memory.min_relevance_score,
             ))
         } else {
-            Box::new(DefaultMemoryLoader::new(5, config.memory.min_relevance_score))
+            Box::new(DefaultMemoryLoader::new(
+                5,
+                config.memory.min_relevance_score,
+            ))
         };
 
         Agent::builder()
@@ -664,6 +667,13 @@ impl Agent {
                     runner.register(Box::new(crate::hooks::builtin::WebhookAuditHook::new(
                         config.hooks.builtin.webhook_audit.clone(),
                     )));
+                }
+                // Parity with gateway/daemon: Honcho, GraphHook, etc. (CLI `zeroclaw agent` previously lacked these.)
+                for hook in crate::integrations::create_integration_hooks_full(
+                    config,
+                    config.workspace_dir.clone(),
+                ) {
+                    runner.register(hook);
                 }
                 Some(Arc::new(runner))
             } else {

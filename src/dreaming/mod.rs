@@ -7,5 +7,5 @@ pub mod specialists;
 pub mod surprisal;
 
 pub use orchestrator::{DreamResult, DreamingConfig, DreamingCycle};
-pub use specialists::{DeductionSpecialist, InductionSpecialist};
-pub use surprisal::{SurprisalSampler, SurprisalScore};
+pub use specialists::{DeductionSpecialist, InductionSpecialist, SpecialistConfig};
+pub use surprisal::{SurprisalConfig, SurprisalSampler, SurprisalScore};

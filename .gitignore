@@ -1,5 +1,6 @@
 /target
 /target-*/
+/target_agent_exec/
 firmware/*/target
 web/dist/*
 !web/dist/.gitkeep

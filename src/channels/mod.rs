@@ -5895,7 +5895,10 @@ pub async fn start_channels(config: Config) -> Result<()> {
                 )));
             }
             // Register integration hooks (Honcho, etc.)
-            for hook in crate::integrations::create_integration_hooks(&config) {
+            for hook in crate::integrations::create_integration_hooks_full(
+                &config,
+                config.workspace_dir.clone(),
+            ) {
                 runner.register(hook);
             }
             Some(Arc::new(runner))
