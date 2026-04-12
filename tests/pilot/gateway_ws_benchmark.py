@@ -6,6 +6,7 @@
 #   ZEROCLAW_PATH_B_SCRAPE_METRICS=1|0 (default 1)
 #   ZEROCLAW_METRICS_URL or ZEROCLAW_BASE_URL + /metrics
 #   INGESTION_METRICS_URL or INGESTION_BASE_URL + /v1/metrics (default http://127.0.0.1:8888)
+#   fetch_ingestion_health: GET INGESTION_BASE_URL/v1/health (from pilot host)
 # CI / strict checks:
 #   ZEROCLAW_PATH_B_FAIL_WITHOUT_HEALTH=1 — fail phase if GET /health is not 2xx
 #   ZEROCLAW_PATH_B_FAIL_WITHOUT_INGESTION_METRICS=1 — fail if ingestion /v1/metrics unreachable
@@ -58,12 +59,15 @@ def _zeroclaw_metrics_url() -> str:
     return f"{_http_base()}/metrics"
 
 
+def _ingestion_base_url() -> str:
+    return os.environ.get("INGESTION_BASE_URL", "http://127.0.0.1:8888").strip().rstrip("/")
+
+
 def _ingestion_metrics_url() -> str:
     u = os.environ.get("INGESTION_METRICS_URL", "").strip()
     if u:
         return u
-    base = os.environ.get("INGESTION_BASE_URL", "http://127.0.0.1:8888").strip().rstrip("/")
-    return f"{base}/v1/metrics"
+    return f"{_ingestion_base_url()}/v1/metrics"
 
 
 def _env_truthy(name: str, default: bool = False) -> bool:
@@ -78,6 +82,32 @@ async def fetch_gateway_health() -> Dict[str, Any]:
     if httpx is None:
         return {"ok": False, "skipped": True, "reason": "httpx not installed"}
     url = f"{_http_base()}/health"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.get(url)
+            body_preview = (r.text or "")[:800]
+            parsed: Optional[Any] = None
+            try:
+                parsed = r.json()
+            except (json.JSONDecodeError, ValueError):
+                pass
+            return {
+                "ok": 200 <= r.status_code < 300,
+                "status_code": r.status_code,
+                "url": url,
+                "body_preview": body_preview,
+                "json": parsed,
+            }
+    except Exception as e:
+        return {"ok": False, "error": str(e), "url": url}
+
+
+async def fetch_ingestion_health() -> Dict[str, Any]:
+    """GET {INGESTION_BASE_URL}/v1/health from the pilot host (not from inside containers)."""
+    if httpx is None:
+        return {"ok": False, "skipped": True, "reason": "httpx not installed"}
+    base = _ingestion_base_url()
+    url = f"{base}/v1/health"
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             r = await client.get(url)
@@ -223,11 +253,31 @@ async def _recv_until_done(
     return events, full
 
 
+def _tool_results_summary(
+    events: List[Dict[str, Any]], *, preview_len: int = 800
+) -> List[Dict[str, Any]]:
+    """Collect tool_result payloads for UX / correlation scripts."""
+    out: List[Dict[str, Any]] = []
+    for e in events:
+        if e.get("type") != "tool_result":
+            continue
+        name = e.get("name")
+        raw = e.get("output")
+        if isinstance(raw, str):
+            s = raw
+        else:
+            s = json.dumps(raw, default=str)
+        preview = s[:preview_len]
+        out.append({"name": name, "output_preview": preview})
+    return out
+
+
 async def run_path_b_session(
     *,
     turn1: str,
     turn2: str,
     timeout_per_turn: float = 180.0,
+    include_tool_results: bool = False,
 ) -> Dict[str, Any]:
     """Connect to /ws/chat, run two user turns, collect events."""
     if websockets is None:
@@ -262,7 +312,7 @@ async def run_path_b_session(
     tools_turn2 = _tool_names(ev2)
     saw_project_knowledge = "project_knowledge" in tools_turn1 or "project_knowledge" in tools_turn2
 
-    return {
+    out: Dict[str, Any] = {
         "path_tag": path_tag,
         "session_id": sid,
         "gateway_ws_uri_host": uri.split("?")[0],
@@ -273,6 +323,10 @@ async def run_path_b_session(
         "turn2_response_preview": (resp2 or "")[:500],
         "event_counts": {"turn1": len(ev1), "turn2": len(ev2)},
     }
+    if include_tool_results:
+        out["turn1_tool_results"] = _tool_results_summary(ev1)
+        out["turn2_tool_results"] = _tool_results_summary(ev2)
+    return out
 
 
 @dataclass

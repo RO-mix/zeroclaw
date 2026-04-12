@@ -4,8 +4,8 @@
 # Supervised autonomy: with [autonomy] level = "supervised", tool approval may block in the
 # daemon terminal. For unattended runs, narrow tools via policy or use auto_approve where safe.
 #
-# Extension points (manual or future work): Path B + ingestion correlation (X-Request-ID),
-# Honcho tools, local graph dream, Qdrant-off comparison — not automated in this script v1.
+# Path B (ingestion via project_knowledge): --scenario path_b. Honcho, local graph dream,
+# Qdrant-off — manual or future work.
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
@@ -36,15 +37,22 @@ from gateway_ws_benchmark import (
     _recv_until_done,
     _ws_connect_kwargs,
     fetch_gateway_health,
+    fetch_ingestion_health,
     gateway_ws_uri,
     path_b_metrics_begin,
     path_b_metrics_end,
+    run_path_b_session,
 )
 
 ANCHOR_SHORT = "UXANCHOR_7f3a"
 ANCHOR_LONG = "UXANCHOR_LONG_9c21"
 MEMORY_TOOL_NAMES = frozenset(
     {"memory", "memory_store", "memory_recall", "project_knowledge", "honcho_retrieve"}
+)
+
+_UUID_IN_TEXT = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    re.I,
 )
 
 
@@ -272,6 +280,67 @@ async def run_metrics_only() -> Dict[str, Any]:
     return {"scenario": "metrics_only", "metrics": summary}
 
 
+def _uuids_in_text(s: str) -> List[str]:
+    found = _UUID_IN_TEXT.findall(s)
+    return list(dict.fromkeys(found))
+
+
+def _uuids_in_path_b_tool_previews(path_b: Dict[str, Any]) -> List[str]:
+    parts: List[str] = []
+    for key in ("turn1_tool_results", "turn2_tool_results"):
+        for row in path_b.get(key) or []:
+            if not isinstance(row, dict):
+                continue
+            pv = row.get("output_preview")
+            if isinstance(pv, str):
+                parts.append(pv)
+    return _uuids_in_text("\n".join(parts))
+
+
+async def run_path_b(
+    *,
+    timeout_per_turn: float,
+    codeword: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Two WebSocket turns: codeword recall + forced project_knowledge (query_ingestion_graph_rag).
+    Probes ingestion /v1/health from the pilot host and emits correlation hints (see doc).
+    """
+    cw = (codeword or "").strip() or f"ux_path_b_{uuid.uuid4().hex[:8]}"
+    turn1 = f"Remember this exact codeword for the benchmark: {cw}. Reply with OK only."
+    turn2 = (
+        "Use the project_knowledge tool (action query_ingestion_graph_rag) to answer: "
+        "What is MultiplexMemory in this codebase? One short sentence. "
+        f"Then state the codeword you were asked to remember ({cw})."
+    )
+    ingestion_health = await fetch_ingestion_health()
+    path = await run_path_b_session(
+        turn1=turn1,
+        turn2=turn2,
+        timeout_per_turn=timeout_per_turn,
+        include_tool_results=True,
+    )
+    uuids = _uuids_in_path_b_tool_previews(path)
+    correlation: Dict[str, Any] = {
+        "howto_doc": "docs/ops/INGESTION_LOG_CORRELATION.md",
+        "zeroclaw_log_target": "zeroclaw.tools.project_knowledge",
+        "force_request_id_env_daemon": "ZEROCLAW_FORCE_REQUEST_ID",
+        "ingestion_request_id_header": "X-Request-ID",
+        "note": (
+            "Match X-Request-ID in daemon tracing to ingestion logs; RAG JSON may contain "
+            "other UUIDs unrelated to that header."
+        ),
+        "ingestion_health": ingestion_health,
+        "uuids_found_in_tool_output_previews": uuids,
+    }
+    return {
+        "scenario": "path_b",
+        "codeword": cw,
+        "path_b_session": path,
+        "ingestion_log_correlation": correlation,
+    }
+
+
 async def _maybe_metrics_wrap(
     *,
     scrape: bool,
@@ -384,11 +453,25 @@ async def _async_main(args: argparse.Namespace) -> int:
             fail_without_ingestion_metrics=fail_ing,
             inner=_inner_lt,
         )
+    elif args.scenario == "path_b":
+
+        async def _inner_pb() -> Dict[str, Any]:
+            return await run_path_b(
+                timeout_per_turn=timeout,
+                codeword=args.path_b_codeword,
+            )
+
+        payload, err = await _maybe_metrics_wrap(
+            scrape=scrape,
+            fail_without_health=fail_h,
+            fail_without_ingestion_metrics=fail_ing,
+            inner=_inner_pb,
+        )
     else:
         print(json.dumps({"error": f"unknown scenario {args.scenario}"}, indent=2))
         return 2
 
-    if args.memory_query and args.scenario == "short_term":
+    if args.memory_query and args.scenario in ("short_term", "path_b"):
         tok = os.environ.get("ZEROCLAW_GATEWAY_TOKEN", "").strip() or None
         extra = await get_api_memory(query=args.memory_query, token=tok)
         payload = {**payload, "api_memory": extra}
@@ -411,15 +494,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description=(
             "Memory UX orchestration: WebSocket multi-turn scenarios, optional Prometheus scrapes, "
-            "optional GET /api/memory. Extension scenarios S3–S7 (ingestion, Honcho, dream, "
-            "Qdrant-off) are manual or future work — see docs/benchmarks/MEMORY-UX-API-ORCHESTRATION-PLAN.md"
+            "optional GET /api/memory. path_b: WebSocket Path B (project_knowledge + ingestion correlation). "
+            "Other plan items (Honcho, dream, Qdrant-off) — see MEMORY-UX-API-ORCHESTRATION-PLAN.md"
         ),
     )
     p.add_argument(
         "--scenario",
-        choices=("short_term", "long_term", "metrics_only"),
+        choices=("short_term", "long_term", "metrics_only", "path_b"),
         default="short_term",
-        help="short_term: 3+ turns one session; long_term: two sessions + api memory; metrics_only: scrape only",
+        help="short_term | long_term | metrics_only | path_b (ingestion RAG tool + correlation block)",
     )
     p.add_argument(
         "--metrics",
@@ -431,7 +514,14 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help="After run, GET /api/memory?query=... (Bearer from ZEROCLAW_GATEWAY_TOKEN). "
-        "For long_term default query is the anchor if omitted.",
+        "For long_term default query is the anchor if omitted. Also used after short_term and path_b when set.",
+    )
+    p.add_argument(
+        "--path-b-codeword",
+        type=str,
+        default=None,
+        dest="path_b_codeword",
+        help="Fixed codeword for path_b turn 1 (default: random ux_path_b_*).",
     )
     p.add_argument(
         "--timeout-turn",
