@@ -18,7 +18,7 @@ fn create_temp_workspace() -> Result<TempDir> {
 /// Test: Project creation and activation lifecycle.
 #[tokio::test]
 async fn test_project_lifecycle() -> Result<()> {
-    use zeroclaw::memory::project::{Project, ProjectManager};
+    use zeroclaw::memory::project::ProjectManager;
 
     let temp_dir = create_temp_workspace()?;
     let storage_root = temp_dir.path().to_path_buf();
@@ -103,7 +103,7 @@ fn test_namespace_isolation() {
 /// Test: Subgraph definitions and default set.
 #[test]
 fn test_subgraph_definitions() {
-    use zeroclaw::memory::project::{Subgraph, SubgraphType};
+    use zeroclaw::memory::project::Subgraph;
 
     let defaults = Subgraph::default_set();
     assert!(!defaults.is_empty(), "Should have default subgraphs");
@@ -316,7 +316,7 @@ fn test_court_schema_loading() -> Result<()> {
 #[ignore = "Requires Grafeo and Qdrant services"]
 async fn test_full_project_workflow() -> Result<()> {
     use std::sync::Arc;
-    use zeroclaw::memory::project::{OfflineQueue, Project, ProjectGraphClient, ProjectManager};
+    use zeroclaw::memory::project::{OfflineQueue, ProjectGraphClient, ProjectManager};
 
     let temp_dir = create_temp_workspace()?;
     let storage_root = temp_dir.path().to_path_buf();
@@ -362,9 +362,9 @@ async fn test_full_project_workflow() -> Result<()> {
 #[ignore = "Requires ingestion service running with gRPC"]
 #[cfg(feature = "graph-grpc")]
 async fn test_ingestion_service_grpc() -> Result<()> {
-    use zeroclaw::ingest::client::IngestionClient;
+    use zeroclaw::ingest::IngestionClient;
 
-    let client = IngestionClient::connect("http://localhost:50052").await?;
+    let mut client = IngestionClient::connect("http://localhost:50052").await?;
 
     // Check health via gRPC
     let healthy = client.health_check().await?;
@@ -452,6 +452,16 @@ async fn test_project_query_tool_actions() -> Result<()> {
     let schema = tool.parameters_schema();
     assert!(schema["properties"]["action"].is_object());
     assert!(schema["properties"]["query"].is_object());
+    let actions = schema["properties"]["action"]["enum"]
+        .as_array()
+        .expect("action enum");
+    assert!(
+        actions
+            .iter()
+            .any(|v| v.as_str() == Some("query_ingestion_chunks")),
+        "schema should list query_ingestion_chunks for Path_B_two_step step 2"
+    );
+    assert!(schema["properties"]["chunk_ids"].is_object());
 
     Ok(())
 }
@@ -569,9 +579,7 @@ async fn test_graceful_degradation() -> Result<()> {
         .await?;
 
     // Hybrid recall should still work from SQLite when optional backends are absent
-    let result = memory
-        .hybrid_recall("degradation", 10, None)
-        .await?;
+    let result = memory.hybrid_recall("degradation", 10, None).await?;
 
     // Should have results from SQLite even if other backends failed
     assert!(

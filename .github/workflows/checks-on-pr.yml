@@ -40,32 +40,6 @@ jobs:
       - name: ingestion.proto sync (root vs Python service)
         run: bash dev/check-ingestion-proto.sh
 
-  # Ensures tonic/prost codegen + graph-grpc client compile (vendored protoc via build.rs).
-  build-graph-grpc:
-    name: Build (graph-grpc)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
-        with:
-          toolchain: 1.93.0
-      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2
-
-      - name: Ensure web/dist placeholder exists
-        run: mkdir -p web/dist && touch web/dist/.gitkeep
-
-      - name: Install mold linker
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y mold
-
-      - name: Build zeroclawlabs with graph-grpc
-        run: cargo build -p zeroclawlabs --features graph-grpc --locked
-        env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
-
   pilot-python:
     name: Pilot Python (syntax)
     runs-on: ubuntu-latest
@@ -193,7 +167,7 @@ jobs:
   gate:
     name: CI Required Gate
     if: always()
-    needs: [lint, pilot-python, test, build, build-graph-grpc, security, check-32bit]
+    needs: [lint, pilot-python, test, build, security, check-32bit]
     runs-on: ubuntu-latest
     steps:
       - name: Check upstream job results

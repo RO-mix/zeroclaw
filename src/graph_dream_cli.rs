@@ -59,7 +59,13 @@ pub async fn run_graph_dream_cli(
         let start = std::time::Instant::now();
         let r = cycle.run(provider.as_ref(), &store, &peer_id).await?;
         let ms = start.elapsed().as_millis() as u64;
-        log_dreaming("full_cycle", r.observations_created, ms);
+        log_dreaming(
+            "full_cycle",
+            r.observations_created,
+            ms,
+            Some(r.deduction_success),
+            Some(r.induction_success),
+        );
         total += r.observations_created;
         println!(
             "  Iteration {}/{}: +{} observation(s) (deduction_ok={}, induction_ok={})  [{ms}ms]",

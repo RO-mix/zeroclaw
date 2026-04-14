@@ -1,0 +1,75 @@
+{
+  "session_id": "ee7b0f32-6bcc-4a72-952f-5de1809fb913",
+  "gateway_ws_path": "ws://127.0.0.1:42617/ws/chat",
+  "session_start": {
+    "message_count": 0,
+    "resumed": false
+  },
+  "per_turn": [
+    {
+      "index": 0,
+      "event_count": 3,
+      "tool_names": [],
+      "response_preview": "ACK"
+    },
+    {
+      "index": 1,
+      "event_count": 3,
+      "tool_names": [],
+      "response_preview": "4"
+    },
+    {
+      "index": 2,
+      "event_count": 4,
+      "tool_names": [],
+      "response_preview": "UXANCHOR_7f3a"
+    }
+  ],
+  "scenario": "short_term",
+  "anchor": "UXANCHOR_7f3a",
+  "anchor_in_text": true,
+  "memory_tools_used": false,
+  "metrics": {
+    "baseline": {
+      "scrape_metrics": true,
+      "zeroclaw_scrape_ok": true,
+      "ingestion_scrape_ok": true,
+      "baseline": {
+        "zeroclaw_ts": "2026-04-12T21:12:27.256322+00:00",
+        "zeroclaw_metric_count": 0,
+        "ingestion_ts": "2026-04-12T21:12:27.546114+00:00",
+        "ingestion_metric_count": 0
+      }
+    },
+    "after_session": {
+      "post": {
+        "zeroclaw": {
+          "timestamp": "2026-04-12T21:13:15.637005+00:00",
+          "metric_count": 0
+        },
+        "ingestion": {
+          "timestamp": "2026-04-12T21:13:15.919997+00:00",
+          "metric_count": 0
+        }
+      },
+      "deltas": {
+        "zeroclaw": {
+          "before_ts": "2026-04-12T21:12:27.256322+00:00",
+          "after_ts": "2026-04-12T21:13:15.637005+00:00",
+          "duration_s": 48.380683,
+          "changed_metrics": 0,
+          "counters_incremented": 0,
+          "top_counter_deltas": []
+        },
+        "ingestion": {
+          "before_ts": "2026-04-12T21:12:27.546114+00:00",
+          "after_ts": "2026-04-12T21:13:15.919997+00:00",
+          "duration_s": 48.373883,
+          "changed_metrics": 0,
+          "counters_incremented": 0,
+          "top_counter_deltas": []
+        }
+      }
+    }
+  }
+}

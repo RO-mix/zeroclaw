@@ -1,0 +1,15 @@
+# Used by tests/e2e/cli_integration.rs when spawning `cargo run`.
+# Points LLM at an unroutable Ollama port and strips cloud API keys from the child env
+# so `cargo test` cannot bill against the developer's Anthropic/OpenAI/OpenRouter keys.
+default_provider = "ollama"
+default_model = "llama3.2:latest"
+default_temperature = 0.7
+
+[memory]
+backend = "none"
+auto_save = false
+embedding_provider = "none"
+
+[model_providers.ollama]
+name = "ollama"
+base_url = "http://127.0.0.1:1"

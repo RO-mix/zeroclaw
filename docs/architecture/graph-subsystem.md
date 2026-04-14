@@ -68,6 +68,10 @@ HTTP client for Grafeo server communication. Supports:
 - Hybrid search (text + vector)
 - Graph algorithms (Louvain clustering)
 
+#### Grafeo HTTP `/cypher` parameters
+
+The request body is `{"query": "<cypher>", "params": { ... }}`. Grafeo expects **`params` values** in a **Bolt-style tagged JSON** form (e.g. `{"String": "x"}` for a string), not plain JSON scalars. ZeroClaw applies this encoding centrally in [`grafeo_params`](../../src/graph/grafeo_params.rs) inside [`GrafeoClient::execute_cypher`](../../src/graph/client.rs). Queries with **no** parameters may send `"params": {}` unchanged.
+
 ### SchemaManager
 
 Manages domain-specific ontologies:

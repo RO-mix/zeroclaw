@@ -246,14 +246,12 @@ impl PlanExecutor {
             .root()
             .ok_or_else(|| crate::graph::error::GraphError::planner("Tree has no root"))?;
 
-        self.find_node_recursive(tree, root, node_id)
-            .ok_or_else(|| {
-                crate::graph::error::GraphError::planner(format!("Node not found: {node_id}"))
-            })
+        Self::find_node_recursive(tree, root, node_id).ok_or_else(|| {
+            crate::graph::error::GraphError::planner(format!("Node not found: {node_id}"))
+        })
     }
 
     fn find_node_recursive(
-        &self,
         tree: &PlannerTree,
         node_id: indextree::NodeId,
         target_id: &str,
@@ -265,7 +263,7 @@ impl PlanExecutor {
         }
 
         for child in tree.children(node_id) {
-            if let Some(found) = self.find_node_recursive(tree, child, target_id) {
+            if let Some(found) = Self::find_node_recursive(tree, child, target_id) {
                 return Some(found);
             }
         }

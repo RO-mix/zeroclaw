@@ -150,9 +150,7 @@ impl GrafeoMemory {
         let ns = Self::escape_cypher(&self.namespace);
 
         for node in extraction.nodes {
-            let label = node
-                .label
-                .replace(|c: char| !c.is_alphanumeric(), "");
+            let label = node.label.replace(|c: char| !c.is_alphanumeric(), "");
             if label.is_empty() {
                 continue;
             }
@@ -182,9 +180,7 @@ impl GrafeoMemory {
                 .map(|d| Self::escape_cypher(d))
                 .unwrap_or_default();
             let conf = node.confidence.unwrap_or(0.5);
-            let tier = Self::escape_cypher(
-                node.extraction_tier.as_deref().unwrap_or("unknown"),
-            );
+            let tier = Self::escape_cypher(node.extraction_tier.as_deref().unwrap_or("unknown"));
 
             let cypher = format!(
                 "MERGE (n:{label} {{name: '{name}'}}) \
@@ -206,9 +202,7 @@ impl GrafeoMemory {
         }
 
         for edge in extraction.edges {
-            let rel_type = edge
-                .rel_type
-                .replace(|c: char| !c.is_alphanumeric(), "");
+            let rel_type = edge.rel_type.replace(|c: char| !c.is_alphanumeric(), "");
             if rel_type.is_empty() {
                 continue;
             }
@@ -227,9 +221,7 @@ impl GrafeoMemory {
                 .as_deref()
                 .map(|e| Self::escape_cypher(e))
                 .unwrap_or_default();
-            let tier = Self::escape_cypher(
-                edge.extraction_tier.as_deref().unwrap_or("unknown"),
-            );
+            let tier = Self::escape_cypher(edge.extraction_tier.as_deref().unwrap_or("unknown"));
 
             let cypher = format!(
                 "MATCH (a {{id: '{from}'}}), (b {{id: '{to}'}}) \
@@ -435,10 +427,7 @@ impl Memory for GrafeoMemory {
              LIMIT {limit}"
         );
 
-        let results = self
-            .execute_cypher(&cypher)
-            .await
-            .unwrap_or_default();
+        let results = self.execute_cypher(&cypher).await.unwrap_or_default();
 
         if results.is_empty() {
             return Ok(vec![]);
@@ -550,10 +539,16 @@ mod tests {
         let node: ExtractedNode = serde_json::from_str(json).unwrap();
         assert_eq!(node.id, "abc123");
         assert_eq!(node.source_chunk_ids, vec!["chunk_003", "chunk_007"]);
-        assert_eq!(node.description.as_deref(), Some("4-layer memory aggregator"));
+        assert_eq!(
+            node.description.as_deref(),
+            Some("4-layer memory aggregator")
+        );
         assert!((node.confidence.unwrap() - 0.95).abs() < f64::EPSILON);
         assert_eq!(node.extraction_tier.as_deref(), Some("rule_based"));
-        assert_eq!(node.properties.get("layer_count").and_then(|v| v.as_i64()), Some(4));
+        assert_eq!(
+            node.properties.get("layer_count").and_then(|v| v.as_i64()),
+            Some(4)
+        );
     }
 
     #[test]

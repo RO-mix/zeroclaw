@@ -32,23 +32,51 @@ async fn test_real_grafeo_ingestion() -> Result<()> {
     let entities = vec![
         // Core components
         ("ZeroClaw", "System", "Autonomous agent runtime"),
-        ("Agent", "Component", "Orchestration loop for message processing"),
+        (
+            "Agent",
+            "Component",
+            "Orchestration loop for message processing",
+        ),
         ("Memory", "Component", "Multi-backend memory subsystem"),
         ("Provider", "Component", "LLM provider abstraction"),
-        ("Channel", "Component", "Messaging interface (Telegram, Discord, etc)"),
-        ("Tool", "Component", "Executable actions (shell, file, browser)"),
+        (
+            "Channel",
+            "Component",
+            "Messaging interface (Telegram, Discord, etc)",
+        ),
+        (
+            "Tool",
+            "Component",
+            "Executable actions (shell, file, browser)",
+        ),
         // Memory backends
         ("SQLite", "Backend", "Local persistent storage with FTS"),
         ("Qdrant", "Backend", "Vector database for semantic search"),
         ("Grafeo", "Backend", "Knowledge graph database"),
         ("Honcho", "Backend", "Cognitive memory service"),
         // Memory components
-        ("RetrievalPipeline", "Component", "Multi-stage retrieval orchestrator"),
+        (
+            "RetrievalPipeline",
+            "Component",
+            "Multi-stage retrieval orchestrator",
+        ),
         ("Librarian", "Component", "RRF fusion for result merging"),
-        ("MemoryLoader", "Component", "Context injection into agent loop"),
+        (
+            "MemoryLoader",
+            "Component",
+            "Context injection into agent loop",
+        ),
         // Planner
-        ("PlannerTree", "Component", "AND-OR tree for task decomposition"),
-        ("TaskNode", "Component", "Node in planner tree (Goal/AND/OR/Action)"),
+        (
+            "PlannerTree",
+            "Component",
+            "AND-OR tree for task decomposition",
+        ),
+        (
+            "TaskNode",
+            "Component",
+            "Node in planner tree (Goal/AND/OR/Action)",
+        ),
         // Providers
         ("OpenAI", "Provider", "GPT models"),
         ("Anthropic", "Provider", "Claude models"),
@@ -160,7 +188,11 @@ async fn test_real_grafeo_ingestion() -> Result<()> {
     println!("\n═══════════════════════════════════════════════════════════════");
     println!("GRAFEO INGESTION COMPLETE");
     println!("  Entities created: {}/{}", created, entities.len());
-    println!("  Relationships created: {}/{}", rel_created, relationships.len());
+    println!(
+        "  Relationships created: {}/{}",
+        rel_created,
+        relationships.len()
+    );
     println!("  Total nodes in DB: {:?}", count_result);
     println!("═══════════════════════════════════════════════════════════════");
 
@@ -214,7 +246,10 @@ async fn test_real_grafeo_docs_ingestion() -> Result<()> {
             "MERGE (d:Document {{filename: '{}'}}) \
              SET d.title = '{}', d.summary = '{}', d.size = {}, d.indexed_at = datetime() \
              RETURN d.filename",
-            filename, title, summary, content.len()
+            filename,
+            title,
+            summary,
+            content.len()
         );
 
         match client.query(&cypher).await {
@@ -232,8 +267,18 @@ async fn test_real_grafeo_docs_ingestion() -> Result<()> {
 
     // Create relationships between docs and components they mention
     let components = [
-        "Memory", "Agent", "Provider", "Channel", "Tool", "Grafeo", "Qdrant", "Honcho", "SQLite",
-        "Planner", "Retrieval", "Librarian",
+        "Memory",
+        "Agent",
+        "Provider",
+        "Channel",
+        "Tool",
+        "Grafeo",
+        "Qdrant",
+        "Honcho",
+        "SQLite",
+        "Planner",
+        "Retrieval",
+        "Librarian",
     ];
 
     println!("\nLinking documents to components...");
@@ -299,16 +344,46 @@ async fn test_real_sqlite_ingestion() -> Result<()> {
 
     // Test conversation data
     let conversations = vec![
-        ("sota_test_1", "The SOTA Hybrid Memory architecture combines SQLite, Qdrant, Grafeo, and Honcho for comprehensive memory management."),
-        ("sota_test_2", "RetrievalPipeline orchestrates multi-stage retrieval: cache, FTS, vector, cognitive, and graph stages."),
-        ("sota_test_3", "Librarian implements Reciprocal Rank Fusion (RRF) to merge results from multiple backends."),
-        ("sota_test_4", "Graceful degradation ensures the system continues operating when external services fail."),
-        ("sota_test_5", "The AND-OR tree planner decomposes complex goals into executable subtasks."),
-        ("sota_test_6", "PipelinedMemoryLoader enables multi-stage retrieval with configurable timeouts."),
-        ("sota_test_7", "Graph entities represent concepts, people, and things with typed relationships."),
-        ("sota_test_8", "Vector embeddings encode semantic meaning for similarity search."),
-        ("sota_test_9", "Session management tracks conversation state across turns."),
-        ("sota_test_10", "Memory categories: Core (persistent), Daily (time-bounded), Conversation (session-scoped)."),
+        (
+            "sota_test_1",
+            "The SOTA Hybrid Memory architecture combines SQLite, Qdrant, Grafeo, and Honcho for comprehensive memory management.",
+        ),
+        (
+            "sota_test_2",
+            "RetrievalPipeline orchestrates multi-stage retrieval: cache, FTS, vector, cognitive, and graph stages.",
+        ),
+        (
+            "sota_test_3",
+            "Librarian implements Reciprocal Rank Fusion (RRF) to merge results from multiple backends.",
+        ),
+        (
+            "sota_test_4",
+            "Graceful degradation ensures the system continues operating when external services fail.",
+        ),
+        (
+            "sota_test_5",
+            "The AND-OR tree planner decomposes complex goals into executable subtasks.",
+        ),
+        (
+            "sota_test_6",
+            "PipelinedMemoryLoader enables multi-stage retrieval with configurable timeouts.",
+        ),
+        (
+            "sota_test_7",
+            "Graph entities represent concepts, people, and things with typed relationships.",
+        ),
+        (
+            "sota_test_8",
+            "Vector embeddings encode semantic meaning for similarity search.",
+        ),
+        (
+            "sota_test_9",
+            "Session management tracks conversation state across turns.",
+        ),
+        (
+            "sota_test_10",
+            "Memory categories: Core (persistent), Daily (time-bounded), Conversation (session-scoped).",
+        ),
     ];
 
     println!("\nStoring {} conversation entries...", conversations.len());
@@ -332,7 +407,10 @@ async fn test_real_sqlite_ingestion() -> Result<()> {
     println!("  Entries stored: {}", conversations.len());
     println!("  Total entries in DB: {}", count);
     println!("  Store time: {:?}", store_time);
-    println!("  Recall test: {} results for 'SOTA memory'", recall_results.len());
+    println!(
+        "  Recall test: {} results for 'SOTA memory'",
+        recall_results.len()
+    );
     for r in &recall_results {
         println!("    - {} (score: {:?})", r.key, r.score);
     }

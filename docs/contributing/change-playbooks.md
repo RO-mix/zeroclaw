@@ -54,6 +54,12 @@ For complete code examples of each extension trait, see [extension-examples.md](
 - Cached validation is invalidated on config change — tools must re-validate before the next execution when signaled.
 - See [ADR-004: Tool Shared State Ownership](../architecture/adr-004-tool-shared-state-ownership.md) for the full contract.
 
+## Grafeo layers, bridges, and ingest boundary
+
+- Operational graph work (layers, typed bridges, trust policy, corpus vs agent namespace) is governed by [ADR-005: Grafeo layers, bridges, trust, ingest](../architecture/adr-005-grafeo-layers-bridges-trust-ingest.md).
+- For observed loader and graph access paths, see [`docs/architecture/diagrams/agent-loop-sota-hybrid-dataflow.md`](../architecture/diagrams/agent-loop-sota-hybrid-dataflow.md).
+- **Doc vs code:** if narrative docs or diagrams disagree with merged behavior, **update the docs** to match the code (and tests), not the other way around, unless you are fixing a bug — see ADR-005 *Documentation vs code* and plan §3.10 ([`grafeo-layers-bridges-ingest-sota.plan.md`](../../.cursor/plans/grafeo-layers-bridges-ingest-sota.plan.md)).
+
 ## Architecture Boundary Rules
 
 - Extend capabilities by adding trait implementations + factory wiring first; avoid cross-module rewrites for isolated features.

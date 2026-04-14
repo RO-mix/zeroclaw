@@ -572,9 +572,7 @@ impl GrafeoTestClient {
             ))
             .await?;
 
-        Ok(result["results"][0]["count"]
-            .as_u64()
-            .unwrap_or(0) as usize)
+        Ok(result["results"][0]["count"].as_u64().unwrap_or(0) as usize)
     }
 
     pub async fn edge_count(&self, namespace: &str) -> Result<usize> {
@@ -585,9 +583,7 @@ impl GrafeoTestClient {
             ))
             .await?;
 
-        Ok(result["results"][0]["count"]
-            .as_u64()
-            .unwrap_or(0) as usize)
+        Ok(result["results"][0]["count"].as_u64().unwrap_or(0) as usize)
     }
 
     pub async fn clear_namespace(&self, namespace: &str) -> Result<()> {

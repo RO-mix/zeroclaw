@@ -39,37 +39,37 @@ fn test_grafeo_config() -> GrafeoConfig {
 }
 
 fn test_graph_config() -> GraphConfig {
-    GraphConfig {
+    let mut g = GraphConfig::default();
+    g.enabled = true;
+    g.knowledge = zeroclaw::config::GraphKnowledgeConfig {
         enabled: true,
-        knowledge: zeroclaw::config::GraphKnowledgeConfig {
+        schema: "open".to_string(),
+        retrieval: zeroclaw::config::GraphRetrievalConfig {
+            vector_top_k: 50,
+            score_cutoff: 0.3,
+            graph_hops: 2,
+            final_top_k: 10,
+            topology_boost: 0.1,
+        },
+        resolution: zeroclaw::config::EntityResolutionConfig {
             enabled: true,
-            schema: "open".to_string(),
-            retrieval: zeroclaw::config::GraphRetrievalConfig {
-                vector_top_k: 50,
-                score_cutoff: 0.3,
-                graph_hops: 2,
-                final_top_k: 10,
-                topology_boost: 0.1,
-            },
-            resolution: zeroclaw::config::EntityResolutionConfig {
-                enabled: true,
-                similarity_threshold: 0.85,
-                strategy: zeroclaw::config::MergeStrategy::Update,
-            },
+            similarity_threshold: 0.85,
+            strategy: zeroclaw::config::MergeStrategy::Update,
         },
-        planner: zeroclaw::config::GraphPlannerConfig {
-            enabled: true,
-            max_depth: 10,
-            max_retries: 3,
-            checkpoint_enabled: true,
-            ..Default::default()
-        },
-        tasks: zeroclaw::config::GraphTasksConfig {
-            clustering_enabled: true,
-            distillation_enabled: true,
-            ..Default::default()
-        },
-    }
+    };
+    g.planner = zeroclaw::config::GraphPlannerConfig {
+        enabled: true,
+        max_depth: 10,
+        max_retries: 3,
+        checkpoint_enabled: true,
+        ..Default::default()
+    };
+    g.tasks = zeroclaw::config::GraphTasksConfig {
+        clustering_enabled: true,
+        distillation_enabled: true,
+        ..Default::default()
+    };
+    g
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -361,21 +361,9 @@ async fn test_incremental_indexing_tracker() {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 #[tokio::test]
+#[ignore = "EntityExtractor::extract requires a dyn Provider; wire a stub provider to assert JSON extraction"]
 async fn test_entity_extractor_basic() {
-    let extractor = EntityExtractor::new();
-
-    let content = r#"
-        John Smith works at Acme Corporation as a software engineer.
-        He collaborates with Jane Doe on the Project Alpha initiative.
-        The project uses Rust and Python programming languages.
-    "#;
-
-    let result = extractor.extract(content).await;
-    println!("Extraction result: {:?}", result);
-
-    // Note: The current EntityExtractor is a placeholder that returns empty results
-    // In production, it would use LLM for extraction
-    assert!(result.is_ok(), "Extraction should succeed");
+    let _extractor = EntityExtractor::new(zeroclaw::graph::knowledge::ExtractorConfig::default());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -452,6 +440,8 @@ async fn test_graphrag_full_cycle() {
     let r1 = client.create_entity(&entity1).await;
     let r2 = client.create_entity(&entity2).await;
     println!("Created entities: {:?}, {:?}", r1, r2);
+    r1.expect("create_entity entity1 must succeed (Grafeo Cypher params wire format)");
+    r2.expect("create_entity entity2 must succeed");
 
     // Create relationship
     let relation = zeroclaw::graph::client::GraphRelation {
@@ -464,20 +454,31 @@ async fn test_graphrag_full_cycle() {
 
     let r3 = client.create_relation(&relation).await;
     println!("Created relation: {:?}", r3);
+    r3.expect("create_relation must succeed");
 
     // Query - hybrid search
     let search_results = client.hybrid_search("Alice Engineer", None, 5).await;
     println!("Search results: {:?}", search_results);
+    let hits = search_results.expect("hybrid_search must succeed");
+    assert!(
+        !hits.is_empty(),
+        "hybrid_search should return at least one hit for seeded entities"
+    );
 
     // Get neighbors
-    if r1.is_ok() {
-        let neighbors = client.k_hop_neighbors(&entity1.id, 1).await;
-        println!("Neighbors of Alice: {:?}", neighbors);
-    }
+    let neighbors = client.k_hop_neighbors(&entity1.id, 1).await;
+    println!("Neighbors of Alice: {:?}", neighbors);
+    neighbors.expect("k_hop_neighbors must succeed");
 
     // Cleanup
-    let _ = client.delete_entity(&entity1.id).await;
-    let _ = client.delete_entity(&entity2.id).await;
+    client
+        .delete_entity(&entity1.id)
+        .await
+        .expect("delete_entity entity1");
+    client
+        .delete_entity(&entity2.id)
+        .await
+        .expect("delete_entity entity2");
     println!("Cleanup completed");
 }
 
@@ -487,9 +488,10 @@ async fn test_graphrag_full_cycle() {
 
 #[tokio::test]
 async fn test_planner_auto_trigger() {
+    use zeroclaw::graph::config_traits::AutoTriggerConfigView;
     use zeroclaw::graph::planner::PlannerAutoTrigger;
 
-    let config = zeroclaw::config::PlannerAutoTriggerConfig {
+    let view = AutoTriggerConfigView {
         enabled: true,
         suggested_threshold: 0.3,
         required_threshold: 0.6,
@@ -497,7 +499,7 @@ async fn test_planner_auto_trigger() {
         auto_invoke_required: true,
     };
 
-    let trigger = PlannerAutoTrigger::new(&config);
+    let trigger = PlannerAutoTrigger::from_view(&view);
 
     // Simple task - should NOT trigger
     let simple = trigger

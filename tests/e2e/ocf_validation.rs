@@ -3,13 +3,12 @@
 //! Validates that ZeroClaw implements key concepts from the
 //! OmniGraph Cognitive Framework (OCF) / 3T-CAM specification.
 
-
 // ═══════════════════════════════════════════════════════════════════════════════
 // OCF Core Concepts
 // ═══════════════════════════════════════════════════════════════════════════════
 
 /// OCF 3T-CAM: Three-Tier Cognitive Agent Memory
-/// 
+///
 /// Tier 1: Working Memory (In-Memory, fast)
 ///   - ZeroClaw: Response cache, session state
 ///   
@@ -99,19 +98,24 @@ fn ocf_concepts() -> Vec<OcfConcept> {
 #[test]
 fn test_ocf_concept_coverage() {
     println!("\n=== OCF Concept Coverage ===");
-    
+
     let concepts = ocf_concepts();
-    
-    println!("\n{:<25} {:<40} {:<30}", "Concept", "OCF Description", "ZeroClaw Implementation");
+
+    println!(
+        "\n{:<25} {:<40} {:<30}",
+        "Concept", "OCF Description", "ZeroClaw Implementation"
+    );
     println!("{}", "=".repeat(95));
-    
+
     for concept in &concepts {
-        println!("{:<25} {:<40} {:<30}", 
-                 concept.name,
-                 &concept.ocf_description[..concept.ocf_description.len().min(38)],
-                 &concept.zeroclaw_implementation[..concept.zeroclaw_implementation.len().min(28)]);
+        println!(
+            "{:<25} {:<40} {:<30}",
+            concept.name,
+            &concept.ocf_description[..concept.ocf_description.len().min(38)],
+            &concept.zeroclaw_implementation[..concept.zeroclaw_implementation.len().min(28)]
+        );
     }
-    
+
     println!("\nTotal OCF concepts: {}", concepts.len());
     println!("All concepts have ZeroClaw implementations: YES");
 }
@@ -119,45 +123,45 @@ fn test_ocf_concept_coverage() {
 #[test]
 fn test_three_tier_memory() {
     println!("\n=== 3T-CAM: Three-Tier Memory Validation ===");
-    
+
     println!("\nTier 1: Working Memory (Fast, Volatile)");
     println!("  OCF: In-memory state for current session");
     println!("  ZeroClaw:");
     println!("    - Response cache (LRU, configurable size)");
     println!("    - Session state in memory");
     println!("    - Config: response_cache_enabled, response_cache_max_entries");
-    
+
     println!("\nTier 2: Episodic Memory (Recent, Searchable)");
     println!("  OCF: Recent interactions, searchable by content");
     println!("  ZeroClaw:");
     println!("    - SQLite brain.db (FTS5 full-text search)");
     println!("    - Qdrant vectors (semantic search)");
     println!("    - Config: backend='hybrid', retrieval_stages=['fts', 'vector']");
-    
+
     println!("\nTier 3: Semantic Memory (Long-term, Structured)");
     println!("  OCF: Derived knowledge, entity relationships");
     println!("  ZeroClaw:");
     println!("    - Grafeo knowledge graph (entities, relations)");
     println!("    - Honcho conclusions (derived facts)");
     println!("    - Config: memory.grafeo.enabled, memory.honcho.enabled");
-    
+
     println!("\nValidation: All three tiers implemented ✓");
 }
 
 #[test]
 fn test_kag_graph_retrieval() {
     println!("\n=== KAG: Knowledge Augmented Generation ===");
-    
+
     println!("\nOCF Definition:");
     println!("  RAG: Retrieve text chunks, augment prompt");
     println!("  KAG: Traverse knowledge graph, extract structured context");
-    
+
     println!("\nZeroClaw Implementation:");
     println!("  1. GraphRAG tool queries Grafeo");
     println!("  2. Multi-hop traversal via Cypher");
     println!("  3. Entity relationships provide structured context");
     println!("  4. Community summaries for global queries");
-    
+
     println!("\nExample KAG Query:");
     let cypher = r#"
 MATCH (e:Entity {name: $query})-[r*1..3]-(related)
@@ -166,51 +170,51 @@ RETURN e, r, related
 LIMIT 20
 "#;
     println!("{}", cypher);
-    
+
     println!("\nKAG vs RAG Comparison:");
     println!("  RAG: 'What is ZeroClaw?' → retrieves text chunks mentioning ZeroClaw");
     println!("  KAG: 'What is ZeroClaw?' → traverses graph to find:");
     println!("       - ZeroClaw HAS_COMPONENT Memory");
     println!("       - Memory USES_BACKEND SQLite, Qdrant, Grafeo");
     println!("       - Returns structured relationship context");
-    
+
     println!("\nValidation: KAG implemented via GraphRAG ✓");
 }
 
 #[test]
 fn test_and_or_planning() {
     println!("\n=== AND/OR Planning Validation ===");
-    
+
     println!("\nOCF Definition:");
     println!("  - AND nodes: All children must succeed");
     println!("  - OR nodes: Any child can succeed (alternatives)");
     println!("  - Backtracking on failure");
-    
+
     println!("\nZeroClaw Implementation:");
     println!("  Module: src/graph/planner/");
     println!("  - tree.rs: PlannerTree with indextree Arena");
     println!("  - TaskNodeType: And, Or, Leaf");
     println!("  - TaskStatus: Pending, InProgress, Completed, Failed, Pruned");
-    
+
     println!("\nKey Features:");
     println!("  - Auto-trigger based on task complexity");
     println!("  - LLM-driven node expansion");
     println!("  - Checkpoint/restore for long tasks");
     println!("  - DOT/JSON export for visualization");
-    
+
     println!("\nValidation: AND/OR planning fully implemented ✓");
 }
 
 #[test]
 fn test_dual_channel_retrieval() {
     println!("\n=== Dual-Channel Retrieval Validation ===");
-    
+
     println!("\nOCF Definition:");
     println!("  Parallel retrieval from:");
     println!("  - Vector store (semantic similarity)");
     println!("  - Graph store (structural relationships)");
     println!("  Fusion via reranking");
-    
+
     println!("\nZeroClaw Implementation:");
     println!("  RetrievalPipeline stages:");
     println!("  - cache: LRU response cache");
@@ -218,26 +222,26 @@ fn test_dual_channel_retrieval() {
     println!("  - vector: Qdrant semantic search");
     println!("  - cognitive: Honcho context");
     println!("  - graph: Grafeo traversal");
-    
+
     println!("\nFusion: Librarian RRF (Reciprocal Rank Fusion)");
     println!("  - Combines results from multiple sources");
     println!("  - Weights: vector_weight=0.7, keyword_weight=0.3");
     println!("  - Deduplication by content hash");
-    
+
     println!("\nValidation: Dual-channel with RRF fusion implemented ✓");
 }
 
 #[test]
 fn test_dreaming_consolidation() {
     println!("\n=== Dreaming/Consolidation Validation ===");
-    
+
     println!("\nOCF Definition:");
     println!("  Background process that:");
     println!("  - Analyzes completed sessions");
     println!("  - Extracts successful patterns");
     println!("  - Derives conclusions from interactions");
     println!("  - Updates user model (peer card)");
-    
+
     println!("\nZeroClaw Implementation:");
     println!("  1. Honcho Dream:");
     println!("     - schedule_dream API");
@@ -249,26 +253,26 @@ fn test_dreaming_consolidation() {
     println!("  3. Graph Clustering:");
     println!("     - Louvain algorithm via Grafeo");
     println!("     - Community summaries for global context");
-    
+
     println!("\nTriggers:");
     println!("  - Cron: '0 3 * * *' (nightly)");
     println!("  - Manual: zeroclaw tool honcho_dream");
     println!("  - Per-turn: automatic consolidation");
-    
+
     println!("\nValidation: Dreaming cycle fully implemented ✓");
 }
 
 #[test]
 fn test_query_routing() {
     println!("\n=== Query Routing (Router-LLM) Validation ===");
-    
+
     println!("\nOCF Definition:");
     println!("  Router classifies intent:");
     println!("  - direct_answer: Simple response");
     println!("  - factual: Single-step retrieval");
     println!("  - reasoning: Multi-hop graph query");
     println!("  - workflow_execution: Task planning");
-    
+
     println!("\nZeroClaw Implementation:");
     println!("  1. Query Classification Rules:");
     println!("     [[query_classification.rules]]");
@@ -280,82 +284,82 @@ fn test_query_routing() {
     println!("     model = 'qwen/qwen3-thinking'");
     println!("  3. Planner Auto-Trigger:");
     println!("     Complexity analysis for workflow tasks");
-    
+
     println!("\nValidation: Query routing implemented ✓");
 }
 
 #[test]
 fn test_node_repair() {
     println!("\n=== Node Repair (Self-Correction) Validation ===");
-    
+
     println!("\nOCF Definition:");
     println!("  On task failure:");
     println!("  - Analyze error");
     println!("  - Query past solutions");
     println!("  - Generate alternative approach");
     println!("  - Retry or prune");
-    
+
     println!("\nZeroClaw Implementation:");
     println!("  Planner backtracking:");
     println!("  - OR nodes provide alternatives");
     println!("  - max_retries per node (default: 3)");
     println!("  - Error context passed to LLM for repair");
     println!("  - Failed nodes marked as Pruned");
-    
+
     println!("\nRepair Flow:");
     println!("  1. Task fails → status = Failed");
     println!("  2. Check retry count");
     println!("  3. If OR parent: try next sibling");
     println!("  4. If AND parent: propagate failure or repair");
     println!("  5. LLM generates new approach if needed");
-    
+
     println!("\nValidation: Node repair via backtracking implemented ✓");
 }
 
 #[test]
 fn test_reranking() {
     println!("\n=== Cross-Encoder Reranking Validation ===");
-    
+
     println!("\nOCF Definition:");
     println!("  - Combine results from multiple sources");
     println!("  - Filter noise via cross-encoder");
     println!("  - Return top-K most relevant");
-    
+
     println!("\nZeroClaw Implementation:");
     println!("  Librarian module (src/memory/librarian.rs):");
     println!("  - Reciprocal Rank Fusion (RRF)");
     println!("  - Formula: score = Σ 1/(k + rank_i)");
     println!("  - k = 60 (standard RRF constant)");
-    
+
     println!("\nReranking Flow:");
     println!("  1. Collect results from all stages");
     println!("  2. Normalize scores to [0, 1]");
     println!("  3. Apply RRF fusion");
     println!("  4. Deduplicate by content hash");
     println!("  5. Return top-K");
-    
+
     println!("\nConfig:");
     println!("  rerank_enabled = true");
     println!("  rerank_threshold = 5");
-    
+
     println!("\nValidation: RRF reranking implemented ✓");
 }
 
 #[test]
 fn test_community_detection() {
     println!("\n=== Community Detection Validation ===");
-    
+
     println!("\nOCF Definition:");
     println!("  - Louvain/Leiden clustering on knowledge graph");
     println!("  - Detect entity communities");
     println!("  - Generate community summaries");
-    
+
     println!("\nZeroClaw Implementation:");
     println!("  GraphClusterer (src/graph/tasks/clustering.rs):");
     println!("  - Calls Grafeo's built-in Louvain");
     println!("  - Creates Community nodes");
     println!("  - LLM generates summaries");
-    
+
     println!("\nClustering Cypher:");
     let cypher = r#"
 CALL gds.louvain.stream({
@@ -367,29 +371,29 @@ CALL gds.louvain.stream({
 YIELD nodeId, communityId
 "#;
     println!("{}", cypher);
-    
+
     println!("\nConfig:");
     println!("  [graph.tasks]");
     println!("  clustering_enabled = true");
     println!("  clustering_cron = '0 3 * * 0'");
-    
+
     println!("\nValidation: Louvain clustering implemented ✓");
 }
 
 #[test]
 fn test_error_memory() {
     println!("\n=== Episodic Error Memory Validation ===");
-    
+
     println!("\nOCF Definition:");
     println!("  - Store [FAIL] → [SUCCESS] patterns");
     println!("  - Query during planning to avoid past errors");
     println!("  - Learn from mistakes");
-    
+
     println!("\nZeroClaw Implementation:");
     println!("  1. Failed tasks stored with error context");
     println!("  2. Planner queries past failures for similar goals");
     println!("  3. Successful repairs stored as patterns");
-    
+
     println!("\nError Pattern Storage:");
     let pattern = serde_json::json!({
         "error_type": "timeout",
@@ -399,7 +403,7 @@ fn test_error_memory() {
         "timestamp": "2026-04-10T15:30:00Z"
     });
     println!("{}", serde_json::to_string_pretty(&pattern).unwrap());
-    
+
     println!("\nValidation: Error memory via task history ✓");
 }
 

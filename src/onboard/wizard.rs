@@ -452,6 +452,10 @@ fn memory_config_defaults_for_backend(backend: &str) -> MemoryConfig {
         qdrant: crate::config::QdrantConfig::default(),
         grafeo: crate::config::GrafeoConfig::default(),
         honcho: crate::config::HonchoConfig::default(),
+        retrieval_hint_overrides: Vec::new(),
+        graph_rag_rel_type_allowlist: Vec::new(),
+        graph_rag_min_expansion_confidence: 0.0,
+        graph_rag_sample_first_drop_reason: false,
         project: crate::config::ProjectMemoryConfig::default(),
     }
 }

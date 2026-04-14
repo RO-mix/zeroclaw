@@ -117,7 +117,9 @@ async fn test_sqlite_data_formation() -> Result<()> {
     assert_eq!(count, turns.len(), "All turns should be stored");
 
     // Verify recall works
-    let results = memory.recall("Rust programming", 5, None, None, None).await?;
+    let results = memory
+        .recall("Rust programming", 5, None, None, None)
+        .await?;
     assert!(!results.is_empty(), "Should find Rust-related entries");
 
     println!("SQLite Data Formation:");
@@ -180,7 +182,10 @@ async fn test_grafeo_data_formation() -> Result<()> {
             println!("Grafeo basic query result: {:?}", data);
         }
         Err(e) => {
-            println!("Grafeo query failed (may be expected if Grafeo uses different API): {}", e);
+            println!(
+                "Grafeo query failed (may be expected if Grafeo uses different API): {}",
+                e
+            );
             println!("Skipping Grafeo data formation test - API may differ");
             return Ok(());
         }
@@ -194,7 +199,7 @@ async fn test_grafeo_data_formation() -> Result<()> {
     // Create some test nodes - use Grafeo's actual API format
     let entities = expected_entities();
     let mut created = 0;
-    
+
     for (name, entity_type) in &entities {
         let cypher = format!(
             "CREATE (n:Entity {{name: '{}', type: '{}', namespace: '{}'}})",
@@ -225,7 +230,7 @@ async fn test_grafeo_data_formation() -> Result<()> {
                 namespace, namespace
             ))
             .await;
-        
+
         let rel2 = client
             .query(&format!(
                 "MATCH (a:Entity {{name: 'ZeroClaw', namespace: '{}'}}), \
@@ -277,14 +282,8 @@ async fn test_full_sota_data_formation() -> Result<()> {
     println!("\nFull SOTA Data Formation: READY");
     println!("  Grafeo: ✓");
     println!("  Qdrant: ✓");
-    println!(
-        "  Honcho: {}",
-        if status.honcho { "✓" } else { "✗" }
-    );
-    println!(
-        "  Embedding: {}",
-        if status.embedding { "✓" } else { "✗" }
-    );
+    println!("  Honcho: {}", if status.honcho { "✓" } else { "✗" });
+    println!("  Embedding: {}", if status.embedding { "✓" } else { "✗" });
 
     Ok(())
 }
@@ -372,16 +371,16 @@ async fn test_ingest_docs_to_memory() -> Result<()> {
             .and_then(|s| s.to_str())
             .unwrap_or("unknown");
 
-        // Truncate content for test (real ingestion would chunk)
-        let truncated = if content.len() > 2000 {
-            &content[..2000]
+        // Truncate content for test (real ingestion would chunk) — by char count so we never split UTF-8.
+        let truncated: String = if content.chars().count() > 2000 {
+            content.chars().take(2000).collect()
         } else {
-            content
+            content.to_string()
         };
 
         let start = Instant::now();
         memory
-            .store(key, truncated, MemoryCategory::Core, None)
+            .store(key, truncated.as_str(), MemoryCategory::Core, None)
             .await?;
         store_metrics.record_latency(start.elapsed());
         ingested += 1;
@@ -399,10 +398,14 @@ async fn test_ingest_docs_to_memory() -> Result<()> {
     );
 
     // Test recall on ingested docs
-    let results = memory.recall("memory architecture", 5, None, None, None).await?;
+    let results = memory
+        .recall("memory architecture", 5, None, None, None)
+        .await?;
     println!("  Recall 'memory architecture': {} results", results.len());
 
-    let results = memory.recall("Honcho cognitive", 5, None, None, None).await?;
+    let results = memory
+        .recall("Honcho cognitive", 5, None, None, None)
+        .await?;
     println!("  Recall 'Honcho cognitive': {} results", results.len());
 
     Ok(())

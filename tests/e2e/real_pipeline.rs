@@ -51,7 +51,9 @@ async fn test_analyze_database_architecture() -> Result<()> {
                     if info_resp.status().is_success() {
                         let info: serde_json::Value = info_resp.json().await?;
                         let points = info["result"]["points_count"].as_u64().unwrap_or(0);
-                        let vectors = info["result"]["indexed_vectors_count"].as_u64().unwrap_or(0);
+                        let vectors = info["result"]["indexed_vectors_count"]
+                            .as_u64()
+                            .unwrap_or(0);
                         let dims = info["result"]["config"]["params"]["vectors"]["size"]
                             .as_u64()
                             .unwrap_or(0);
@@ -98,10 +100,7 @@ async fn test_analyze_database_architecture() -> Result<()> {
                         if let Some(label) = row[0].as_str() {
                             // Count nodes with this label
                             let count_result = client
-                                .query(&format!(
-                                    "MATCH (n:{}) RETURN count(n) as count",
-                                    label
-                                ))
+                                .query(&format!("MATCH (n:{}) RETURN count(n) as count", label))
                                 .await;
                             let count = count_result
                                 .ok()
@@ -118,10 +117,7 @@ async fn test_analyze_database_architecture() -> Result<()> {
                 println!("\nNode counts by known labels:");
                 for label in known_labels {
                     let result = client
-                        .query(&format!(
-                            "MATCH (n:{}) RETURN count(n) as count",
-                            label
-                        ))
+                        .query(&format!("MATCH (n:{}) RETURN count(n) as count", label))
                         .await;
                     let count = result
                         .ok()
@@ -182,9 +178,7 @@ async fn test_analyze_database_architecture() -> Result<()> {
                         if path.is_dir() {
                             find_db_files(&path, &format!("{}  ", prefix));
                         } else if path.extension().map(|e| e == "db").unwrap_or(false) {
-                            let size = std::fs::metadata(&path)
-                                .map(|m| m.len())
-                                .unwrap_or(0);
+                            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                             println!(
                                 "{}• {} ({} KB)",
                                 prefix,
@@ -330,7 +324,11 @@ async fn test_real_embedding_pipeline() -> Result<()> {
             Ok(r) => {
                 let status = r.status();
                 let text = r.text().await.unwrap_or_default();
-                println!("✗ Local API error: {} - {}", status, &text[..text.len().min(200)]);
+                println!(
+                    "✗ Local API error: {} - {}",
+                    status,
+                    &text[..text.len().min(200)]
+                );
             }
             Err(e) => {
                 println!("✗ Local request failed: {}", e);
@@ -390,9 +388,18 @@ async fn test_real_qdrant_pipeline() -> Result<()> {
     println!("\n2. Generating test vectors...");
 
     let test_data = vec![
-        ("sota_1", "SOTA Hybrid Memory combines SQLite, Qdrant, Grafeo, and Honcho."),
-        ("sota_2", "RetrievalPipeline orchestrates multi-stage retrieval."),
-        ("sota_3", "Librarian implements RRF fusion for result merging."),
+        (
+            "sota_1",
+            "SOTA Hybrid Memory combines SQLite, Qdrant, Grafeo, and Honcho.",
+        ),
+        (
+            "sota_2",
+            "RetrievalPipeline orchestrates multi-stage retrieval.",
+        ),
+        (
+            "sota_3",
+            "Librarian implements RRF fusion for result merging.",
+        ),
         ("sota_4", "Graceful degradation ensures system resilience."),
         ("sota_5", "AND-OR tree planner decomposes complex goals."),
     ];
@@ -439,7 +446,11 @@ async fn test_real_qdrant_pipeline() -> Result<()> {
     });
 
     let resp = client
-        .put(format!("{}/collections/{}/points", qdrant_url(), collection))
+        .put(format!(
+            "{}/collections/{}/points",
+            qdrant_url(),
+            collection
+        ))
         .json(&upsert_body)
         .send()
         .await?;
@@ -447,7 +458,11 @@ async fn test_real_qdrant_pipeline() -> Result<()> {
     let upsert_time = start.elapsed();
 
     if resp.status().is_success() {
-        println!("  ✓ Upserted {} points in {:?}", test_data.len(), upsert_time);
+        println!(
+            "  ✓ Upserted {} points in {:?}",
+            test_data.len(),
+            upsert_time
+        );
     } else {
         println!("  ✗ Upsert failed: {}", resp.text().await?);
         return Ok(());
@@ -504,7 +519,9 @@ async fn test_real_qdrant_pipeline() -> Result<()> {
     if resp.status().is_success() {
         let data: serde_json::Value = resp.json().await?;
         let points = data["result"]["points_count"].as_u64().unwrap_or(0);
-        let indexed = data["result"]["indexed_vectors_count"].as_u64().unwrap_or(0);
+        let indexed = data["result"]["indexed_vectors_count"]
+            .as_u64()
+            .unwrap_or(0);
         println!("  Points: {}", points);
         println!("  Indexed: {}", indexed);
     }
@@ -527,7 +544,7 @@ async fn test_real_qdrant_pipeline() -> Result<()> {
 #[tokio::test]
 async fn test_real_memory_backend() -> Result<()> {
     use zeroclaw::config::MemoryConfig;
-    use zeroclaw::memory::{create_memory, Memory, MemoryCategory};
+    use zeroclaw::memory::{Memory, MemoryCategory, create_memory};
 
     println!("═══════════════════════════════════════════════════════════════");
     println!("REAL MEMORY BACKEND TEST");
@@ -551,9 +568,18 @@ async fn test_real_memory_backend() -> Result<()> {
     // Test store
     println!("\nTesting store...");
     let test_entries = vec![
-        ("real_test_1", "The RetrievalPipeline uses multi-stage retrieval with cache, FTS, vector, and cognitive stages."),
-        ("real_test_2", "Librarian implements Reciprocal Rank Fusion (RRF) with configurable k parameter."),
-        ("real_test_3", "Graceful degradation ensures the system continues when external services fail."),
+        (
+            "real_test_1",
+            "The RetrievalPipeline uses multi-stage retrieval with cache, FTS, vector, and cognitive stages.",
+        ),
+        (
+            "real_test_2",
+            "Librarian implements Reciprocal Rank Fusion (RRF) with configurable k parameter.",
+        ),
+        (
+            "real_test_3",
+            "Graceful degradation ensures the system continues when external services fail.",
+        ),
     ];
 
     let mut store_times = Vec::new();
@@ -585,11 +611,7 @@ async fn test_real_memory_backend() -> Result<()> {
         println!("  Latency: {:?}", elapsed);
         println!("  Results: {}", results.len());
         for r in results.iter().take(3) {
-            println!(
-                "    - {} (score: {:.4})",
-                r.key,
-                r.score.unwrap_or(0.0)
-            );
+            println!("    - {} (score: {:.4})", r.key, r.score.unwrap_or(0.0));
         }
     }
 

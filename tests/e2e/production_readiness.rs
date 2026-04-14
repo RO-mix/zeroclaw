@@ -69,7 +69,6 @@ fn production_checklist() -> Vec<ChecklistItem> {
             critical: false,
             status: CheckStatus::Pass,
         },
-        
         // Memory System
         ChecklistItem {
             category: "Memory",
@@ -101,7 +100,6 @@ fn production_checklist() -> Vec<ChecklistItem> {
             critical: true,
             status: CheckStatus::Pass,
         },
-        
         // Honcho Integration
         ChecklistItem {
             category: "Honcho",
@@ -133,7 +131,6 @@ fn production_checklist() -> Vec<ChecklistItem> {
             critical: false,
             status: CheckStatus::Pass,
         },
-        
         // Graph System
         ChecklistItem {
             category: "Graph",
@@ -159,7 +156,6 @@ fn production_checklist() -> Vec<ChecklistItem> {
             critical: false,
             status: CheckStatus::Pass,
         },
-        
         // Planner
         ChecklistItem {
             category: "Planner",
@@ -179,7 +175,6 @@ fn production_checklist() -> Vec<ChecklistItem> {
             critical: false,
             status: CheckStatus::Pass,
         },
-        
         // Performance
         ChecklistItem {
             category: "Performance",
@@ -199,7 +194,6 @@ fn production_checklist() -> Vec<ChecklistItem> {
             critical: true,
             status: CheckStatus::Pass,
         },
-        
         // Quality
         ChecklistItem {
             category: "Quality",
@@ -219,7 +213,6 @@ fn production_checklist() -> Vec<ChecklistItem> {
             critical: true,
             status: CheckStatus::Pass,
         },
-        
         // Resilience
         ChecklistItem {
             category: "Resilience",
@@ -249,66 +242,90 @@ fn production_checklist() -> Vec<ChecklistItem> {
 #[test]
 fn test_production_checklist_overview() {
     println!("\n=== Production Readiness Checklist ===");
-    
+
     let checklist = production_checklist();
-    
+
     // Group by category
-    let mut categories: std::collections::HashMap<&str, Vec<&ChecklistItem>> = 
+    let mut categories: std::collections::HashMap<&str, Vec<&ChecklistItem>> =
         std::collections::HashMap::new();
-    
+
     for item in &checklist {
         categories.entry(item.category).or_default().push(item);
     }
-    
-    let category_order = ["Infrastructure", "Memory", "Honcho", "Graph", "Planner", "Performance", "Quality", "Resilience"];
-    
+
+    let category_order = [
+        "Infrastructure",
+        "Memory",
+        "Honcho",
+        "Graph",
+        "Planner",
+        "Performance",
+        "Quality",
+        "Resilience",
+    ];
+
     for category in category_order {
         if let Some(items) = categories.get(category) {
             println!("\n{}:", category);
             for item in items {
                 let critical_marker = if item.critical { "*" } else { " " };
-                println!("  {} [{}] {}", critical_marker, item.status.symbol(), item.item);
+                println!(
+                    "  {} [{}] {}",
+                    critical_marker,
+                    item.status.symbol(),
+                    item.item
+                );
             }
         }
     }
-    
+
     // Summary
     let total = checklist.len();
-    let passed = checklist.iter().filter(|i| i.status == CheckStatus::Pass).count();
-    let failed = checklist.iter().filter(|i| i.status == CheckStatus::Fail).count();
-    let critical_failed = checklist.iter()
+    let passed = checklist
+        .iter()
+        .filter(|i| i.status == CheckStatus::Pass)
+        .count();
+    let failed = checklist
+        .iter()
+        .filter(|i| i.status == CheckStatus::Fail)
+        .count();
+    let critical_failed = checklist
+        .iter()
         .filter(|i| i.critical && i.status == CheckStatus::Fail)
         .count();
-    
+
     println!("\n{}", "=".repeat(50));
-    println!("Summary: {}/{} passed, {} failed ({} critical)", passed, total, failed, critical_failed);
+    println!(
+        "Summary: {}/{} passed, {} failed ({} critical)",
+        passed, total, failed, critical_failed
+    );
     println!("* = critical item");
 }
 
 #[tokio::test]
 async fn test_infrastructure_health() {
     println!("\n=== Infrastructure Health Check ===");
-    
+
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
         .build()
         .unwrap();
-    
+
     let services = vec![
         ("Embedding", "http://localhost:7777/v1/models"),
         ("Honcho", "http://localhost:8000/health"),
         ("Grafeo", "http://localhost:7474/"),
         ("Qdrant", "http://localhost:6444/collections"),
     ];
-    
+
     println!("\n{:<15} {:>10} {:>15}", "Service", "Status", "Latency");
     println!("{}", "-".repeat(45));
-    
+
     for (name, url) in services {
         let start = Instant::now();
         let result = client.get(url).send().await;
         let latency = start.elapsed();
-        
+
         let status = match result {
             Ok(resp) if resp.status().is_success() => "OK",
             Ok(resp) => {
@@ -320,7 +337,7 @@ async fn test_infrastructure_health() {
             }
             Err(_) => "DOWN",
         };
-        
+
         println!("{:<15} {:>10} {:>12}ms", name, status, latency.as_millis());
     }
 }
@@ -328,7 +345,7 @@ async fn test_infrastructure_health() {
 #[test]
 fn test_configuration_validation() {
     println!("\n=== Configuration Validation ===");
-    
+
     println!("\nRequired Configuration:");
     println!("  [memory]");
     println!("    backend = 'hybrid'");
@@ -354,7 +371,7 @@ fn test_configuration_validation() {
     println!("    hint = 'lembed'");
     println!("    provider = 'custom:http://localhost:7777/v1'");
     println!("    api_key = 'textnet-secret-key'");
-    
+
     println!("\nConfiguration Location:");
     println!("  D:\\prog\\zeroclaw\\.zeroclaw\\config.toml");
 }
@@ -362,18 +379,18 @@ fn test_configuration_validation() {
 #[test]
 fn test_data_integrity_checks() {
     println!("\n=== Data Integrity Checks ===");
-    
+
     println!("\nDatabase Consistency:");
     println!("  1. SQLite: PRAGMA integrity_check");
     println!("  2. Qdrant: Collection info matches config");
     println!("  3. Grafeo: Node/relationship counts reasonable");
     println!("  4. Honcho: Workspace/peer/session hierarchy intact");
-    
+
     println!("\nData Isolation:");
     println!("  1. User A cannot access User B's memories");
     println!("  2. Session data properly scoped");
     println!("  3. Namespace filtering enforced");
-    
+
     println!("\nBackup Status:");
     println!("  1. SQLite: brain.db backed up");
     println!("  2. Qdrant: Snapshots available");
@@ -383,7 +400,7 @@ fn test_data_integrity_checks() {
 #[test]
 fn test_performance_baselines() {
     println!("\n=== Performance Baselines ===");
-    
+
     println!("\nLatency Targets (p95):");
     println!("  Operation                    Target      Acceptable");
     println!("  ─────────────────────────────────────────────────────");
@@ -395,7 +412,7 @@ fn test_performance_baselines() {
     println!("  Embedding generation         <50ms       <100ms");
     println!("  Honcho context               <100ms      <200ms");
     println!("  GraphRAG query               <100ms      <200ms");
-    
+
     println!("\nThroughput Targets:");
     println!("  - Concurrent sessions: 100+");
     println!("  - Requests/second: 50+");
@@ -405,7 +422,7 @@ fn test_performance_baselines() {
 #[test]
 fn test_error_handling() {
     println!("\n=== Error Handling Validation ===");
-    
+
     println!("\nGraceful Degradation Scenarios:");
     println!("  1. Embedding service down:");
     println!("     → Fallback to keyword-only search");
@@ -422,7 +439,7 @@ fn test_error_handling() {
     println!("  4. Qdrant down:");
     println!("     → Fallback to FTS");
     println!("     → Reduced relevance, but functional");
-    
+
     println!("\nError Recovery:");
     println!("  - Automatic retry with backoff");
     println!("  - Circuit breaker for failing services");
@@ -432,22 +449,22 @@ fn test_error_handling() {
 #[test]
 fn test_security_checklist() {
     println!("\n=== Security Checklist ===");
-    
+
     println!("\nAuthentication:");
     println!("  [✓] API keys encrypted in config (enc2:...)");
     println!("  [✓] Embedding service requires auth");
     println!("  [✓] Gateway pairing tokens hashed");
-    
+
     println!("\nAuthorization:");
     println!("  [✓] User data isolation enforced");
     println!("  [✓] Session ownership validated");
     println!("  [✓] Namespace filtering on all queries");
-    
+
     println!("\nData Protection:");
     println!("  [✓] No secrets in logs");
     println!("  [✓] PII handling compliant");
     println!("  [✓] Audit logging enabled");
-    
+
     println!("\nNetwork:");
     println!("  [✓] Internal services not exposed");
     println!("  [✓] HTTPS for external APIs");
@@ -457,7 +474,7 @@ fn test_security_checklist() {
 #[test]
 fn test_monitoring_setup() {
     println!("\n=== Monitoring Setup ===");
-    
+
     println!("\nMetrics to Track:");
     println!("  - Request latency (p50, p95, p99)");
     println!("  - Error rate by service");
@@ -465,14 +482,14 @@ fn test_monitoring_setup() {
     println!("  - Active sessions count");
     println!("  - Embedding cache hit rate");
     println!("  - Retrieval quality scores");
-    
+
     println!("\nAlerting Thresholds:");
     println!("  - Latency p95 > 500ms: Warning");
     println!("  - Latency p95 > 1000ms: Critical");
     println!("  - Error rate > 1%: Warning");
     println!("  - Error rate > 5%: Critical");
     println!("  - Service down > 30s: Critical");
-    
+
     println!("\nObservability Config:");
     println!("  [observability]");
     println!("  backend = 'prometheus'");

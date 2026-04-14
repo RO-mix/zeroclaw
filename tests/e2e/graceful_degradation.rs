@@ -24,7 +24,12 @@ async fn test_sqlite_fallback_when_qdrant_down() -> Result<()> {
 
     // Store some data
     memory
-        .store("key1", "Test content for fallback", MemoryCategory::Core, None)
+        .store(
+            "key1",
+            "Test content for fallback",
+            MemoryCategory::Core,
+            None,
+        )
         .await?;
 
     // Recall should work regardless of Qdrant status
@@ -245,7 +250,9 @@ async fn test_concurrent_degraded_operations() -> Result<()> {
                 .await?;
 
             // Recall
-            let results = mem.recall(&format!("concurrent {}", i), 5, None, None, None).await?;
+            let results = mem
+                .recall(&format!("concurrent {}", i), 5, None, None, None)
+                .await?;
 
             Ok::<_, anyhow::Error>(results.len())
         });
@@ -377,10 +384,7 @@ fn test_stage_timeout_config() {
     println!("  Default timeout: {}ms", config.stage_timeout_ms);
     println!("  Stages: {:?}", config.retrieval_stages);
 
-    assert!(
-        config.stage_timeout_ms > 0,
-        "Timeout should be positive"
-    );
+    assert!(config.stage_timeout_ms > 0, "Timeout should be positive");
     assert!(
         config.stage_timeout_ms <= 5000,
         "Timeout should be reasonable"

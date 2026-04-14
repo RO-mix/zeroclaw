@@ -16,9 +16,9 @@ pub mod verbose;
 pub use self::log::LogObserver;
 #[allow(unused_imports)]
 pub use self::multi::MultiObserver;
-pub use json_log::{log_error, log_graph_op, log_llm_call, log_memory_op, log_retrieval};
 #[allow(unused_imports)]
 pub use json_log::{AgentLogEvent, log_dedupe, log_dreaming, log_observation, log_tool_call};
+pub use json_log::{log_error, log_graph_op, log_llm_call, log_memory_op, log_retrieval};
 pub use noop::NoopObserver;
 #[cfg(feature = "observability-otel")]
 pub use otel::OtelObserver;

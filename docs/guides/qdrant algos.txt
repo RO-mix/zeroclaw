@@ -1,0 +1,76 @@
+Вот алгоритмы и ключевые технологии, встроенные в Qdrant — векторную базу данных на Rust:
+Основные алгоритмы
+1. Векторный поиск (ANN)
+Table
+Алгоритм	Описание
+HNSW (Hierarchical Navigable Small World)	Основной алгоритм приближённого поиска ближайших соседей
+Filterable HNSW	Модификация HNSW с поддержкой фильтрации во время обхода графа
+Brute Force	Полный перебор для малых коллекций (< 10,000 векторов)
+2. Метрики расстояния (Distance Metrics)
+Table
+Метрика	Описание
+Cosine Similarity	Косинусное сходство
+Euclidean Distance	Евклидово расстояние
+Dot Product	Скалярное произведение
+Manhattan Distance	Расстояние городских кварталов
+3. Алгоритмы квантизации (Quantization)
+Table
+Алгоритм	Описание
+Scalar Quantization (SQ)	Скалярная квантизация (f32 → u8), сжатие ~4×
+Binary Quantization (BQ)	Бинарная квантизация (1-bit), сжатие до 32×
+Product Quantization (PQ)	Производная квантизация
+Asymmetric Quantization	Асимметричная квантизация
+4. Гибридный поиск (Hybrid Search)
+Table
+Компонент	Описание
+BM25	Ранжирование по ключевым словам
+SPLADE++	Sparse retrieval
+miniCOIL	Компактное sparse представление
+Reciprocal Rank Fusion (RRF)	Объединение dense + sparse результатов
+5. Реранжирование (Reranking)
+Table
+Алгоритм	Описание
+Score Boosting	Повышение/понижение скоров на основе бизнес-логики
+Late Interaction Models	Токен-уровневое сравнение (ColBERT)
+Maximum Marginal Relevance (MMR)	Диверсификация результатов
+6. Построение индекса и оптимизация
+Table
+Технология	Описание
+Morsel-driven Parallelism	Параллельное построение индекса
+SIMD Acceleration	AVX2, SSE, NEON для ускорения вычислений
+io_uring	Асинхронный I/O на Linux
+Gridstore	Кастомный движок хранения
+Ключевые параметры HNSW
+Qdrant позволяет настраивать HNSW через параметры 
+:
+Table
+Параметр	Назначение	Диапазон
+m	Количество связей на узел	8-64 (default: 16)
+ef_construct	Кандидаты при построении	100-500 (default: 100)
+hnsw_ef / ef	Кандидаты при поиске	50-200+ (default: 128)
+full_scan_threshold	Порог для brute force	в килобайтах
+Стратегии фильтрации
+Qdrant реализует несколько подходов к фильтрации 
+:
+Table
+Стратегия	Описание
+Pre-filtering	Фильтрация до поиска (для высокоселективных фильтров)
+Post-filtering	Фильтрация после поиска с oversampling
+Integrated Filtering	Фильтрация во время обхода HNSW (Filterable HNSW)
+Сравнение с конкурентами
+Table
+База данных	Основной алгоритм	Особенности
+Qdrant	HNSW + Filterable HNSW	Интегрированная фильтрация, квантизация
+Pinecone	Прprietary	Single-stage filtering
+Weaviate	HNSW + ACORN	Two-hop jumps
+Milvus/Zilliz	IVF, HNSW, GPU-индексы	Автовыбор индекса
+pgvector	HNSW, IVFFlat	PostgreSQL-интеграция
+Итог
+Qdrant — это специализированная векторная база, а не графовая СУБД как Grafeo. Её фокус:
+
+    HNSW как основной ANN-алгоритм с уникальными модификациями для фильтрации
+    Квантизация для снижения памяти (до 64×)
+    Гибридный поиск (dense + sparse)
+    Реранжирование для улучшения качества
+
+Нет графовых алгоритмов (PageRank, центральности, community detection) — для этого нужна графовая БД вроде Grafeo или Neo4j.

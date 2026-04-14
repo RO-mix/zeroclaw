@@ -1,0 +1,100 @@
+{
+  "scenario": "long_term",
+  "anchor": "UXANCHOR_LONG_9c21",
+  "phase_a_session_id": "a16e8912-28e7-47bb-8c7f-d5c178c59b9e",
+  "phase_b_session_id": "e7f94087-370c-481d-8ae7-d12ef5b173c0",
+  "phase_a": {
+    "session_id": "a16e8912-28e7-47bb-8c7f-d5c178c59b9e",
+    "gateway_ws_path": "ws://127.0.0.1:42617/ws/chat",
+    "session_start": {
+      "message_count": 0,
+      "resumed": false
+    },
+    "per_turn": [
+      {
+        "index": 0,
+        "event_count": 9,
+        "tool_names": [
+          "memory_store",
+          "memory_store",
+          "memory_recall"
+        ],
+        "response_preview": "The memory system appears to be experiencing connectivity issues with the embedding service. However, I'll make a mental note of the code word **UXANCHOR_LONG_9c21** and ensure it's referenced in this session's context for future use.\n\nThe memory system appears to be experiencing connectivity issues with the embedding service. However, I'll make a mental note of the code word **UXANCHOR_LONG_9c21*"
+      }
+    ]
+  },
+  "phase_b": {
+    "session_id": "e7f94087-370c-481d-8ae7-d12ef5b173c0",
+    "gateway_ws_path": "ws://127.0.0.1:42617/ws/chat",
+    "session_start": {
+      "message_count": 0,
+      "resumed": false
+    },
+    "per_turn": [
+      {
+        "index": 0,
+        "event_count": 13,
+        "tool_names": [
+          "memory_recall",
+          "memory_recall",
+          "content_search",
+          "content_search",
+          "file_read"
+        ],
+        "response_preview": "I don't see any mention of a long-term code word or token in the memory file. Based on my search of the available memory, there is no record of a specific code word or token that I was asked to remember in an earlier session."
+      }
+    ]
+  },
+  "anchor_in_text_phase_a": true,
+  "anchor_in_text_phase_b": false,
+  "memory_tools_used_phase_a": false,
+  "memory_tools_used_phase_b": false,
+  "api_memory": {
+    "ok": false,
+    "skipped": true,
+    "reason": "ZEROCLAW_GATEWAY_TOKEN not set"
+  },
+  "metrics": {
+    "baseline": {
+      "scrape_metrics": true,
+      "zeroclaw_scrape_ok": true,
+      "ingestion_scrape_ok": true,
+      "baseline": {
+        "zeroclaw_ts": "2026-04-12T21:13:25.024052+00:00",
+        "zeroclaw_metric_count": 0,
+        "ingestion_ts": "2026-04-12T21:13:25.325230+00:00",
+        "ingestion_metric_count": 0
+      }
+    },
+    "after_session": {
+      "post": {
+        "zeroclaw": {
+          "timestamp": "2026-04-12T21:15:53.537229+00:00",
+          "metric_count": 0
+        },
+        "ingestion": {
+          "timestamp": "2026-04-12T21:15:53.841003+00:00",
+          "metric_count": 0
+        }
+      },
+      "deltas": {
+        "zeroclaw": {
+          "before_ts": "2026-04-12T21:13:25.024052+00:00",
+          "after_ts": "2026-04-12T21:15:53.537229+00:00",
+          "duration_s": 148.513177,
+          "changed_metrics": 0,
+          "counters_incremented": 0,
+          "top_counter_deltas": []
+        },
+        "ingestion": {
+          "before_ts": "2026-04-12T21:13:25.325230+00:00",
+          "after_ts": "2026-04-12T21:15:53.841003+00:00",
+          "duration_s": 148.515773,
+          "changed_metrics": 0,
+          "counters_incremented": 0,
+          "top_counter_deltas": []
+        }
+      }
+    }
+  }
+}

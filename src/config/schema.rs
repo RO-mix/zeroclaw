@@ -5147,6 +5147,23 @@ pub enum SearchMode {
     Hybrid,
 }
 
+/// Override retrieval pipeline stages / graph depth when a query-classification hint matches.
+///
+/// Evaluated in array order; the first entry whose `hint` equals the classified hint wins.
+/// Graph-related stages are ignored unless the memory backend is SOTA hybrid (`hybrid` / `sota_hybrid`)
+/// and `[memory.grafeo]` has a non-empty URL.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, JsonSchema)]
+pub struct RetrievalHintOverride {
+    /// Same string as `[[query-classification]].rules[].hint` (and model route hints).
+    pub hint: String,
+    /// When set, replaces [`MemoryConfig::retrieval_stages`] for that turn.
+    #[serde(default)]
+    pub stages: Option<Vec<String>>,
+    /// Overrides BFS depth for the `graph_rag` stage (SOTA hybrid + Grafeo only).
+    #[serde(default)]
+    pub graph_rag_hops: Option<usize>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
 #[prefix = "memory"]
 #[allow(clippy::struct_excessive_bools)]
@@ -5304,6 +5321,21 @@ pub struct MemoryConfig {
     #[serde(default)]
     #[nested]
     pub honcho: HonchoConfig,
+    /// Optional retrieval pipeline overrides keyed by query-classification hint (phase 3 Grafeo plan).
+    #[serde(default)]
+    pub retrieval_hint_overrides: Vec<RetrievalHintOverride>,
+
+    /// Allowlist of Grafeo relationship types for `graph_rag` BFS expansion (`type(r)`).
+    /// Empty = allow any relationship type.
+    #[serde(default)]
+    pub graph_rag_rel_type_allowlist: Vec<String>,
+    /// Minimum `b.confidence` for entities accepted from BFS expansion (0.0 = no floor).
+    #[serde(default = "default_graph_rag_min_expansion_confidence")]
+    pub graph_rag_min_expansion_confidence: f64,
+    /// When rows are dropped by graph_rag policy, log `first_drop_reason` once per query (debug).
+    #[serde(default)]
+    pub graph_rag_sample_first_drop_reason: bool,
+
     /// Configuration for project-centric memory backend.
     #[serde(default)]
     #[nested]
@@ -5381,6 +5413,44 @@ pub struct ProjectMemoryConfig {
     /// Model to use for entity extraction when use_llm_extraction is true.
     #[serde(default = "default_extraction_model")]
     pub extraction_model: String,
+
+    /// Query decomposition + optional LLM refine (Graph-RAG stage 1).
+    #[serde(default)]
+    #[nested]
+    pub query_decompose: ProjectQueryDecomposeConfig,
+}
+
+/// Optional query decomposition / LLM refine (`[memory.project.query_decompose]`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
+#[prefix = "memory.project.query_decompose"]
+pub struct ProjectQueryDecomposeConfig {
+    /// When true, allow one LLM call to refine decomposition via [`Provider`] and `refine_model`.
+    #[serde(default)]
+    pub llm_refine_enabled: bool,
+    /// Model id or `hint:…` resolved via `[[model_routes]]` (e.g. `hint:decompose`).
+    #[serde(default = "default_refine_model")]
+    pub refine_model: String,
+    /// gRPC `host:port` target for Rust `QueryDecomposition` when the Python service delegates (optional).
+    #[serde(default)]
+    pub delegate_decompose_grpc: Option<String>,
+    /// Listen address for the optional `zeroclaw-query-decomposition` sidecar (often set via env instead).
+    #[serde(default)]
+    pub listen_grpc: Option<String>,
+}
+
+fn default_refine_model() -> String {
+    "hint:decompose".into()
+}
+
+impl Default for ProjectQueryDecomposeConfig {
+    fn default() -> Self {
+        Self {
+            llm_refine_enabled: false,
+            refine_model: default_refine_model(),
+            delegate_decompose_grpc: None,
+            listen_grpc: None,
+        }
+    }
 }
 
 fn default_ingestion_grpc_url() -> String {
@@ -5420,6 +5490,7 @@ impl Default for ProjectMemoryConfig {
             build_graph_on_ingest: false,
             use_llm_extraction: false,
             extraction_model: default_extraction_model(),
+            query_decompose: ProjectQueryDecomposeConfig::default(),
         }
     }
 }
@@ -5651,6 +5722,7 @@ impl Default for GraphRetrievalConfig {
 }
 
 /// AND/OR Planner configuration (`[graph.planner]`).
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Configurable)]
 #[prefix = "graph.planner"]
 pub struct GraphPlannerConfig {
@@ -5681,6 +5753,16 @@ pub struct GraphPlannerConfig {
     #[serde(default)]
     pub export_on_complete: bool,
 
+    /// Project planner tree state into Grafeo (`PlannerTask` / `PLAN_CHILD`) when Grafeo is enabled.
+    /// SQLite checkpoint remains source of truth; projection is eventual and idempotent.
+    #[serde(default)]
+    pub grafeo_projection_enabled: bool,
+
+    /// Milliseconds to wait after the last planner mutation before projecting to Grafeo (coalesces bursts).
+    /// `0` means project immediately after each mutation (legacy behavior).
+    #[serde(default = "default_grafeo_projection_debounce_ms")]
+    pub grafeo_projection_debounce_ms: u64,
+
     /// Auto-trigger settings for complexity analysis.
     #[serde(default)]
     #[nested]
@@ -5700,6 +5782,10 @@ fn default_export_format() -> String {
     "json".into()
 }
 
+fn default_grafeo_projection_debounce_ms() -> u64 {
+    0
+}
+
 impl Default for GraphPlannerConfig {
     fn default() -> Self {
         Self {
@@ -5710,6 +5796,8 @@ impl Default for GraphPlannerConfig {
             checkpoint_interval_secs: default_checkpoint_interval(),
             export_format: default_export_format(),
             export_on_complete: false,
+            grafeo_projection_enabled: false,
+            grafeo_projection_debounce_ms: 0,
             auto_trigger: PlannerAutoTriggerConfig::default(),
         }
     }
@@ -5846,6 +5934,8 @@ impl crate::graph::config_traits::GraphConfigProvider for GraphConfig {
             checkpoint_enabled: self.planner.checkpoint_enabled,
             checkpoint_interval_secs: self.planner.checkpoint_interval_secs,
             export_format: self.planner.export_format.clone(),
+            grafeo_projection_enabled: self.planner.grafeo_projection_enabled,
+            grafeo_projection_debounce_ms: self.planner.grafeo_projection_debounce_ms,
             auto_trigger: crate::graph::config_traits::AutoTriggerConfigView {
                 enabled: self.planner.auto_trigger.enabled,
                 suggested_threshold: self.planner.auto_trigger.suggested_threshold,
@@ -5969,6 +6059,10 @@ fn default_response_cache_hot_entries() -> usize {
     256
 }
 
+fn default_graph_rag_min_expansion_confidence() -> f64 {
+    0.0
+}
+
 impl Default for MemoryConfig {
     fn default() -> Self {
         Self {
@@ -6010,6 +6104,10 @@ impl Default for MemoryConfig {
             qdrant: QdrantConfig::default(),
             grafeo: GrafeoConfig::default(),
             honcho: HonchoConfig::default(),
+            retrieval_hint_overrides: Vec::new(),
+            graph_rag_rel_type_allowlist: Vec::new(),
+            graph_rag_min_expansion_confidence: default_graph_rag_min_expansion_confidence(),
+            graph_rag_sample_first_drop_reason: false,
             project: ProjectMemoryConfig::default(),
         }
     }
@@ -10487,6 +10585,28 @@ impl Config {
             }
             if route.model.trim().is_empty() {
                 anyhow::bail!("embedding_routes[{i}].model must not be empty");
+            }
+        }
+
+        // Graph-RAG query decomposition: `hint:…` refine must resolve via [[model_routes]]
+        let qd = &self.memory.project.query_decompose;
+        if qd.llm_refine_enabled {
+            let rm = qd.refine_model.trim();
+            if let Some(stripped) = rm.strip_prefix("hint:") {
+                let hint_name = stripped.trim();
+                if hint_name.is_empty() {
+                    anyhow::bail!(
+                        "memory.project.query_decompose.refine_model must not be `hint:` with an empty name"
+                    );
+                }
+                let found = self.model_routes.iter().any(|r| r.hint.trim() == hint_name);
+                if !found {
+                    anyhow::bail!(
+                        "memory.project.query_decompose.refine_model is \"{}\" but no [[model_routes]] with hint = \"{}\"",
+                        qd.refine_model.trim(),
+                        hint_name
+                    );
+                }
             }
         }
 
@@ -15784,6 +15904,40 @@ require_otp_to_resume = true
         );
     }
 
+    #[test]
+    async fn validate_rejects_query_decompose_hint_without_model_route() {
+        let mut config = Config::default();
+        config.memory.project.query_decompose.llm_refine_enabled = true;
+        config.memory.project.query_decompose.refine_model = "hint:decompose".into();
+        // no [[model_routes]] with hint = "decompose"
+
+        let err = config
+            .validate()
+            .expect_err("expected missing model_routes for hint:decompose");
+        assert!(
+            err.to_string()
+                .contains("memory.project.query_decompose.refine_model"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    async fn validate_accepts_query_decompose_hint_when_route_present() {
+        let mut config = Config::default();
+        config.memory.project.query_decompose.llm_refine_enabled = true;
+        config.memory.project.query_decompose.refine_model = "hint:decompose".into();
+        config.model_routes.push(ModelRouteConfig {
+            hint: "decompose".into(),
+            provider: "openrouter".into(),
+            model: "test/model".into(),
+            api_key: None,
+        });
+
+        config
+            .validate()
+            .expect("hint:decompose should resolve via model_routes");
+    }
+
     #[tokio::test]
     async fn channel_secret_telegram_bot_token_roundtrip() {
         let dir = std::env::temp_dir().join(format!(
@@ -17423,6 +17577,8 @@ allowed_users = ["@u:m"]
         assert_eq!(cfg.checkpoint_interval_secs, 30);
         assert_eq!(cfg.export_format, "json");
         assert!(!cfg.export_on_complete);
+        assert!(!cfg.grafeo_projection_enabled);
+        assert_eq!(cfg.grafeo_projection_debounce_ms, 0);
         assert!(!cfg.auto_trigger.enabled);
     }
 

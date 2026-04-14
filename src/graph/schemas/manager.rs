@@ -78,7 +78,10 @@ impl SchemaManager {
                 Ok(entries) => {
                     for entry in entries.flatten() {
                         let path = entry.path();
-                        if path.extension().map_or(false, |e| e == "yaml" || e == "yml") {
+                        if path
+                            .extension()
+                            .map_or(false, |e| e == "yaml" || e == "yml")
+                        {
                             match manager.register_yaml(&path) {
                                 Ok(id) => {
                                     info!(schema = %id, path = %path.display(), "Loaded schema from YAML");
@@ -443,7 +446,11 @@ relation_types: []
 
         let open_schema = manager.get("open").unwrap();
         // The YAML version should have CustomEntity, not Entity
-        let entity_names: Vec<_> = open_schema.entity_types().iter().map(|e| e.name.as_str()).collect();
+        let entity_names: Vec<_> = open_schema
+            .entity_types()
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
         assert!(entity_names.contains(&"CustomEntity"));
         assert!(!entity_names.contains(&"Entity")); // Built-in has Entity
 

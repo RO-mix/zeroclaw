@@ -131,7 +131,13 @@ impl Observer for LogObserver {
                 success,
             } => {
                 let ms = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
-                info!(seed = seed_entities, bfs = bfs_entities, duration_ms = ms, success = success, "graph_rag.query");
+                info!(
+                    seed = seed_entities,
+                    bfs = bfs_entities,
+                    duration_ms = ms,
+                    success = success,
+                    "graph_rag.query"
+                );
             }
         }
     }

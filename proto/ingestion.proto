@@ -3,10 +3,45 @@ syntax = "proto3";
 package ingestion;
 
 service IngestionService {
+  // Job management (existing)
   rpc GetJobStatus (JobRequest) returns (JobResponse);
   rpc GetResult (JobRequest) returns (ResultResponse);
   rpc CancelJob (JobRequest) returns (CancelResponse);
+  
+  // Document ingestion (new)
+  rpc IngestFile (stream FileUploadChunk) returns (IngestResponse);
+  rpc IngestUrl (IngestUrlRequest) returns (IngestResponse);
+  rpc IngestDirectory (IngestDirectoryRequest) returns (stream IngestProgress);
+  
+  // Document management (new)
+  rpc ListDocuments (ListDocumentsRequest) returns (DocumentList);
+  rpc GetDocument (DocumentRequest) returns (DocumentInfo);
+  rpc DeleteDocument (DocumentRequest) returns (DeleteResponse);
+  rpc ReindexDocument (DocumentRequest) returns (IngestResponse);
+  
+  // Namespace management (new)
+  rpc ListNamespaces (Empty) returns (NamespaceList);
+  rpc GetNamespace (NamespaceRequest) returns (NamespaceInfo);
+  rpc DeleteNamespace (NamespaceRequest) returns (DeleteResponse);
+  
+  // Graph operations (new)
+  rpc GetGraphStats (NamespaceRequest) returns (GraphStats);
+  rpc BuildGraph (BuildGraphRequest) returns (stream BuildProgress);
+  rpc ExportGraph (NamespaceRequest) returns (stream GraphChunk);
+  
+  // Health
+  rpc Health (Empty) returns (HealthResponse);
+
+  // Graph-RAG (Path B; same semantics as POST /v1/query and /v1/chunks)
+  rpc GraphRagQuery (GraphRagQueryRequest) returns (GraphRagQueryResponse);
+  rpc GetChunks (GetChunksRequest) returns (GetChunksResponse);
 }
+
+// ============================================================================
+// Common
+// ============================================================================
+
+message Empty {}
 
 message JobRequest {
   string job_id = 1;
@@ -18,12 +53,35 @@ message JobResponse {
   bool is_ready = 3;
 }
 
+message DeleteResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message HealthResponse {
+  string status = 1;
+  bool redis_connected = 2;
+  bool qdrant_connected = 3;
+  bool grafeo_connected = 4;
+  string version = 5;
+}
+
+// ============================================================================
+// Chunks and Results (existing, extended)
+// ============================================================================
+
 message Chunk {
-  string text = 1;
-  int32 level = 2;
-  string type = 3;
-  optional int32 page_no = 4;
-  repeated float embedding = 5;
+  string chunk_id = 1;
+  string text = 2;
+  int32 level = 3;
+  string type = 4;
+  optional int32 page_no = 5;
+  optional string section = 6;
+  int32 char_start = 7;
+  int32 char_end = 8;
+  repeated float embedding = 9;
+  repeated string entity_ids = 10;
+  repeated string relation_ids = 11;
 }
 
 message ResultResponse {
@@ -32,8 +90,227 @@ message ResultResponse {
   string markdown = 3;
   repeated Chunk chunks = 4;
   map<string, string> metadata = 5;
+  optional string md_path = 6;
+  optional GraphData graph = 7;
 }
 
 message CancelResponse {
   bool success = 1;
+}
+
+// ============================================================================
+// Document Ingestion
+// ============================================================================
+
+message IngestOptions {
+  string namespace = 1;
+  string output_dir = 2;
+  bool build_graph = 3;
+  bool graph_use_llm = 4;
+  bool store_to_qdrant = 5;
+  bool store_to_grafeo = 6;
+  bool vectorize = 7;
+  bool incremental = 8;
+}
+
+message FileUploadChunk {
+  bytes content = 1;
+  string file_name = 2;
+  IngestOptions options = 3;
+}
+
+message IngestUrlRequest {
+  string url = 1;
+  IngestOptions options = 2;
+}
+
+message IngestDirectoryRequest {
+  string path = 1;
+  string pattern = 2;
+  bool recursive = 3;
+  IngestOptions options = 4;
+}
+
+message IngestResponse {
+  string job_id = 1;
+  string status = 2;
+  bool cached = 3;
+  string doc_id = 4;
+}
+
+message IngestProgress {
+  string job_id = 1;
+  string file_name = 2;
+  string status = 3;
+  float progress = 4;
+  string message = 5;
+  IngestResult result = 6;
+}
+
+message IngestResult {
+  string doc_id = 1;
+  string title = 2;
+  string md_path = 3;
+  int32 chunk_count = 4;
+  int32 entity_count = 5;
+  int32 relation_count = 6;
+}
+
+// ============================================================================
+// Document Management
+// ============================================================================
+
+message ListDocumentsRequest {
+  string namespace = 1;
+  int32 limit = 2;
+  int32 offset = 3;
+  string filter = 4;
+}
+
+message DocumentList {
+  repeated DocumentInfo documents = 1;
+  int32 total_count = 2;
+}
+
+message DocumentRequest {
+  string namespace = 1;
+  string doc_id = 2;
+}
+
+message DocumentInfo {
+  string doc_id = 1;
+  string namespace = 2;
+  string title = 3;
+  string source = 4;
+  string md_path = 5;
+  int32 chunk_count = 6;
+  int32 entity_count = 7;
+  string content_hash = 8;
+  string created_at = 9;
+  string updated_at = 10;
+  map<string, string> metadata = 11;
+}
+
+// ============================================================================
+// Namespace Management
+// ============================================================================
+
+message NamespaceRequest {
+  string namespace = 1;
+}
+
+message NamespaceList {
+  repeated NamespaceInfo namespaces = 1;
+}
+
+message NamespaceInfo {
+  string namespace = 1;
+  int32 document_count = 2;
+  int32 chunk_count = 3;
+  int32 node_count = 4;
+  int32 edge_count = 5;
+  string created_at = 6;
+  string updated_at = 7;
+}
+
+// ============================================================================
+// Graph Operations
+// ============================================================================
+
+message GraphStats {
+  string namespace = 1;
+  int32 node_count = 2;
+  int32 edge_count = 3;
+  map<string, int32> node_types = 4;
+  map<string, int32> edge_types = 5;
+}
+
+message BuildGraphRequest {
+  string namespace = 1;
+  bool use_llm = 2;
+  string model = 3;
+  bool force_rebuild = 4;
+}
+
+message BuildProgress {
+  string namespace = 1;
+  int32 chunks_processed = 2;
+  int32 chunks_total = 3;
+  int32 entities_created = 4;
+  int32 relations_created = 5;
+  string status = 6;
+}
+
+message GraphChunk {
+  bytes json_data = 1;
+  bool is_last = 2;
+}
+
+message GraphData {
+  repeated GraphEntity entities = 1;
+  repeated GraphRelation relations = 2;
+}
+
+message GraphEntity {
+  string id = 1;
+  string name = 2;
+  string type = 3;
+  string namespace = 4;
+  repeated string source_chunk_ids = 5;
+  repeated string source_doc_ids = 6;
+  map<string, string> properties = 7;
+}
+
+message GraphRelation {
+  string id = 1;
+  string source_id = 2;
+  string target_id = 3;
+  string relation_type = 4;
+  repeated string source_chunk_ids = 5;
+  map<string, string> properties = 6;
+}
+
+// ============================================================================
+// Graph-RAG query (HTTP parity: /v1/query, /v1/chunks)
+// ============================================================================
+
+message GraphRagQueryRequest {
+  string query = 1;
+  string namespace = 2;
+  int32 top_k = 3;
+  int32 max_agree_iterations = 4;
+  bool include_analysis = 5;
+  bool include_pipeline_debug = 6;
+}
+
+message GraphRagQueryResponse {
+  // Same JSON object as HTTP 200 body for POST /v1/query.
+  string json_response = 1;
+}
+
+message GetChunksRequest {
+  repeated string chunk_ids = 1;
+  string namespace = 2;
+}
+
+message GetChunksResponse {
+  // Same JSON object as HTTP 200 body for POST /v1/chunks.
+  string json_response = 1;
+}
+
+// ============================================================================
+// Query decomposition (HTTP parity: POST /v1/decompose; Rust-native path)
+// ============================================================================
+
+service QueryDecomposition {
+  rpc Decompose (DecomposeRequest) returns (DecomposeResponse);
+}
+
+message DecomposeRequest {
+  string query = 1;
+}
+
+message DecomposeResponse {
+  // Same JSON object as HTTP 200 body for POST /v1/decompose.
+  string json_response = 1;
 }

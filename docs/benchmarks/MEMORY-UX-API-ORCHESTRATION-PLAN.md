@@ -93,6 +93,7 @@
 
 ## Связанные документы
 
+- **Часть E (ниже в этом файле)** — декомпозиция, ephemeral query graph vs planner, AgREE, dreaming: выходы JSON/логов и чеклист отладки графа.
 - `docs/architecture/sota-query-paths.md` — Path A vs B (один pipeline в Ingestion).
 - `docs/benchmarks/SOTA-DIAGNOSTIC-BENCHMARK-PLAN.md` — реестр алгоритмов A1–A7 (ingestion) и фазы бенчмарков; использовать как чеклист **качества графа** рядом с UX-прогоном.
 - `docs/ops/INGESTION_LOG_CORRELATION.md` — корреляция логов (`X-Request-ID`, target `zeroclaw.tools.project_knowledge`).
@@ -249,6 +250,88 @@ flowchart LR
 | S7 | Граф как фокус | Запросы с multi-hop смыслом при включённом Grafeo | Стадия graph/graph_rag, снижение шума vs baseline |
 
 Детальные тексты промптов и пороги — заполняются после приоритизации (что критично для релиза памяти на `feature/sota-memory`).
+
+---
+
+## Часть E: Декомпозиция, «execution graph», AgREE и dreaming — что на выходе и как отлаживать граф
+
+Этот раздел фиксирует **именование и границы подсистем**, чтобы не путать три разных «графа» и знать, **какие поля JSON и логи** смотреть при доводке алгоритмов.
+
+### E.1 Декомпозиция запроса (релевантность подзадачам retrieval)
+
+**Где:** `services/ingestion_service/core/query_decomposer.py` (алгоритм **A2** в `SOTA-DIAGNOSTIC-BENCHMARK-PLAN.md`).
+
+**Роль:** из одного пользовательского запроса получить **список `sub_questions`**, **ключевые слова** и метаданные сложности — дальше **каждая** sub-question идёт в гибридный поиск Qdrant (отдельный embedding на текст sub-question), а ключевые слова участвуют в AgREE и в seed-поиске по Grafeo.
+
+**Как дергать извне:**
+
+- `POST /v1/decompose` — только декомпозиция (удобно для регрессий без полного pipeline).
+- Внутри `POST /v1/query` шаг `decompose` — то же тело логики; в ответе смотрите `sub_questions`, `keywords`, а в `pipeline_log[0]` — `tier`, число sub-questions.
+
+**Что считать «качеством» при отладке:**
+
+- **Покрытие смысла:** сложный вопрос даёт ≥2 осмысленных sub-question, passthrough — ровно одну без потери фокуса.
+- **Согласованность с retrieval:** после декомпозиции растёт число уникальных `chunk_id` в `passages` без чистого шума (сравнение до/после правок regex/порогов — матрица **D2**).
+- **Ловушка:** в текущем `app.py` вызывается **синхронный** `QueryDecomposer.decompose()` — без LLM. Отдельно есть `decompose_async()` с опциональным LLM-refine; если позже подключат его в HTTP-handlers, воспроизводимость будет зависеть от модели и промпта — тогда фиксируйте `tier` и эталонные ответы в регрессиях.
+
+### E.2 Два смысла «execution graph» (не смешивать)
+
+| Что имеют в виду | Где живёт | Назначение |
+|------------------|-----------|------------|
+| **Query-time ephemeral graph** (граф доказательств по выдаче) | Ingestion: `LocalGraphBuilder` → временный namespace в Grafeo `_query_{uuid}` | Co-occurrence сущностей из **уже найденных** passage, мосты между чанками, вызов нативных алгоритмов Grafeo; на выходе — `analysis` + `evidence_chains` |
+| **Planner AND/OR graph** (план действий агента) | ZeroClaw: `[graph.planner]`, схема `planner`, CLI `zeroclaw planner` | Декомпозиция **целей** в подзадачи исполнения (инструменты, шаги), не то же самое, что Graph-RAG pipeline |
+
+Для доводки **алгоритмов Graph-RAG** (PageRank, Louvain, bridges, caps на цепочки) правьте и смотрите **LocalGraphBuilder + AgREE**, а не только planner.
+
+**Цепочка в `POST /v1/query` (как в коде `app.py`):**
+
+1. `QueryDecomposer.decompose`
+2. Qdrant search **по каждой** `sub_question`
+3. Seed по Grafeo по первым ключевым словам (до 5)
+4. `LocalGraphBuilder.build(passages)` → `analyze()` → метрики графа и цепочки
+5. `AgREELoop.evaluate` → при `GAPS_FOUND` до `max_agree_iterations`: доп. поиск по `refined_sub_questions`, пересборка графа, повторная оценка
+6. Ответ + `pipeline_log`, `cleanup` временного namespace
+
+Агент получает тот же смысл ответа через инструмент `project_knowledge` с действием `query_ingestion_graph_rag` (прокси на Ingestion с `X-Request-ID`).
+
+### E.3 AgREE: входы, вердикт, что смотреть в логах
+
+**Где:** `services/ingestion_service/core/agree_loop.py` (**A6**).
+
+**Входы:** `LocalGraphAnalysis` (CC, Louvain, bridges, PageRank top, …), список `SubQuestion` из декомпозиции, `query_keywords`.
+
+**Логика (упрощённо):** оценка «достаточно ли связного контекста» по сигналам графа (несвязные компоненты, низкая доля мостов, покрытие ключевых слов и sub-questions в узлах). При пробелах — `refined_sub_questions` для **доборного** vector search и пересборки локального графа.
+
+**Выход в JSON `POST /v1/query`:**
+
+- `agree.verdict`, `agree.iterations`, `agree.coverage_score`, `agree.gaps[]` (`type`, `description`)
+- `pipeline_log` содержит шаг `agree` с `verdict`, `iterations`, `coverage`, `ms`
+
+**Отладка:** при смене весов/порогов в `AgREEConfig` снимайте A/B на одном и том же запросе: `verdict`, число итераций, длина `passages`, число `evidence_chains`, предупреждения в логах Ingestion по `request_id`.
+
+### E.4 Dreaming (локальный цикл ZeroClaw): что происходит и что на выходе
+
+**Не путать** с Honcho dream и с **dreaming ingestion** — см. **B.4**.
+
+**Где:** `src/dreaming/` — оркестратор `DreamingCycle::run`: опционально **Surprisal** → **Deduction** → **Induction** (`orchestrator.rs`).
+
+**Артефакт успеха:** `DreamResult { deduction_success, induction_success, observations_created }` — агрегированное число новых наблюдений, записанных через `ObservationStore` (в типичной конфигурации — SQLite `cognitive_observations` / связанное хранилище наблюдений).
+
+**Как прогнать и оценить:**
+
+- Сценарий **`local_dream`** в `tests/pilot/memory_ux_orchestrator.py` или вручную: `zeroclaw graph dream` (нужен собранный бинарь, см. `ZEROCLAW_BIN`, `MEMORY_UX_REPO_ROOT`).
+- В логах демона искать события **`log_dreaming`** (см. `docs/architecture/sota-hybrid-memory.md` §5.7).
+- Количественно: сравнить **число observations до/после** одного цикла (или нескольких прогонов на одном peer), при нулевом приросте — проверить, есть ли входные наблюдения у peer и не отключён ли surprisal.
+
+**Ожидание по продукту:** dreaming **не** возвращает пользователю готовый ответ в чате; он **обогащает долгий хвост памяти** (наблюдения для последующего recall), в отличие от Path B, который отвечает на конкретный запрос из корпуса.
+
+### E.5 Чеклист: довести до ума новые алгоритмы на графе
+
+1. **Изолировать слой:** сначала `POST /v1/decompose`, затем полный `POST /v1/query` с `include_analysis: true` и при необходимости **`include_pipeline_debug: true`** (поле `pipeline_debug`: vector по sub-question, graph seeds, сигналы AgREE, полные gaps). Через агента: `project_knowledge` / `include_pipeline_debug` или `ZEROCLAW_PROJECT_QUERY_PIPELINE_DEBUG=1`.
+2. **Сквозная корреляция с агентом:** один `X-Request-ID` от gateway до Ingestion (`docs/ops/INGESTION_LOG_CORRELATION.md`).
+3. **Регрессия по полям:** зафиксировать эталонный JSON (или фрагмент): `sub_questions`, `analysis.node_count` / `edge_count`, `evidence_chains` (длина и топовые узлы), блок `agree`.
+4. **Пилоты:** `tests/pilot/benchmark_graphrag.py` и матрицы **D2 / D4 / D5** диагностического плана; для UX+граф вместе — `memory_ux_orchestrator.py` сценарий `path_b` / `acceptance` и `--path-b-focus multihop`.
+5. **После правки LocalGraphBuilder:** обязательно прогон с **пустым / деградированным** Grafeo и с **узким** top_k — убедиться, что pipeline не падает молча и что AgREE даёт осмысленный `verdict` или явные `gaps`.
 
 ---
 

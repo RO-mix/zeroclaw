@@ -413,17 +413,16 @@ impl QdrantMemory {
 
         let _ = self.forget(key).await;
 
-        let vector_value =
-            if let (Some(si), Some(sv)) = (sparse_indices, sparse_values) {
-                serde_json::json!({
-                    "dense": embedding,
-                    "sparse": { "indices": si, "values": sv }
-                })
-            } else if self.use_named_vectors {
-                serde_json::json!({ "dense": embedding })
-            } else {
-                serde_json::json!(embedding)
-            };
+        let vector_value = if let (Some(si), Some(sv)) = (sparse_indices, sparse_values) {
+            serde_json::json!({
+                "dense": embedding,
+                "sparse": { "indices": si, "values": sv }
+            })
+        } else if self.use_named_vectors {
+            serde_json::json!({ "dense": embedding })
+        } else {
+            serde_json::json!(embedding)
+        };
 
         let upsert_body = serde_json::json!({
             "points": [{
@@ -534,9 +533,7 @@ impl QdrantMemory {
 
     /// Extract entity_ids from a set of memory entries (Direction 2 linking).
     #[allow(dead_code)]
-    pub fn extract_entity_ids_from_payloads(
-        raw_payloads: &[serde_json::Value],
-    ) -> Vec<String> {
+    pub fn extract_entity_ids_from_payloads(raw_payloads: &[serde_json::Value]) -> Vec<String> {
         let mut ids = Vec::new();
         for p in raw_payloads {
             if let Some(arr) = p.get("entity_ids").and_then(|v| v.as_array()) {
@@ -1247,12 +1244,12 @@ mod tests {
         use super::super::embeddings::NoopEmbedding;
         let embedder = Arc::new(NoopEmbedding);
 
-        let legacy = QdrantMemory::new_lazy("http://localhost:6333", "test", None, embedder.clone());
+        let legacy =
+            QdrantMemory::new_lazy("http://localhost:6333", "test", None, embedder.clone());
         assert!(!legacy.use_named_vectors);
 
-        let named = QdrantMemory::new_lazy_ex(
-            "http://localhost:6333", "test", None, embedder, true,
-        );
+        let named =
+            QdrantMemory::new_lazy_ex("http://localhost:6333", "test", None, embedder, true);
         assert!(named.use_named_vectors);
     }
 
@@ -1271,9 +1268,8 @@ mod tests {
     fn build_prefetch_search_named_uses_dense() {
         use super::super::embeddings::NoopEmbedding;
         let embedder = Arc::new(NoopEmbedding);
-        let qdrant = QdrantMemory::new_lazy_ex(
-            "http://localhost:6333", "test", None, embedder, true,
-        );
+        let qdrant =
+            QdrantMemory::new_lazy_ex("http://localhost:6333", "test", None, embedder, true);
 
         let body = qdrant.build_prefetch_search(&[0.1, 0.2], 5, None);
         let pf = &body["prefetch"][0];

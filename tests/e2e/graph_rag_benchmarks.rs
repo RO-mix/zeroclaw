@@ -13,9 +13,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use zeroclaw::graph::metrics::global_metrics;
+use zeroclaw::memory::NoneMemory;
 use zeroclaw::memory::retrieval::{RetrievalConfig, RetrievalPipeline};
 use zeroclaw::memory::traits::MemoryEntry;
-use zeroclaw::memory::NoneMemory;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // 1. Bidirectional Linking (Grafeo ↔ Qdrant)
@@ -66,10 +66,7 @@ async fn test_graph_vector_bidirectional_linking() -> Result<()> {
 
     // ── Store matching point in Qdrant ──
     client
-        .put(format!(
-            "{}/collections/{}/points",
-            qdrant_base, collection
-        ))
+        .put(format!("{}/collections/{}/points", qdrant_base, collection))
         .json(&json!({
             "points": [{
                 "id": 1,
@@ -208,11 +205,31 @@ async fn test_qdrant_hybrid_search() -> Result<()> {
 
     // Store 5 test points
     let points = vec![
-        (1, [1.0, 0.0, 0.0, 0.0_f32], "Rust memory management with ownership"),
-        (2, [0.9, 0.1, 0.0, 0.0], "Borrow checker ensures safe memory access"),
-        (3, [0.0, 1.0, 0.0, 0.0], "Python garbage collection is automatic"),
-        (4, [0.0, 0.0, 1.0, 0.0], "Graph databases store relationships natively"),
-        (5, [0.0, 0.0, 0.0, 1.0], "Vector search for semantic similarity"),
+        (
+            1,
+            [1.0, 0.0, 0.0, 0.0_f32],
+            "Rust memory management with ownership",
+        ),
+        (
+            2,
+            [0.9, 0.1, 0.0, 0.0],
+            "Borrow checker ensures safe memory access",
+        ),
+        (
+            3,
+            [0.0, 1.0, 0.0, 0.0],
+            "Python garbage collection is automatic",
+        ),
+        (
+            4,
+            [0.0, 0.0, 1.0, 0.0],
+            "Graph databases store relationships natively",
+        ),
+        (
+            5,
+            [0.0, 0.0, 0.0, 1.0],
+            "Vector search for semantic similarity",
+        ),
     ];
 
     let point_payloads: Vec<serde_json::Value> = points
@@ -227,10 +244,7 @@ async fn test_qdrant_hybrid_search() -> Result<()> {
         .collect();
 
     client
-        .put(format!(
-            "{}/collections/{}/points",
-            qdrant_base, collection
-        ))
+        .put(format!("{}/collections/{}/points", qdrant_base, collection))
         .json(&json!({ "points": point_payloads }))
         .send()
         .await?;
@@ -350,7 +364,10 @@ async fn test_grafeo_native_algorithms() -> Result<()> {
 
     let node_count = grafeo.node_count(ns).await?;
     let edge_count = grafeo.edge_count(ns).await?;
-    println!("  Graph created: {} nodes, {} edges", node_count, edge_count);
+    println!(
+        "  Graph created: {} nodes, {} edges",
+        node_count, edge_count
+    );
     assert_eq!(node_count, 5);
     assert_eq!(edge_count, 6);
 
@@ -452,9 +469,7 @@ async fn test_enriched_triplet_schema() -> Result<()> {
         ))
         .await?;
 
-    let row = entity["results"]
-        .get(0)
-        .or_else(|| entity["rows"].get(0));
+    let row = entity["results"].get(0).or_else(|| entity["rows"].get(0));
     assert!(row.is_some(), "entity should be queryable");
     println!("  Entity meta-fields present: OK");
 
@@ -483,10 +498,11 @@ async fn test_enriched_triplet_schema() -> Result<()> {
         ))
         .await?;
 
-    let edge_row = edge["results"]
-        .get(0)
-        .or_else(|| edge["rows"].get(0));
-    assert!(edge_row.is_some(), "edge with properties should be queryable");
+    let edge_row = edge["results"].get(0).or_else(|| edge["rows"].get(0));
+    assert!(
+        edge_row.is_some(),
+        "edge with properties should be queryable"
+    );
     println!("  Edge meta-properties present: OK");
 
     // ── Re-ingest with updated confidence (ON MATCH SET) ──
@@ -548,9 +564,17 @@ async fn test_retrieval_pipeline_graph_rag_stage() -> Result<()> {
 
     // Seed entities in Grafeo
     for (id, name, desc) in [
-        ("pr_001", "MultiplexMemory", "Aggregates retrieval from multiple backends"),
+        (
+            "pr_001",
+            "MultiplexMemory",
+            "Aggregates retrieval from multiple backends",
+        ),
         ("pr_002", "RetrievalPipeline", "Orchestrates staged recall"),
-        ("pr_003", "LibrarianFusion", "RRF-based result fusion module"),
+        (
+            "pr_003",
+            "LibrarianFusion",
+            "RRF-based result fusion module",
+        ),
     ] {
         grafeo
             .query(&format!(
@@ -646,7 +670,10 @@ async fn test_graceful_degradation_graph_rag() -> Result<()> {
         .await;
     let elapsed = start.elapsed();
 
-    assert!(result.is_ok(), "pipeline should not panic on unreachable host");
+    assert!(
+        result.is_ok(),
+        "pipeline should not panic on unreachable host"
+    );
     let entries = result.unwrap();
     assert!(
         entries.is_empty(),

@@ -220,6 +220,12 @@ pub struct IngestionClient {
             tonic::transport::Channel,
         >,
     >,
+    #[cfg(feature = "graph-grpc")]
+    query_decomposition_client: Option<
+        super::proto::ingestion::query_decomposition_client::QueryDecompositionClient<
+            tonic::transport::Channel,
+        >,
+    >,
     #[cfg(not(feature = "graph-grpc"))]
     http: reqwest::Client,
 }
@@ -238,6 +244,7 @@ impl IngestionClient {
                 config,
                 ingestion_client: None,
                 inference_client: None,
+                query_decomposition_client: None,
             }
         }
         #[cfg(not(feature = "graph-grpc"))]
@@ -254,25 +261,51 @@ impl IngestionClient {
     /// Connect to the ingestion service.
     #[cfg(feature = "graph-grpc")]
     pub async fn connect(endpoint: &str) -> Result<Self> {
+        Self::connect_with_config(IngestionConfig {
+            endpoint: endpoint.to_string(),
+            ..Default::default()
+        })
+        .await
+    }
+
+    /// Connect with full client configuration (e.g. API key for gRPC metadata).
+    #[cfg(feature = "graph-grpc")]
+    pub async fn connect_with_config(config: IngestionConfig) -> Result<Self> {
         use super::proto::inference::inference_hub_client::InferenceHubClient;
         use super::proto::ingestion::ingestion_service_client::IngestionServiceClient;
+        use super::proto::ingestion::query_decomposition_client::QueryDecompositionClient;
 
-        let channel = tonic::transport::Channel::from_shared(endpoint.to_string())
+        let channel = tonic::transport::Channel::from_shared(config.endpoint.clone())
             .context("Invalid endpoint URL")?
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(300))
+            .connect_timeout(config.connect_timeout)
+            .timeout(config.request_timeout)
             .connect()
             .await
             .context("Failed to connect to ingestion service")?;
 
         Ok(Self {
-            config: IngestionConfig {
-                endpoint: endpoint.into(),
-                ..Default::default()
-            },
+            config,
             ingestion_client: Some(IngestionServiceClient::new(channel.clone())),
-            inference_client: Some(InferenceHubClient::new(channel)),
+            inference_client: Some(InferenceHubClient::new(channel.clone())),
+            query_decomposition_client: Some(QueryDecompositionClient::new(channel)),
         })
+    }
+
+    #[cfg(feature = "graph-grpc")]
+    fn tonic_request<T>(&self, msg: T) -> Result<tonic::Request<T>> {
+        let mut req = tonic::Request::new(msg);
+        if let Some(ref k) = self.config.api_key {
+            req.metadata_mut().insert(
+                "x-api-key",
+                tonic::metadata::AsciiMetadataValue::try_from(k.as_str())
+                    .context("Invalid INGEST_API_KEY for gRPC metadata")?,
+            );
+        }
+        let rid = uuid::Uuid::new_v4().to_string();
+        if let Ok(v) = tonic::metadata::AsciiMetadataValue::try_from(rid.as_str()) {
+            req.metadata_mut().insert("x-request-id", v);
+        }
+        Ok(req)
     }
 
     /// Connect to the ingestion service (stub for non-grpc builds).
@@ -984,6 +1017,81 @@ impl IngestionClient {
         let req = self.apply_api_key(self.http.delete(&url));
         let resp = req.send().await?;
         Ok(resp.status().is_success())
+    }
+
+    /// Query decomposition (`QueryDecomposition.Decompose`); JSON matches HTTP `POST /v1/decompose`.
+    #[cfg(feature = "graph-grpc")]
+    pub async fn decompose_query_json(&mut self, query: &str) -> Result<serde_json::Value> {
+        use super::proto::ingestion::DecomposeRequest;
+
+        let inner = DecomposeRequest {
+            query: query.into(),
+        };
+        let req = self.tonic_request(inner)?;
+        let client = self
+            .query_decomposition_client
+            .as_mut()
+            .context("Not connected")?;
+        let resp = client
+            .decompose(req)
+            .await
+            .context("QueryDecomposition.Decompose gRPC failed")?;
+        let body = resp.into_inner().json_response;
+        serde_json::from_str(&body).context("parse Decompose json_response")
+    }
+
+    /// Graph-RAG query (`GraphRagQuery`); JSON body matches HTTP `POST /v1/query`.
+    #[cfg(feature = "graph-grpc")]
+    pub async fn graph_rag_query(
+        &mut self,
+        query: &str,
+        namespace: &str,
+        top_k: i32,
+        max_agree_iterations: i32,
+        include_analysis: bool,
+        include_pipeline_debug: bool,
+    ) -> Result<serde_json::Value> {
+        use super::proto::ingestion::GraphRagQueryRequest;
+
+        let inner = GraphRagQueryRequest {
+            query: query.into(),
+            namespace: namespace.into(),
+            top_k,
+            max_agree_iterations,
+            include_analysis,
+            include_pipeline_debug,
+        };
+        let req = self.tonic_request(inner)?;
+        let client = self.ingestion_client.as_mut().context("Not connected")?;
+        let resp = client
+            .graph_rag_query(req)
+            .await
+            .context("GraphRagQuery gRPC failed")?;
+        let body = resp.into_inner().json_response;
+        serde_json::from_str(&body).context("parse GraphRagQuery json_response")
+    }
+
+    /// Fetch chunks by id (`GetChunks`); JSON body matches HTTP `POST /v1/chunks`.
+    #[cfg(feature = "graph-grpc")]
+    pub async fn get_chunks_json(
+        &mut self,
+        chunk_ids: &[String],
+        namespace: &str,
+    ) -> Result<serde_json::Value> {
+        use super::proto::ingestion::GetChunksRequest;
+
+        let inner = GetChunksRequest {
+            chunk_ids: chunk_ids.to_vec(),
+            namespace: namespace.into(),
+        };
+        let req = self.tonic_request(inner)?;
+        let client = self.ingestion_client.as_mut().context("Not connected")?;
+        let resp = client
+            .get_chunks(req)
+            .await
+            .context("GetChunks gRPC failed")?;
+        let body = resp.into_inner().json_response;
+        serde_json::from_str(&body).context("parse GetChunks json_response")
     }
 
     /// Wait for a job to complete with polling.

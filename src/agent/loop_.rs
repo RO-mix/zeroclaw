@@ -3970,11 +3970,16 @@ pub async fn run(
         }
 
         // Inject memory + hardware RAG context into user message
+        let query_hint = crate::agent::classifier::classify(
+            &config.query_classification,
+            effective_msg.as_str(),
+        );
         let mem_context = load_memory_context_unified(
             &config,
             mem.clone(),
             &effective_msg,
             memory_session_id.as_deref(),
+            query_hint.as_deref(),
         )
         .await
         .unwrap_or_default();
@@ -4271,11 +4276,16 @@ pub async fn run(
             }
 
             // Inject memory + hardware RAG context into user message
+            let query_hint = crate::agent::classifier::classify(
+                &config.query_classification,
+                effective_input.as_str(),
+            );
             let mem_context = load_memory_context_unified(
                 &config,
                 mem.clone(),
                 &effective_input,
                 memory_session_id.as_deref(),
+                query_hint.as_deref(),
             )
             .await
             .unwrap_or_default();
@@ -4557,11 +4567,16 @@ pub async fn run(
 /// Like [`process_message`] but accepts a pre-built `Arc<dyn Memory>` so that
 /// callers (e.g. the gateway) can share one persistent memory instance across
 /// requests instead of creating a fresh one per call.
+///
+/// When `provider_override` is `Some`, that provider is used for the LLM turn
+/// (gateway startup wiring). When `None`, a provider is built from `config`
+/// (CLI and other callers).
 pub async fn process_message_with_mem(
     config: Config,
     mem: Arc<dyn Memory>,
     message: &str,
     session_id: Option<&str>,
+    provider_override: Option<Arc<dyn Provider>>,
 ) -> Result<String> {
     let observer: Arc<dyn Observer> =
         Arc::from(observability::create_observer(&config.observability));
@@ -4681,15 +4696,19 @@ pub async fn process_message_with_mem(
         .clone()
         .unwrap_or_else(|| "anthropic/claude-sonnet-4-20250514".into());
     let provider_runtime_options = providers::provider_runtime_options_from_config(&config);
-    let provider: Box<dyn Provider> = providers::create_routed_provider_with_options(
-        provider_name,
-        config.api_key.as_deref(),
-        config.api_url.as_deref(),
-        &config.reliability,
-        &config.model_routes,
-        &model_name,
-        &provider_runtime_options,
-    )?;
+    let provider: Arc<dyn Provider> = if let Some(p) = provider_override {
+        p
+    } else {
+        Arc::from(providers::create_routed_provider_with_options(
+            provider_name,
+            config.api_key.as_deref(),
+            config.api_url.as_deref(),
+            &config.reliability,
+            &config.model_routes,
+            &model_name,
+            &provider_runtime_options,
+        )?)
+    };
 
     let hardware_rag: Option<crate::rag::HardwareRag> = config
         .peripherals
@@ -4839,10 +4858,17 @@ pub async fn process_message_with_mem(
     }
 
     let effective_msg_ref = effective_message.as_str();
-    let mem_context =
-        load_memory_context_unified(&config, mem.clone(), effective_msg_ref, session_id)
-            .await
-            .unwrap_or_default();
+    let query_hint =
+        crate::agent::classifier::classify(&config.query_classification, effective_msg_ref);
+    let mem_context = load_memory_context_unified(
+        &config,
+        mem.clone(),
+        effective_msg_ref,
+        session_id,
+        query_hint.as_deref(),
+    )
+    .await
+    .unwrap_or_default();
     let rag_limit = if config.agent.compact_context { 2 } else { 5 };
     let hw_context = hardware_rag
         .as_ref()
@@ -4905,7 +4931,10 @@ pub async fn process_message(
         &config.workspace_dir,
         config.api_key.as_deref(),
     )?);
-    Box::pin(process_message_with_mem(config, mem, message, session_id)).await
+    Box::pin(process_message_with_mem(
+        config, mem, message, session_id, None,
+    ))
+    .await
 }
 
 #[cfg(test)]

@@ -71,6 +71,7 @@ pub mod observability;
 pub(crate) mod onboard;
 pub mod peripherals;
 pub mod providers;
+pub mod query;
 pub mod rag;
 pub mod routines;
 pub mod runtime;

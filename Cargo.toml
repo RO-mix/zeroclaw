@@ -31,6 +31,11 @@ name = "zeroclaw"
 path = "src/main.rs"
 required-features = ["binary-only"]
 
+[[bin]]
+name = "zeroclaw-query-decomposition"
+path = "src/bin/zeroclaw-query-decomposition.rs"
+required-features = ["graph-grpc", "binary-only"]
+
 [lib]
 name = "zeroclaw"
 path = "src/lib.rs"
@@ -66,7 +71,7 @@ shellexpand = "3.1"
 schemars = "1.2"
 
 # Logging - minimal
-tracing = { version = "0.1", default-features = false }
+tracing = { version = "0.1", default-features = false, features = ["attributes", "std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "env-filter"] }
 
 # Observability - Prometheus metrics (optional; requires AtomicU64, unavailable on 32-bit)
@@ -136,10 +141,11 @@ async-trait = "0.1"
 ring = "0.17"
 
 # Protobuf encode/decode (Lark WS frame codec, WhatsApp storage, Grafeo gRPC)
-prost = { version = "0.14", default-features = false, features = ["derive"], optional = true }
+prost = { version = "0.14", default-features = false, features = ["derive", "std"], optional = true }
 
-# gRPC client for Grafeo GWP protocol
-tonic = { version = "0.12", default-features = false, features = ["transport", "codegen", "prost"], optional = true }
+# gRPC client (Ingestion, Grafeo GWP). Must match `tonic-build` / `tonic-prost-build` in [build-dependencies].
+tonic = { version = "0.14", default-features = false, features = ["transport", "codegen", "server"], optional = true }
+tonic-prost = { version = "0.14", optional = true }
 
 # LRU cache for bounded sender state
 lru = "0.16"
@@ -246,7 +252,7 @@ landlock = { version = "0.4", optional = true }
 libc = "0.2"
 
 [features]
-default = ["observability-prometheus", "skill-creation", "channel-lark"]
+default = ["observability-prometheus", "skill-creation", "channel-lark", "graph-grpc"]
 binary-only = []
 channel-nostr = ["dep:nostr-sdk"]
 hardware = ["nusb", "tokio-serial"]
@@ -278,7 +284,7 @@ whatsapp-web = ["dep:wa-rs", "dep:wa-rs-core", "dep:wa-rs-binary", "dep:wa-rs-pr
 # voice-wake = Voice wake word detection via microphone (cpal)
 voice-wake = ["dep:cpal"]
 # graph-grpc = gRPC client for Grafeo GWP protocol (adds tonic/prost)
-graph-grpc = ["dep:tonic", "dep:prost"]
+graph-grpc = ["dep:tonic", "dep:tonic-prost", "dep:prost"]
 # WASM plugin system (extism-based)
 plugins-wasm = ["dep:extism"]
 # WebAuthn / FIDO2 hardware key authentication
@@ -303,6 +309,7 @@ ci-all = [
     "skill-creation",
     "whatsapp-web",
     "plugins-wasm",
+    "graph-grpc",
 ]
 
 [profile.dev]
@@ -341,6 +348,9 @@ criterion = { version = "0.8", features = ["async_tokio"] }
 wiremock = "0.6"
 scopeguard = "1.2"
 rcgen = "0.13"
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 [[test]]
 name = "component"
@@ -363,5 +373,6 @@ name = "agent_benchmarks"
 harness = false
 
 [build-dependencies]
+protoc-bin-vendored = "3"
 tonic-build = "0.14.5"
 tonic-prost-build = "0.14.5"

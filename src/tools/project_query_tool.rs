@@ -22,8 +22,8 @@ fn env_u64(name: &str, default: u64) -> u64 {
 
 fn env_bool(name: &str, default: bool) -> bool {
     match std::env::var(name).ok().as_deref() {
-        Some("1") | Some("true") | Some("yes") => true,
-        Some("0") | Some("false") | Some("no") => false,
+        Some("1" | "true" | "yes") => true,
+        Some("0" | "false" | "no") => false,
         _ => default,
     }
 }
@@ -62,7 +62,7 @@ impl Tool for ProjectQueryTool {
     }
 
     fn description(&self) -> &str {
-        "Query project-specific knowledge bases. Actions: query_librarian (Librarian API), query_ingestion_graph_rag (POST Ingestion /v1/query — same pipeline as SOTA benchmarks; sends X-Request-ID for log correlation), query_qdrant (placeholder), query_grafeo (Cypher), ingest_document, list_namespaces, stats. INGEST_API_KEY required for query_ingestion_graph_rag. Defaults: ZEROCLAW_PROJECT_QUERY_TOP_K, _MAX_AGREE, _INCLUDE_ANALYSIS, _MAX_OUTPUT_CHARS."
+        "Query project-specific knowledge bases. Actions: query_librarian (Librarian API), query_ingestion_graph_rag (Graph-RAG + AgREE: gRPC GraphRagQuery when built with `graph-grpc`, else POST /v1/query), query_ingestion_chunks (gRPC GetChunks or POST /v1/chunks), query_qdrant (placeholder), query_grafeo (Cypher), ingest_document, list_namespaces, stats. INGEST_API_KEY required for Ingestion. Defaults: ZEROCLAW_PROJECT_QUERY_TOP_K, _MAX_AGREE, _INCLUDE_ANALYSIS, _PIPELINE_DEBUG, _MAX_OUTPUT_CHARS, _MAX_CHUNK_IDS. gRPC: `memory.project.ingestion_grpc_url`."
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
@@ -71,7 +71,7 @@ impl Tool for ProjectQueryTool {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["query_librarian", "query_ingestion_graph_rag", "query_qdrant", "query_grafeo", "ingest_document", "list_namespaces", "stats"],
+                    "enum": ["query_librarian", "query_ingestion_graph_rag", "query_ingestion_chunks", "query_qdrant", "query_grafeo", "ingest_document", "list_namespaces", "stats"],
                     "description": "The action to perform"
                 },
                 "query": {
@@ -97,6 +97,15 @@ impl Tool for ProjectQueryTool {
                 "include_analysis": {
                     "type": "boolean",
                     "description": "Include pipeline analysis in Ingestion response (default: true or ZEROCLAW_PROJECT_QUERY_INCLUDE_ANALYSIS)"
+                },
+                "include_pipeline_debug": {
+                    "type": "boolean",
+                    "description": "Include pipeline_debug block from Ingestion /v1/query (vector per sub-question, graph seeds, AgREE signals; default: false or ZEROCLAW_PROJECT_QUERY_PIPELINE_DEBUG)"
+                },
+                "chunk_ids": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Chunk ids for query_ingestion_chunks (POST /v1/chunks); typically from graph_rag passages or evidence_chains"
                 },
                 "url": {
                     "type": "string",
@@ -124,6 +133,7 @@ impl Tool for ProjectQueryTool {
         match action {
             "query_librarian" => self.handle_query_librarian(&args).await,
             "query_ingestion_graph_rag" => self.handle_query_ingestion_graph_rag(&args).await,
+            "query_ingestion_chunks" => self.handle_query_ingestion_chunks(&args).await,
             "query_qdrant" => self.handle_query_qdrant(&args).await,
             "query_grafeo" => self.handle_query_grafeo(&args).await,
             "ingest_document" => self.handle_ingest_document(&args).await,
@@ -139,6 +149,70 @@ impl Tool for ProjectQueryTool {
 }
 
 impl ProjectQueryTool {
+    async fn ingestion_graph_rag_http_post(
+        base: &str,
+        api_key: &str,
+        request_id: &str,
+        query: &str,
+        namespace: &str,
+        top_k: i64,
+        max_agree: i64,
+        include_analysis: bool,
+        include_pipeline_debug: bool,
+    ) -> anyhow::Result<serde_json::Value> {
+        let body = json!({
+            "query": query,
+            "namespace": namespace,
+            "top_k": top_k,
+            "max_agree_iterations": max_agree,
+            "include_analysis": include_analysis,
+            "include_pipeline_debug": include_pipeline_debug,
+        });
+        let client = reqwest::Client::new();
+        let url = format!("{base}/v1/query");
+        let response = client
+            .post(&url)
+            .header("X-API-Key", api_key)
+            .header("X-Request-ID", request_id)
+            .json(&body)
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let text = response.text().await.unwrap_or_default();
+            anyhow::bail!("Ingestion /v1/query returned {status}: {text}");
+        }
+        Ok(response.json().await?)
+    }
+
+    async fn ingestion_chunks_http_post(
+        base: &str,
+        api_key: &str,
+        request_id: &str,
+        chunk_ids: &[String],
+        namespace: &str,
+    ) -> anyhow::Result<serde_json::Value> {
+        let body = json!({
+            "chunk_ids": chunk_ids,
+            "namespace": namespace,
+        });
+        let client = reqwest::Client::new();
+        let url = format!("{base}/v1/chunks");
+        let response = client
+            .post(&url)
+            .header("X-API-Key", api_key)
+            .header("X-Request-ID", request_id)
+            .json(&body)
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let text = response.text().await.unwrap_or_default();
+            anyhow::bail!("Ingestion /v1/chunks returned {status}: {text}");
+        }
+        Ok(response.json().await?)
+    }
+
     async fn handle_query_librarian(&self, args: &serde_json::Value) -> anyhow::Result<ToolResult> {
         let config = &*self.config;
 
@@ -237,6 +311,10 @@ impl ProjectQueryTool {
             Some(v) => v.as_bool().unwrap_or(true),
             None => env_bool("ZEROCLAW_PROJECT_QUERY_INCLUDE_ANALYSIS", true),
         };
+        let include_pipeline_debug = match args.get("include_pipeline_debug") {
+            Some(v) => v.as_bool().unwrap_or(false),
+            None => env_bool("ZEROCLAW_PROJECT_QUERY_PIPELINE_DEBUG", false),
+        };
         let max_out = env_u64("ZEROCLAW_PROJECT_QUERY_MAX_OUTPUT_CHARS", 200_000) as usize;
 
         let request_id = std::env::var("ZEROCLAW_FORCE_REQUEST_ID")
@@ -244,71 +322,410 @@ impl ProjectQueryTool {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
 
-        tracing::info!(
-            target: "zeroclaw.tools.project_knowledge",
-            request_id = %request_id,
-            namespace = %namespace,
-            top_k = top_k,
-            max_agree = max_agree,
-            query_chars = query.len(),
-            "ingestion POST /v1/query"
-        );
+        #[cfg(feature = "graph-grpc")]
+        {
+            let grpc_base = config
+                .memory
+                .project
+                .ingestion_grpc_url
+                .trim_end_matches('/');
+            tracing::info!(
+                target: "zeroclaw.tools.project_knowledge",
+                request_id = %request_id,
+                namespace = %namespace,
+                top_k = top_k,
+                max_agree = max_agree,
+                query_chars = query.len(),
+                endpoint = %grpc_base,
+                "ingestion GraphRagQuery gRPC"
+            );
 
-        let body = json!({
-            "query": query,
-            "namespace": namespace,
-            "top_k": top_k,
-            "max_agree_iterations": max_agree,
-            "include_analysis": include_analysis,
-        });
+            #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+            let top_k_i = top_k.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+            #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+            let max_agree_i = max_agree.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
 
-        let client = reqwest::Client::new();
-        let url = format!("{base}/v1/query");
-        let response = client
-            .post(&url)
-            .header("X-API-Key", api_key)
-            .header("X-Request-ID", &request_id)
-            .json(&body)
-            .send()
-            .await;
-
-        match response {
-            Ok(resp) if resp.status().is_success() => {
-                let result: serde_json::Value = resp.json().await?;
-                let pretty = serde_json::to_string_pretty(&result)?;
-                Ok(ToolResult {
-                    success: true,
-                    output: maybe_truncate_output(pretty, max_out),
-                    error: None,
-                })
+            match crate::ingest::IngestionClient::connect_with_config(
+                crate::ingest::IngestionConfig {
+                    endpoint: grpc_base.to_string(),
+                    http_base_url: base.to_string(),
+                    api_key: Some(api_key.clone()),
+                    ..Default::default()
+                },
+            )
+            .await
+            {
+                Ok(mut client) => {
+                    match client
+                        .graph_rag_query(
+                            query,
+                            namespace,
+                            top_k_i,
+                            max_agree_i,
+                            include_analysis,
+                            include_pipeline_debug,
+                        )
+                        .await
+                    {
+                        Ok(result) => {
+                            let pretty = serde_json::to_string_pretty(&result)?;
+                            Ok(ToolResult {
+                                success: true,
+                                output: maybe_truncate_output(pretty, max_out),
+                                error: None,
+                            })
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                target: "zeroclaw.tools.project_knowledge",
+                                request_id = %request_id,
+                                error = %e,
+                                "ingestion GraphRagQuery gRPC failed; falling back to HTTP POST /v1/query"
+                            );
+                            match Self::ingestion_graph_rag_http_post(
+                                base,
+                                &api_key,
+                                &request_id,
+                                query,
+                                namespace,
+                                top_k,
+                                max_agree,
+                                include_analysis,
+                                include_pipeline_debug,
+                            )
+                            .await
+                            {
+                                Ok(result) => {
+                                    let pretty = serde_json::to_string_pretty(&result)?;
+                                    Ok(ToolResult {
+                                        success: true,
+                                        output: maybe_truncate_output(pretty, max_out),
+                                        error: None,
+                                    })
+                                }
+                                Err(e2) => Ok(ToolResult {
+                                    success: false,
+                                    output: String::new(),
+                                    error: Some(format!(
+                                        "Ingestion GraphRagQuery gRPC failed ({e}); HTTP fallback failed ({e2})"
+                                    )),
+                                }),
+                            }
+                        }
+                    }
+                }
+                Err(connect_err) => {
+                    tracing::warn!(
+                        target: "zeroclaw.tools.project_knowledge",
+                        request_id = %request_id,
+                        error = %connect_err,
+                        "ingestion gRPC connect failed; falling back to HTTP POST /v1/query"
+                    );
+                    match Self::ingestion_graph_rag_http_post(
+                        base,
+                        &api_key,
+                        &request_id,
+                        query,
+                        namespace,
+                        top_k,
+                        max_agree,
+                        include_analysis,
+                        include_pipeline_debug,
+                    )
+                    .await
+                    {
+                        Ok(result) => {
+                            let pretty = serde_json::to_string_pretty(&result)?;
+                            Ok(ToolResult {
+                                success: true,
+                                output: maybe_truncate_output(pretty, max_out),
+                                error: None,
+                            })
+                        }
+                        Err(e2) => Ok(ToolResult {
+                            success: false,
+                            output: String::new(),
+                            error: Some(format!(
+                                "Ingestion gRPC connect failed ({connect_err}); HTTP fallback failed ({e2})"
+                            )),
+                        }),
+                    }
+                }
             }
-            Ok(resp) => {
-                let status = resp.status();
-                let text = resp.text().await.unwrap_or_default();
-                tracing::warn!(
-                    target: "zeroclaw.tools.project_knowledge",
-                    request_id = %request_id,
-                    status = %status,
-                    "ingestion /v1/query error response"
-                );
-                Ok(ToolResult {
+        }
+
+        #[cfg(not(feature = "graph-grpc"))]
+        {
+            tracing::info!(
+                target: "zeroclaw.tools.project_knowledge",
+                request_id = %request_id,
+                namespace = %namespace,
+                top_k = top_k,
+                max_agree = max_agree,
+                query_chars = query.len(),
+                "ingestion POST /v1/query"
+            );
+
+            let body = json!({
+                "query": query,
+                "namespace": namespace,
+                "top_k": top_k,
+                "max_agree_iterations": max_agree,
+                "include_analysis": include_analysis,
+                "include_pipeline_debug": include_pipeline_debug,
+            });
+
+            let client = reqwest::Client::new();
+            let url = format!("{base}/v1/query");
+            let response = client
+                .post(&url)
+                .header("X-API-Key", api_key)
+                .header("X-Request-ID", &request_id)
+                .json(&body)
+                .send()
+                .await;
+
+            match response {
+                Ok(resp) if resp.status().is_success() => {
+                    let result: serde_json::Value = resp.json().await?;
+                    let pretty = serde_json::to_string_pretty(&result)?;
+                    Ok(ToolResult {
+                        success: true,
+                        output: maybe_truncate_output(pretty, max_out),
+                        error: None,
+                    })
+                }
+                Ok(resp) => {
+                    let status = resp.status();
+                    let text = resp.text().await.unwrap_or_default();
+                    tracing::warn!(
+                        target: "zeroclaw.tools.project_knowledge",
+                        request_id = %request_id,
+                        status = %status,
+                        "ingestion /v1/query error response"
+                    );
+                    Ok(ToolResult {
+                        success: false,
+                        output: String::new(),
+                        error: Some(format!("Ingestion /v1/query returned {status}: {text}")),
+                    })
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        target: "zeroclaw.tools.project_knowledge",
+                        request_id = %request_id,
+                        error = %e,
+                        "ingestion /v1/query request failed"
+                    );
+                    Ok(ToolResult {
+                        success: false,
+                        output: String::new(),
+                        error: Some(format!("Ingestion /v1/query request failed: {e}")),
+                    })
+                }
+            }
+        }
+    }
+
+    async fn handle_query_ingestion_chunks(
+        &self,
+        args: &serde_json::Value,
+    ) -> anyhow::Result<ToolResult> {
+        let config = &*self.config;
+        let base = config
+            .memory
+            .project
+            .ingestion_http_url
+            .trim_end_matches('/');
+        let api_key = std::env::var("INGEST_API_KEY").unwrap_or_default();
+        if api_key.is_empty() {
+            return Ok(ToolResult {
+                success: false,
+                output: String::new(),
+                error: Some(
+                    "INGEST_API_KEY is not set (required for X-API-Key on Ingestion Service)"
+                        .into(),
+                ),
+            });
+        }
+
+        let namespace = args
+            .get("namespace")
+            .and_then(|v| v.as_str())
+            .unwrap_or("default");
+
+        let mut chunk_ids: Vec<String> = args
+            .get("chunk_ids")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(std::string::ToString::to_string))
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if chunk_ids.is_empty() {
+            return Ok(ToolResult {
+                success: false,
+                output: String::new(),
+                error: Some(
+                    "'chunk_ids' is required for query_ingestion_chunks (non-empty array of strings)"
+                        .into(),
+                ),
+            });
+        }
+
+        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+        let max_ids = env_u64("ZEROCLAW_PROJECT_QUERY_MAX_CHUNK_IDS", 40) as usize;
+        if chunk_ids.len() > max_ids {
+            chunk_ids.truncate(max_ids);
+        }
+
+        let max_out = env_u64("ZEROCLAW_PROJECT_QUERY_MAX_OUTPUT_CHARS", 200_000) as usize;
+
+        let request_id = std::env::var("ZEROCLAW_FORCE_REQUEST_ID")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+
+        #[cfg(feature = "graph-grpc")]
+        {
+            let grpc_base = config
+                .memory
+                .project
+                .ingestion_grpc_url
+                .trim_end_matches('/');
+            tracing::info!(
+                target: "zeroclaw.tools.project_knowledge",
+                request_id = %request_id,
+                namespace = %namespace,
+                chunk_count = chunk_ids.len(),
+                endpoint = %grpc_base,
+                "ingestion GetChunks gRPC"
+            );
+
+            match crate::ingest::IngestionClient::connect_with_config(
+                crate::ingest::IngestionConfig {
+                    endpoint: grpc_base.to_string(),
+                    http_base_url: base.to_string(),
+                    api_key: Some(api_key.clone()),
+                    ..Default::default()
+                },
+            )
+            .await
+            {
+                Ok(mut client) => match client.get_chunks_json(&chunk_ids, namespace).await {
+                    Ok(result) => {
+                        let pretty = serde_json::to_string_pretty(&result)?;
+                        Ok(ToolResult {
+                            success: true,
+                            output: maybe_truncate_output(pretty, max_out),
+                            error: None,
+                        })
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            target: "zeroclaw.tools.project_knowledge",
+                            request_id = %request_id,
+                            error = %e,
+                            "ingestion GetChunks gRPC failed; falling back to HTTP POST /v1/chunks"
+                        );
+                        match Self::ingestion_chunks_http_post(
+                            base,
+                            &api_key,
+                            &request_id,
+                            &chunk_ids,
+                            namespace,
+                        )
+                        .await
+                        {
+                            Ok(result) => {
+                                let pretty = serde_json::to_string_pretty(&result)?;
+                                Ok(ToolResult {
+                                    success: true,
+                                    output: maybe_truncate_output(pretty, max_out),
+                                    error: None,
+                                })
+                            }
+                            Err(e2) => Ok(ToolResult {
+                                success: false,
+                                output: String::new(),
+                                error: Some(format!(
+                                    "Ingestion GetChunks gRPC failed ({e}); HTTP fallback failed ({e2})"
+                                )),
+                            }),
+                        }
+                    }
+                },
+                Err(connect_err) => {
+                    tracing::warn!(
+                        target: "zeroclaw.tools.project_knowledge",
+                        request_id = %request_id,
+                        error = %connect_err,
+                        "ingestion gRPC connect failed; falling back to HTTP POST /v1/chunks"
+                    );
+                    match Self::ingestion_chunks_http_post(
+                        base,
+                        &api_key,
+                        &request_id,
+                        &chunk_ids,
+                        namespace,
+                    )
+                    .await
+                    {
+                        Ok(result) => {
+                            let pretty = serde_json::to_string_pretty(&result)?;
+                            Ok(ToolResult {
+                                success: true,
+                                output: maybe_truncate_output(pretty, max_out),
+                                error: None,
+                            })
+                        }
+                        Err(e2) => Ok(ToolResult {
+                            success: false,
+                            output: String::new(),
+                            error: Some(format!(
+                                "Ingestion gRPC connect failed ({connect_err}); HTTP fallback failed ({e2})"
+                            )),
+                        }),
+                    }
+                }
+            }
+        }
+
+        #[cfg(not(feature = "graph-grpc"))]
+        {
+            tracing::info!(
+                target: "zeroclaw.tools.project_knowledge",
+                request_id = %request_id,
+                namespace = %namespace,
+                chunk_count = chunk_ids.len(),
+                "ingestion POST /v1/chunks"
+            );
+
+            match Self::ingestion_chunks_http_post(
+                base,
+                &api_key,
+                &request_id,
+                &chunk_ids,
+                namespace,
+            )
+            .await
+            {
+                Ok(result) => {
+                    let pretty = serde_json::to_string_pretty(&result)?;
+                    Ok(ToolResult {
+                        success: true,
+                        output: maybe_truncate_output(pretty, max_out),
+                        error: None,
+                    })
+                }
+                Err(e) => Ok(ToolResult {
                     success: false,
                     output: String::new(),
-                    error: Some(format!("Ingestion /v1/query returned {status}: {text}")),
-                })
-            }
-            Err(e) => {
-                tracing::warn!(
-                    target: "zeroclaw.tools.project_knowledge",
-                    request_id = %request_id,
-                    error = %e,
-                    "ingestion /v1/query request failed"
-                );
-                Ok(ToolResult {
-                    success: false,
-                    output: String::new(),
-                    error: Some(format!("Ingestion /v1/query request failed: {e}")),
-                })
+                    error: Some(format!("Ingestion /v1/chunks request failed: {e}")),
+                }),
             }
         }
     }

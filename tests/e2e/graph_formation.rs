@@ -189,7 +189,11 @@ async fn test_relationship_extraction() -> Result<()> {
 
     println!("\nRelationship Extraction Test:");
     println!("  Entities: {}", entities.len());
-    println!("  Relationships created: {}/{}", created, relationships.len());
+    println!(
+        "  Relationships created: {}/{}",
+        created,
+        relationships.len()
+    );
 
     // Query the graph to verify structure
     let result = client
@@ -317,7 +321,10 @@ async fn test_dot_export() -> Result<()> {
 
     // Add edges
     for (source, rel_type, target) in &relationships {
-        dot.push_str(&format!("  {} -> {} [label=\"{}\"];\n", source, target, rel_type));
+        dot.push_str(&format!(
+            "  {} -> {} [label=\"{}\"];\n",
+            source, target, rel_type
+        ));
     }
 
     dot.push_str("}\n");

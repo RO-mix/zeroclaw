@@ -1,14 +1,29 @@
+# Security & build context size — keep Docker builds fast and avoid leaking secrets.
+# Component tests in `tests/component/dockerignore_test.rs` assert these patterns exist.
+
 .git
+.githooks
 .github
 .gitignore
-target/
+
+target
+docs/
+examples/
+tests/
+
+*.md
+*.png
+*.db
+*.db-journal
+
+.DS_Store
+deny.toml
+LICENSE
+.env
+.env.local
+.tmp_*
+
 *.log
 node_modules/
-.DS_Store
-.env.local
 .vscode
 .idea
-README.md
-docs/
-tests/
-examples/

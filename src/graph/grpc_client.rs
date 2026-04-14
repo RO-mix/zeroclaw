@@ -74,9 +74,10 @@ impl GrpcGrafeoClient {
         //
         // When proto files are available, generate the client with tonic-build.
 
+        let params_json = super::grafeo_params::encode_cypher_params(params.as_ref());
         let request = GwpCypherRequest {
             query: query.to_string(),
-            params: params.unwrap_or(serde_json::json!({})),
+            params: params_json,
             database: self.config.namespace.clone(),
         };
 

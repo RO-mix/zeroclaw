@@ -103,7 +103,12 @@ fn strip_media_markers(text: &str) -> String {
 ///
 /// Searches for semantically similar Core memories; if found above threshold,
 /// removes them so the new (updated) fact takes precedence.
-async fn supersede_conflicts(memory: &dyn Memory, new_key: &str, new_content: &str, threshold: f64) {
+async fn supersede_conflicts(
+    memory: &dyn Memory,
+    new_key: &str,
+    new_content: &str,
+    threshold: f64,
+) {
     let candidates = match memory.recall(new_content, 10, None, None, None).await {
         Ok(c) => c,
         Err(e) => {
@@ -183,7 +188,12 @@ pub async fn consolidate_turn(
             None,
         )
         .await?;
-    log_memory_op("consolidation_history", &history_key, true, t_phase1.elapsed().as_millis() as u64);
+    log_memory_op(
+        "consolidation_history",
+        &history_key,
+        true,
+        t_phase1.elapsed().as_millis() as u64,
+    );
 
     // Phase 2: Write memory update to Core category (if present).
     if let Some(ref update) = result.memory_update {
@@ -204,7 +214,12 @@ pub async fn consolidate_turn(
                     Some(imp),
                 )
                 .await?;
-            log_memory_op("consolidation_core", &mem_key, true, t_p2.elapsed().as_millis() as u64);
+            log_memory_op(
+                "consolidation_core",
+                &mem_key,
+                true,
+                t_p2.elapsed().as_millis() as u64,
+            );
         }
     }
 
@@ -221,14 +236,7 @@ pub async fn consolidate_turn(
         supersede_conflicts(memory, &fact_key, fact, 0.70).await;
 
         memory
-            .store_with_metadata(
-                &fact_key,
-                fact,
-                MemoryCategory::Core,
-                None,
-                None,
-                Some(imp),
-            )
+            .store_with_metadata(&fact_key, fact, MemoryCategory::Core, None, None, Some(imp))
             .await?;
     }
 
@@ -239,14 +247,27 @@ pub async fn consolidate_turn(
         let graph_key = format!("graph_{}", uuid::Uuid::new_v4());
         let graph_json = build_graph_extraction_json(&result.entities);
         match memory
-            .store(&graph_key, &graph_json, MemoryCategory::Custom("graph".into()), None)
+            .store(
+                &graph_key,
+                &graph_json,
+                MemoryCategory::Custom("graph".into()),
+                None,
+            )
             .await
         {
             Ok(()) => {
-                log_graph_op("entity_extraction", result.entities.len(), t_p4.elapsed().as_millis() as u64);
+                log_graph_op(
+                    "entity_extraction",
+                    result.entities.len(),
+                    t_p4.elapsed().as_millis() as u64,
+                );
             }
             Err(e) => {
-                log_error("graph_ingestion", &format!("{e}"), Some("consolidation phase 4"));
+                log_error(
+                    "graph_ingestion",
+                    &format!("{e}"),
+                    Some("consolidation phase 4"),
+                );
             }
         }
         tracing::info!(
@@ -270,7 +291,13 @@ fn fact_content_key(fact: &str) -> String {
     let normalized: String = fact
         .to_lowercase()
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == ' ' { c } else { ' ' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect();
     let words: Vec<&str> = normalized.split_whitespace().take(6).collect();
     let slug = words.join("_");

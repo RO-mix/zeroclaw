@@ -419,6 +419,54 @@ class IngestionServicer(ingestion_pb2_grpc.IngestionServiceServicer):
         )
 
     # =========================================================================
+    # Graph-RAG (Path B; same as POST /v1/query, /v1/chunks)
+    # =========================================================================
+
+    def GraphRagQuery(self, request, context):
+        import asyncio
+        import json
+
+        from core.graph_rag_pipeline import QueryRequest, execute_graph_rag_query
+
+        top_k = request.top_k if request.top_k > 0 else 10
+        max_agree = request.max_agree_iterations if request.max_agree_iterations > 0 else 2
+        req = QueryRequest(
+            query=request.query,
+            namespace=request.namespace or "default",
+            top_k=top_k,
+            max_agree_iterations=max_agree,
+            include_analysis=request.include_analysis,
+            include_pipeline_debug=request.include_pipeline_debug,
+        )
+        try:
+            result = asyncio.run(execute_graph_rag_query(req))
+        except Exception as e:
+            _LOG.exception("GraphRagQuery failed")
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details(str(e))
+            return ingestion_pb2.GraphRagQueryResponse()
+        return ingestion_pb2.GraphRagQueryResponse(json_response=json.dumps(result))
+
+    def GetChunks(self, request, context):
+        import asyncio
+        import json
+
+        from core.graph_rag_pipeline import ChunksRequest, execute_get_chunks
+
+        req = ChunksRequest(
+            chunk_ids=list(request.chunk_ids),
+            namespace=request.namespace or "default",
+        )
+        try:
+            result = asyncio.run(execute_get_chunks(req))
+        except Exception as e:
+            _LOG.exception("GetChunks failed")
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details(str(e))
+            return ingestion_pb2.GetChunksResponse()
+        return ingestion_pb2.GetChunksResponse(json_response=json.dumps(result))
+
+    # =========================================================================
     # Health
     # =========================================================================
     
@@ -473,9 +521,22 @@ class IngestionServicer(ingestion_pb2_grpc.IngestionServiceServicer):
         )
 
 
+class QueryDecompositionServicer(ingestion_pb2_grpc.QueryDecompositionServicer):
+    """Rust-parity JSON via ``core.decompose_bridge`` (optional delegate to Rust sidecar)."""
+
+    def Decompose(self, request, context):
+        import json
+
+        from core.decompose_bridge import decompose_http_dict
+
+        body = decompose_http_dict(request.query)
+        return ingestion_pb2.DecomposeResponse(json_response=json.dumps(body))
+
+
 def serve_ingestion_grpc(port: int = 50052):
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
     ingestion_pb2_grpc.add_IngestionServiceServicer_to_server(IngestionServicer(), server)
+    ingestion_pb2_grpc.add_QueryDecompositionServicer_to_server(QueryDecompositionServicer(), server)
     server.add_insecure_port(f'[::]:{port}')
     server.start()
     _LOG.info(f"Ingestion gRPC server started on port {port}")

@@ -7,6 +7,9 @@ mod email_attachments;
 #[cfg(feature = "graph-e2e")]
 mod graph_e2e;
 mod hooks;
+mod ingest_graph_isolation_e2e;
+mod ingestion_contract_smoke;
+mod ingestion_http_contract;
 mod memory_comparison;
 mod memory_loop_continuity;
 mod memory_restart;

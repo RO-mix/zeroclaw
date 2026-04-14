@@ -281,9 +281,7 @@ impl PrometheusObserver {
         registry.register(Box::new(hand_runs.clone())).ok();
         registry.register(Box::new(hand_duration.clone())).ok();
         registry.register(Box::new(hand_findings.clone())).ok();
-        registry
-            .register(Box::new(graph_rag_queries.clone()))
-            .ok();
+        registry.register(Box::new(graph_rag_queries.clone())).ok();
         registry
             .register(Box::new(graph_rag_seed_entities.clone()))
             .ok();

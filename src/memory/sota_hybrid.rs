@@ -142,7 +142,12 @@ impl Memory for MultiplexMemory {
         }
 
         let result = self.primary.store(key, content, category, session_id).await;
-        log_memory_op("store", key, result.is_ok(), t0.elapsed().as_millis() as u64);
+        log_memory_op(
+            "store",
+            key,
+            result.is_ok(),
+            t0.elapsed().as_millis() as u64,
+        );
         result
     }
 
@@ -172,7 +177,9 @@ impl Memory for MultiplexMemory {
 
         let graph_future = async {
             if let Some(graph) = &self.graph {
-                graph.recall(query, limit / 2, session_id, since, until).await
+                graph
+                    .recall(query, limit / 2, session_id, since, until)
+                    .await
             } else {
                 Ok(Vec::new())
             }
@@ -180,14 +187,20 @@ impl Memory for MultiplexMemory {
 
         let cognitive_future = async {
             if let Some(cognitive) = &self.cognitive {
-                cognitive.recall(query, limit, session_id, since, until).await
+                cognitive
+                    .recall(query, limit, session_id, since, until)
+                    .await
             } else {
                 Ok(Vec::new())
             }
         };
 
-        let (primary_result, vector_result, graph_result, cognitive_result) =
-            tokio::join!(primary_future, vector_future, graph_future, cognitive_future);
+        let (primary_result, vector_result, graph_result, cognitive_result) = tokio::join!(
+            primary_future,
+            vector_future,
+            graph_future,
+            cognitive_future
+        );
 
         // Primary (SQLite) is required
         let mut results = primary_result?;
@@ -437,10 +450,16 @@ impl Memory for MultiplexMemory {
             });
         }
 
-        let result = self.primary
+        let result = self
+            .primary
             .store_with_metadata(key, content, category, session_id, namespace, importance)
             .await;
-        log_memory_op("store_meta", key, result.is_ok(), t0.elapsed().as_millis() as u64);
+        log_memory_op(
+            "store_meta",
+            key,
+            result.is_ok(),
+            t0.elapsed().as_millis() as u64,
+        );
         result
     }
 }
@@ -489,7 +508,9 @@ impl MultiplexMemory {
 
         let qdrant_future = async {
             if let Some(vector) = &self.vector {
-                vector.recall(query, limit / 2, session_id, None, None).await
+                vector
+                    .recall(query, limit / 2, session_id, None, None)
+                    .await
             } else {
                 Ok(Vec::new())
             }
@@ -505,7 +526,9 @@ impl MultiplexMemory {
 
         let honcho_future = async {
             if let Some(cognitive) = &self.cognitive {
-                cognitive.recall(query, limit / 2, session_id, None, None).await
+                cognitive
+                    .recall(query, limit / 2, session_id, None, None)
+                    .await
             } else {
                 Ok(Vec::new())
             }
@@ -528,7 +551,8 @@ impl MultiplexMemory {
                     let node = &sr.node;
                     let mut props = HashMap::new();
                     for tag in &node.tags {
-                        props.entry("tags".to_string())
+                        props
+                            .entry("tags".to_string())
                             .and_modify(|v: &mut serde_json::Value| {
                                 if let Some(arr) = v.as_array_mut() {
                                     arr.push(serde_json::Value::String(tag.clone()));
@@ -569,14 +593,13 @@ impl MultiplexMemory {
             .await?
         };
 
-        let (sqlite_result, qdrant_result, grafeo_result, honcho_result, kg_result) =
-            tokio::join!(
-                sqlite_future,
-                qdrant_future,
-                grafeo_future,
-                honcho_future,
-                kg_future
-            );
+        let (sqlite_result, qdrant_result, grafeo_result, honcho_result, kg_result) = tokio::join!(
+            sqlite_future,
+            qdrant_future,
+            grafeo_future,
+            honcho_future,
+            kg_future
+        );
 
         match sqlite_result {
             Ok(entries) => {
@@ -712,7 +735,12 @@ pub fn build_sota_hybrid_with_kg(
                 url,
                 qdrant_cfg.collection
             );
-            QdrantMemory::new_lazy(url, &qdrant_cfg.collection, qdrant_cfg.api_key.clone(), embedder)
+            QdrantMemory::new_lazy(
+                url,
+                &qdrant_cfg.collection,
+                qdrant_cfg.api_key.clone(),
+                embedder,
+            )
         });
 
     let grafeo = if grafeo_cfg.enabled {
@@ -769,4 +797,42 @@ pub fn build_sota_hybrid_with_kg(
     tracing::info!("sota_hybrid: Memory layers: {}", layers.join(" + "));
 
     Ok(Box::new(mux))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::sqlite::SqliteMemory;
+    use crate::memory::traits::MemoryCategory;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn test_multiplex_memory_new() {
+        let dir = tempdir().unwrap();
+        let sqlite = SqliteMemory::new(dir.path()).unwrap();
+
+        let mux = MultiplexMemory::new(sqlite, None, None, None);
+
+        assert_eq!(mux.name(), "sota_hybrid");
+        assert!(mux.vector.is_none());
+        assert!(mux.graph.is_none());
+        assert!(mux.cognitive.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_multiplex_memory_store_basic() {
+        let dir = tempdir().unwrap();
+        let sqlite = SqliteMemory::new(dir.path()).unwrap();
+
+        let mux = MultiplexMemory::new(sqlite, None, None, None);
+
+        let res = mux
+            .store("key1", "content1", MemoryCategory::Conversation, None)
+            .await;
+        assert!(res.is_ok());
+
+        let recall = mux.recall("content1", 1, None, None, None).await.unwrap();
+        assert!(!recall.is_empty());
+        assert_eq!(recall[0].key, "key1");
+    }
 }

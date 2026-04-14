@@ -36,6 +36,7 @@
 pub mod client;
 pub mod config_traits;
 pub mod error;
+pub mod grafeo_params;
 pub mod grpc_client;
 pub mod health;
 pub mod maintenance;

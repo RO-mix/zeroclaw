@@ -19,26 +19,86 @@ use tempfile::TempDir;
 
 fn benchmark_corpus() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("rust_basics", "Rust is a systems programming language focused on safety, speed, and concurrency. It achieves memory safety without garbage collection."),
-        ("memory_arch", "The SOTA hybrid memory architecture combines SQLite for persistence, Qdrant for vector search, and Grafeo for knowledge graphs."),
-        ("retrieval_pipeline", "The RetrievalPipeline orchestrates multi-stage retrieval: cache lookup, full-text search, vector similarity, cognitive recall, and graph traversal."),
-        ("librarian_rrf", "The Librarian module implements Reciprocal Rank Fusion (RRF) to merge results from multiple retrieval backends with configurable k parameter."),
-        ("graceful_degradation", "Graceful degradation ensures the system continues operating when external services fail. SQLite provides the fallback layer."),
-        ("planner_tree", "The AND-OR tree planner decomposes complex goals into executable subtasks. AND nodes require all children to succeed; OR nodes need any child."),
-        ("agent_loop", "The agent loop processes user messages, loads context from memory, generates responses via LLM, and executes tool calls."),
-        ("tool_dispatch", "Tool dispatch routes tool calls to appropriate handlers. Tools include shell execution, file operations, memory access, and browser automation."),
-        ("channel_integration", "Channels provide messaging interfaces: Telegram, Discord, Slack, and CLI. Each channel adapts messages to the agent's internal format."),
-        ("provider_abstraction", "Providers abstract LLM backends: OpenAI, Anthropic, Ollama, and others. The resilient wrapper handles retries and fallbacks."),
-        ("config_schema", "Configuration uses YAML with environment variable interpolation. Schemas define memory, provider, channel, and tool settings."),
-        ("security_policy", "Security policies control tool permissions, file access, and network operations. Pairing codes authenticate channel connections."),
-        ("observation_system", "The observation system emits events for monitoring: agent starts, LLM requests, tool calls, and turn completions."),
-        ("graph_entities", "Graph entities represent concepts, people, places, and things. Relationships connect entities with typed edges."),
-        ("vector_embeddings", "Vector embeddings encode semantic meaning. Similar concepts have nearby vectors in high-dimensional space."),
-        ("session_management", "Sessions track conversation state. Each session has a unique ID and maintains context across turns."),
-        ("memory_categories", "Memory categories organize entries: Core (persistent), Daily (time-bounded), and Conversation (session-scoped)."),
-        ("checkpoint_restore", "Checkpoints save planner tree state for later restoration. This enables resuming complex tasks across sessions."),
-        ("schema_validation", "Schema validation ensures configuration correctness. Invalid configs fail fast with descriptive error messages."),
-        ("test_infrastructure", "Test infrastructure includes unit tests, integration tests, and E2E tests with real services."),
+        (
+            "rust_basics",
+            "Rust is a systems programming language focused on safety, speed, and concurrency. It achieves memory safety without garbage collection.",
+        ),
+        (
+            "memory_arch",
+            "The SOTA hybrid memory architecture combines SQLite for persistence, Qdrant for vector search, and Grafeo for knowledge graphs.",
+        ),
+        (
+            "retrieval_pipeline",
+            "The RetrievalPipeline orchestrates multi-stage retrieval: cache lookup, full-text search, vector similarity, cognitive recall, and graph traversal.",
+        ),
+        (
+            "librarian_rrf",
+            "The Librarian module implements Reciprocal Rank Fusion (RRF) to merge results from multiple retrieval backends with configurable k parameter.",
+        ),
+        (
+            "graceful_degradation",
+            "Graceful degradation ensures the system continues operating when external services fail. SQLite provides the fallback layer.",
+        ),
+        (
+            "planner_tree",
+            "The AND-OR tree planner decomposes complex goals into executable subtasks. AND nodes require all children to succeed; OR nodes need any child.",
+        ),
+        (
+            "agent_loop",
+            "The agent loop processes user messages, loads context from memory, generates responses via LLM, and executes tool calls.",
+        ),
+        (
+            "tool_dispatch",
+            "Tool dispatch routes tool calls to appropriate handlers. Tools include shell execution, file operations, memory access, and browser automation.",
+        ),
+        (
+            "channel_integration",
+            "Channels provide messaging interfaces: Telegram, Discord, Slack, and CLI. Each channel adapts messages to the agent's internal format.",
+        ),
+        (
+            "provider_abstraction",
+            "Providers abstract LLM backends: OpenAI, Anthropic, Ollama, and others. The resilient wrapper handles retries and fallbacks.",
+        ),
+        (
+            "config_schema",
+            "Configuration uses YAML with environment variable interpolation. Schemas define memory, provider, channel, and tool settings.",
+        ),
+        (
+            "security_policy",
+            "Security policies control tool permissions, file access, and network operations. Pairing codes authenticate channel connections.",
+        ),
+        (
+            "observation_system",
+            "The observation system emits events for monitoring: agent starts, LLM requests, tool calls, and turn completions.",
+        ),
+        (
+            "graph_entities",
+            "Graph entities represent concepts, people, places, and things. Relationships connect entities with typed edges.",
+        ),
+        (
+            "vector_embeddings",
+            "Vector embeddings encode semantic meaning. Similar concepts have nearby vectors in high-dimensional space.",
+        ),
+        (
+            "session_management",
+            "Sessions track conversation state. Each session has a unique ID and maintains context across turns.",
+        ),
+        (
+            "memory_categories",
+            "Memory categories organize entries: Core (persistent), Daily (time-bounded), and Conversation (session-scoped).",
+        ),
+        (
+            "checkpoint_restore",
+            "Checkpoints save planner tree state for later restoration. This enables resuming complex tasks across sessions.",
+        ),
+        (
+            "schema_validation",
+            "Schema validation ensures configuration correctness. Invalid configs fail fast with descriptive error messages.",
+        ),
+        (
+            "test_infrastructure",
+            "Test infrastructure includes unit tests, integration tests, and E2E tests with real services.",
+        ),
     ]
 }
 

@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "description": "Golden expectations for deterministic query decomposition (parity with services/ingestion_service/tests/test_query_decomposer.py).",
+  "cases": [
+    {
+      "id": "keywords_backticks",
+      "query": "How does `MultiplexMemory` connect to `Grafeo` and SQLite?",
+      "expect": {
+        "tier": "PASSTHROUGH",
+        "intent": "EXPLORATORY",
+        "sub_question_texts": [
+          "How does `MultiplexMemory` connect to `Grafeo` and SQLite?"
+        ],
+        "keywords_contain": ["MultiplexMemory", "Grafeo", "SQLite"]
+      }
+    },
+    {
+      "id": "comparison_vs",
+      "query": "Compare MultiplexMemory vs NoneMemory",
+      "expect": {
+        "tier": "DETERMINISTIC",
+        "intent": "COMPARISON",
+        "sub_question_texts": [
+          "What is MultiplexMemory?",
+          "What is NoneMemory?",
+          "Compare MultiplexMemory vs NoneMemory"
+        ]
+      }
+    },
+    {
+      "id": "multi_hop",
+      "query": "How does User connect to Case?",
+      "expect": {
+        "tier": "DETERMINISTIC",
+        "intent": "EXPLORATORY",
+        "sub_question_texts": [
+          "What is User?",
+          "What is Case?",
+          "How does User connect to Case?"
+        ]
+      }
+    },
+    {
+      "id": "conditional",
+      "query": "What happens if the witness is lying?",
+      "expect": {
+        "tier": "DETERMINISTIC",
+        "intent": "EXPLORATORY",
+        "sub_question_texts": [
+          "What is the witness is lying?",
+          "What happens if the witness is lying?"
+        ],
+        "sub_question_0_contains": "witness is lying"
+      }
+    },
+    {
+      "id": "passthrough",
+      "query": "What is the capital of France?",
+      "expect": {
+        "tier": "PASSTHROUGH",
+        "intent": "FACTUAL",
+        "sub_question_texts": ["What is the capital of France?"]
+      }
+    }
+  ]
+}

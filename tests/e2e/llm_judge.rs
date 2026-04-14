@@ -68,7 +68,7 @@ pub fn score_by_keywords(
 ) -> RelevanceScores {
     let recall_lower = recall_output.to_lowercase();
     let query_lower = query.to_lowercase();
-    
+
     // Relevance: How many expected keywords are present
     let keyword_matches = expected_keywords
         .iter()
@@ -79,11 +79,11 @@ pub fn score_by_keywords(
     } else {
         keyword_matches as f64 / expected_keywords.len() as f64
     };
-    
+
     // Completeness: Length-based heuristic (more content = more complete, up to a point)
     let content_length = recall_output.len();
     let completeness = (content_length as f64 / 500.0).min(1.0);
-    
+
     // Precision: Query terms present in recall
     let query_terms: Vec<&str> = query_lower.split_whitespace().collect();
     let query_matches = query_terms
@@ -95,10 +95,10 @@ pub fn score_by_keywords(
     } else {
         (query_matches as f64 / query_terms.len() as f64).min(1.0)
     };
-    
+
     // Hallucination check: Simple heuristic - if recall is empty, no hallucination
     let hallucination_free = !recall_output.is_empty() || expected_keywords.is_empty();
-    
+
     let mut scores = RelevanceScores {
         relevance,
         completeness,
@@ -157,7 +157,7 @@ pub async fn score_by_llm(
         .replace("{query}", query)
         .replace("{expected}", expected)
         .replace("{recall}", recall);
-    
+
     let body = serde_json::json!({
         "model": model,
         "messages": [
@@ -166,7 +166,7 @@ pub async fn score_by_llm(
         "temperature": 0.1,
         "max_tokens": 500
     });
-    
+
     let resp = client
         .post(api_url)
         .header("Authorization", format!("Bearer {}", api_key))
@@ -174,23 +174,23 @@ pub async fn score_by_llm(
         .json(&body)
         .send()
         .await?;
-    
+
     if !resp.status().is_success() {
         anyhow::bail!("LLM API error: {}", resp.status());
     }
-    
+
     let json: serde_json::Value = resp.json().await?;
     let content = json["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("");
-    
+
     // Parse JSON from response
     let start = content.find('{').unwrap_or(0);
     let end = content.rfind('}').map(|i| i + 1).unwrap_or(content.len());
     let json_str = &content[start..end];
-    
+
     let parsed: serde_json::Value = serde_json::from_str(json_str)?;
-    
+
     let mut scores = RelevanceScores {
         relevance: parsed["relevance"].as_f64().unwrap_or(0.0),
         completeness: parsed["completeness"].as_f64().unwrap_or(0.0),
@@ -199,7 +199,7 @@ pub async fn score_by_llm(
         overall: 0.0,
     };
     scores.calculate_overall();
-    
+
     Ok(scores)
 }
 
@@ -248,17 +248,24 @@ pub fn standard_test_cases() -> Vec<RelevanceTestCase> {
 #[test]
 fn test_keyword_scoring_perfect_match() {
     let recall = "Your favorite color is blue, as you mentioned.";
-    let keywords = vec!["blue".to_string(), "favorite".to_string(), "color".to_string()];
+    let keywords = vec![
+        "blue".to_string(),
+        "favorite".to_string(),
+        "color".to_string(),
+    ];
     let query = "What is my favorite color?";
-    
+
     let scores = score_by_keywords(recall, &keywords, query);
-    
+
     println!("\n=== Keyword Scoring Test (Perfect Match) ===");
     println!("Recall: {}", recall);
     println!("Keywords: {:?}", keywords);
     println!("Scores: {:?}", scores);
-    
-    assert!(scores.relevance >= 0.9, "Expected high relevance for perfect match");
+
+    assert!(
+        scores.relevance >= 0.9,
+        "Expected high relevance for perfect match"
+    );
     // Overall depends on completeness (length-based) which is low for short text
     assert!(scores.overall >= 0.3, "Expected reasonable overall score");
 }
@@ -266,44 +273,62 @@ fn test_keyword_scoring_perfect_match() {
 #[test]
 fn test_keyword_scoring_partial_match() {
     let recall = "You mentioned something about colors.";
-    let keywords = vec!["blue".to_string(), "favorite".to_string(), "color".to_string()];
+    let keywords = vec![
+        "blue".to_string(),
+        "favorite".to_string(),
+        "color".to_string(),
+    ];
     let query = "What is my favorite color?";
-    
+
     let scores = score_by_keywords(recall, &keywords, query);
-    
+
     println!("\n=== Keyword Scoring Test (Partial Match) ===");
     println!("Recall: {}", recall);
     println!("Keywords: {:?}", keywords);
     println!("Scores: {:?}", scores);
-    
-    assert!(scores.relevance < 0.5, "Expected low relevance for partial match");
+
+    assert!(
+        scores.relevance < 0.5,
+        "Expected low relevance for partial match"
+    );
 }
 
 #[test]
 fn test_keyword_scoring_no_match() {
     let recall = "I don't have information about that.";
-    let keywords = vec!["blue".to_string(), "favorite".to_string(), "color".to_string()];
+    let keywords = vec![
+        "blue".to_string(),
+        "favorite".to_string(),
+        "color".to_string(),
+    ];
     let query = "What is my favorite color?";
-    
+
     let scores = score_by_keywords(recall, &keywords, query);
-    
+
     println!("\n=== Keyword Scoring Test (No Match) ===");
     println!("Recall: {}", recall);
     println!("Keywords: {:?}", keywords);
     println!("Scores: {:?}", scores);
-    
-    assert!(scores.relevance < 0.2, "Expected very low relevance for no match");
+
+    assert!(
+        scores.relevance < 0.2,
+        "Expected very low relevance for no match"
+    );
 }
 
 #[test]
 fn test_standard_test_cases_exist() {
     let cases = standard_test_cases();
-    
+
     println!("\n=== Standard Test Cases ===");
     for case in &cases {
-        println!("  - {}: {} keywords", case.name, case.expected_keywords.len());
+        println!(
+            "  - {}: {} keywords",
+            case.name,
+            case.expected_keywords.len()
+        );
     }
-    
+
     assert_eq!(cases.len(), 4, "Expected 4 standard test cases");
 }
 
@@ -316,15 +341,18 @@ fn test_relevance_scores_calculation() {
         hallucination_free: true,
         overall: 0.0,
     };
-    
+
     scores.calculate_overall();
-    
+
     println!("\n=== Relevance Scores Calculation ===");
     println!("Input: relevance=0.8, completeness=0.7, precision=0.9");
     println!("Calculated overall: {:.3}", scores.overall);
-    
+
     // Expected: (0.8 * 0.4 + 0.7 * 0.3 + 0.9 * 0.3) * 1.0 = 0.32 + 0.21 + 0.27 = 0.80
-    assert!((scores.overall - 0.80).abs() < 0.01, "Overall calculation incorrect");
+    assert!(
+        (scores.overall - 0.80).abs() < 0.01,
+        "Overall calculation incorrect"
+    );
 }
 
 #[test]
@@ -336,15 +364,18 @@ fn test_relevance_scores_with_hallucination() {
         hallucination_free: false, // Hallucination detected
         overall: 0.0,
     };
-    
+
     scores.calculate_overall();
-    
+
     println!("\n=== Relevance Scores with Hallucination ===");
     println!("Input: relevance=0.8, completeness=0.7, precision=0.9, hallucination=true");
     println!("Calculated overall: {:.3}", scores.overall);
-    
+
     // Expected: 0.80 * 0.5 = 0.40 (50% penalty for hallucination)
-    assert!((scores.overall - 0.40).abs() < 0.01, "Hallucination penalty not applied");
+    assert!(
+        (scores.overall - 0.40).abs() < 0.01,
+        "Hallucination penalty not applied"
+    );
 }
 
 #[test]

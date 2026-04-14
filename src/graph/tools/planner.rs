@@ -4,17 +4,21 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::{OnceCell, RwLock};
+use tokio::task::JoinHandle;
 use tracing::info;
 
+use crate::graph::client::GrafeoClient;
 use crate::graph::config_traits::{
     GrafeoConfigProvider, GrafeoConfigSnapshot, GraphConfigProvider, GraphConfigSnapshot,
 };
 use crate::graph::planner::{PlannerTree, TaskNode, TaskStatus, TreeCheckpoint};
 use crate::graph::runtime::GraphRuntime;
 use crate::tools::traits::{Tool, ToolResult};
+use tracing::warn;
 
 /// Planner tool for hierarchical task decomposition.
 pub struct PlannerTool {
@@ -22,7 +26,9 @@ pub struct PlannerTool {
     grafeo_config: GrafeoConfigSnapshot,
     workspace_dir: PathBuf,
     runtime: OnceCell<Arc<GraphRuntime>>,
-    active_trees: RwLock<std::collections::HashMap<String, PlannerTree>>,
+    active_trees: Arc<RwLock<std::collections::HashMap<String, PlannerTree>>>,
+    /// Coalesces rapid planner mutations into one Grafeo MERGE when debounce_ms > 0.
+    grafeo_projection_task: Arc<tokio::sync::Mutex<Option<JoinHandle<()>>>>,
     checkpoint: std::sync::OnceLock<Option<std::sync::Mutex<TreeCheckpoint>>>,
 }
 
@@ -40,7 +46,8 @@ impl PlannerTool {
             grafeo_config: GrafeoConfigSnapshot::from_provider(grafeo_config),
             workspace_dir,
             runtime: OnceCell::new(),
-            active_trees: RwLock::new(std::collections::HashMap::new()),
+            active_trees: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            grafeo_projection_task: Arc::new(tokio::sync::Mutex::new(None)),
             checkpoint: std::sync::OnceLock::new(),
         }
     }
@@ -56,7 +63,8 @@ impl PlannerTool {
             grafeo_config,
             workspace_dir,
             runtime: OnceCell::new(),
-            active_trees: RwLock::new(std::collections::HashMap::new()),
+            active_trees: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            grafeo_projection_task: Arc::new(tokio::sync::Mutex::new(None)),
             checkpoint: std::sync::OnceLock::new(),
         }
     }
@@ -80,7 +88,8 @@ impl PlannerTool {
             grafeo_config,
             workspace_dir,
             runtime: OnceCell::new(),
-            active_trees: RwLock::new(std::collections::HashMap::new()),
+            active_trees: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            grafeo_projection_task: Arc::new(tokio::sync::Mutex::new(None)),
             checkpoint: std::sync::OnceLock::new(),
         };
 
@@ -107,6 +116,62 @@ impl PlannerTool {
                 Ok(Arc::new(runtime))
             })
             .await
+    }
+
+    /// Project the current tree to Grafeo when `[graph.planner].grafeo_projection_enabled` and Grafeo are on.
+    async fn maybe_project_to_grafeo(&self, tree: &PlannerTree) {
+        if !self.graph_config.planner.grafeo_projection_enabled {
+            return;
+        }
+        let debounce_ms = self.graph_config.planner.grafeo_projection_debounce_ms;
+        let ns = self.grafeo_config.namespace.clone();
+
+        if debounce_ms == 0 {
+            let Ok(client) = GrafeoClient::from_snapshot(self.grafeo_config.clone()) else {
+                return;
+            };
+            if let Err(e) = crate::graph::planner::grafeo_projection::project_planner_tree(
+                &client,
+                tree,
+                ns.as_str(),
+            )
+            .await
+            {
+                warn!(error = %e, "planner Grafeo projection failed");
+            }
+            return;
+        }
+
+        if GrafeoClient::from_snapshot(self.grafeo_config.clone()).is_err() {
+            return;
+        }
+
+        let tree_id = tree.id.clone();
+        let trees = Arc::clone(&self.active_trees);
+        let gc = self.grafeo_config.clone();
+        let mut slot = self.grafeo_projection_task.lock().await;
+        if let Some(h) = slot.take() {
+            h.abort();
+        }
+        *slot = Some(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(debounce_ms)).await;
+            let Ok(client) = GrafeoClient::from_snapshot(gc) else {
+                return;
+            };
+            let trees_guard = trees.read().await;
+            let Some(t) = trees_guard.get(&tree_id) else {
+                return;
+            };
+            if let Err(e) = crate::graph::planner::grafeo_projection::project_planner_tree(
+                &client,
+                t,
+                ns.as_str(),
+            )
+            .await
+            {
+                warn!(error = %e, tree_id = %tree_id, "planner Grafeo projection failed");
+            }
+        }));
     }
 
     /// Get or initialize the checkpoint manager.
@@ -145,6 +210,8 @@ impl PlannerTool {
                 checkpoint.lock().unwrap().save(&tree)?;
             }
         }
+
+        self.maybe_project_to_grafeo(&tree).await;
 
         // Store in active trees
         let mut trees = self.active_trees.write().await;
@@ -244,6 +311,8 @@ impl PlannerTool {
             }
         }
 
+        self.maybe_project_to_grafeo(tree).await;
+
         info!(tree_id, added, "Expanded tree");
 
         Ok(ToolResult {
@@ -335,6 +404,8 @@ impl PlannerTool {
             }
         }
 
+        self.maybe_project_to_grafeo(tree).await;
+
         // Find next action
         let next_action = tree.next_action().and_then(|nid| {
             tree.get_node(nid).map(|n| {
@@ -388,6 +459,8 @@ impl PlannerTool {
                     checkpoint.lock().unwrap().save(tree)?;
                 }
             }
+
+            self.maybe_project_to_grafeo(tree).await;
 
             let node = tree.get_node(action_id);
             let retry_count = node.map(|n| n.retry_count).unwrap_or(0);

@@ -13,7 +13,8 @@
 //! Branch: feature/sota-memory
 //! Date: 2026-04-11
 
-use super::librarian::{fuse_ranked_lists, LibrarianConfig};
+use super::graph_bridge_policy::GraphRagBridgePolicy;
+use super::librarian::{LibrarianConfig, fuse_ranked_lists};
 use super::traits::{Memory, MemoryEntry};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -51,6 +52,12 @@ pub struct RetrievalConfig {
     pub rrf_k: u32,
     /// BFS traversal depth for graph_rag evidence chains (default: 2).
     pub graph_rag_hops: usize,
+    /// Allowlist for `type(r)` on BFS expansion; empty = all types.
+    pub graph_rag_rel_type_allowlist: Vec<String>,
+    /// Minimum expanded-entity confidence for BFS rows.
+    pub graph_rag_min_expansion_confidence: f64,
+    /// Log `first_drop_reason` once per query when policy drops any BFS row.
+    pub graph_rag_sample_first_drop_reason: bool,
 }
 
 impl std::fmt::Debug for RetrievalConfig {
@@ -61,12 +68,27 @@ impl std::fmt::Debug for RetrievalConfig {
             .field("cache_max_entries", &self.cache_max_entries)
             .field("cache_ttl", &self.cache_ttl)
             .field("stage_timeout_ms", &self.stage_timeout_ms)
-            .field("cognitive_memory", &self.cognitive_memory.as_ref().map(|_| "Some(...)"))
+            .field(
+                "cognitive_memory",
+                &self.cognitive_memory.as_ref().map(|_| "Some(...)"),
+            )
             .field("grafeo_url", &self.grafeo_url)
             .field("grafeo_namespace", &self.grafeo_namespace)
             .field("use_rrf_fusion", &self.use_rrf_fusion)
             .field("rrf_k", &self.rrf_k)
             .field("graph_rag_hops", &self.graph_rag_hops)
+            .field(
+                "graph_rag_rel_type_allowlist_len",
+                &self.graph_rag_rel_type_allowlist.len(),
+            )
+            .field(
+                "graph_rag_min_expansion_confidence",
+                &self.graph_rag_min_expansion_confidence,
+            )
+            .field(
+                "graph_rag_sample_first_drop_reason",
+                &self.graph_rag_sample_first_drop_reason,
+            )
             .finish()
     }
 }
@@ -85,6 +107,9 @@ impl Default for RetrievalConfig {
             use_rrf_fusion: true,
             rrf_k: 60,
             graph_rag_hops: 2,
+            graph_rag_rel_type_allowlist: Vec::new(),
+            graph_rag_min_expansion_confidence: 0.0,
+            graph_rag_sample_first_drop_reason: false,
         }
     }
 }
@@ -103,6 +128,11 @@ impl RetrievalPipeline {
             config,
             hot_cache: Mutex::new(HashMap::new()),
         }
+    }
+
+    #[cfg(test)]
+    pub fn config_for_test(&self) -> &RetrievalConfig {
+        &self.config
     }
 
     /// Build a cache key from query parameters.
@@ -303,13 +333,7 @@ impl RetrievalPipeline {
                         let ns = self.config.grafeo_namespace.as_deref().unwrap_or("default");
                         match tokio::time::timeout(
                             timeout,
-                            self.query_graph_rag(
-                                url,
-                                query,
-                                ns,
-                                limit,
-                                self.config.graph_rag_hops,
-                            ),
+                            self.query_graph_rag(url, query, ns, limit, self.config.graph_rag_hops),
                         )
                         .await
                         {
@@ -478,6 +502,7 @@ impl RetrievalPipeline {
     ///
     /// Returns entities with their content and linked chunk references.
     /// Chunk resolution from Qdrant is handled by the caller.
+    #[tracing::instrument(skip(self, grafeo_url, query), fields(retrieval.stage = "graph_rag", grafeo.hops = hops))]
     async fn query_graph_rag(
         &self,
         grafeo_url: &str,
@@ -549,7 +574,10 @@ impl RetrievalPipeline {
             }
 
             let name = row.get("n.name").and_then(|v| v.as_str()).unwrap_or(id);
-            let label = row.get("n.label").and_then(|v| v.as_str()).unwrap_or("Entity");
+            let label = row
+                .get("n.label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Entity");
             let desc = row
                 .get("n.description")
                 .and_then(|v| v.as_str())
@@ -598,6 +626,17 @@ impl RetrievalPipeline {
 
         let seed_count = entries.len() as u64;
 
+        let bridge_policy = GraphRagBridgePolicy {
+            rel_type_allowlist: self.config.graph_rag_rel_type_allowlist.clone(),
+            min_entity_confidence: self.config.graph_rag_min_expansion_confidence,
+        };
+        let policy_active = !bridge_policy.rel_type_allowlist.is_empty()
+            || bridge_policy.min_entity_confidence > 0.0;
+
+        let mut bfs_edges_in: u64 = 0;
+        let mut bfs_policy_dropped: u64 = 0;
+        let mut first_drop_reason: Option<&'static str> = None;
+
         // Phase 2: BFS expansion (1-N hops) for evidence chains
         if hops > 0 && !bfs_frontier.is_empty() {
             let seed_ids = bfs_frontier
@@ -611,9 +650,7 @@ impl RetrievalPipeline {
                  RETURN DISTINCT b.id, b.name, b.label, b.description, \
                  b.source_chunk_ids, b.confidence, type(r) as rel_type \
                  LIMIT {}",
-                seed_ids,
-                namespace,
-                limit
+                seed_ids, namespace, limit
             );
 
             if let Ok(bfs_resp) = client
@@ -625,23 +662,14 @@ impl RetrievalPipeline {
                 if bfs_resp.status().is_success() {
                     if let Ok(bfs_result) = bfs_resp.json::<serde_json::Value>().await {
                         let bfs_rows = Self::parse_grafeo_rows(&bfs_result);
+                        bfs_edges_in = bfs_rows.len() as u64;
 
                         for row in &bfs_rows {
                             let id = row.get("b.id").and_then(|v| v.as_str()).unwrap_or("");
-                            if id.is_empty() || !seen_ids.insert(id.to_string()) {
+                            if id.is_empty() {
                                 continue;
                             }
 
-                            let name =
-                                row.get("b.name").and_then(|v| v.as_str()).unwrap_or(id);
-                            let label = row
-                                .get("b.label")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("Entity");
-                            let desc = row
-                                .get("b.description")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("");
                             let rel = row
                                 .get("rel_type")
                                 .and_then(|v| v.as_str())
@@ -650,6 +678,28 @@ impl RetrievalPipeline {
                                 .get("b.confidence")
                                 .and_then(|v| v.as_f64())
                                 .unwrap_or(0.4);
+
+                            if let Err(reason) = bridge_policy.check_expansion(rel, confidence) {
+                                bfs_policy_dropped += 1;
+                                if first_drop_reason.is_none() {
+                                    first_drop_reason = Some(reason);
+                                }
+                                continue;
+                            }
+
+                            if !seen_ids.insert(id.to_string()) {
+                                continue;
+                            }
+
+                            let name = row.get("b.name").and_then(|v| v.as_str()).unwrap_or(id);
+                            let label = row
+                                .get("b.label")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Entity");
+                            let desc = row
+                                .get("b.description")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
 
                             let content = if desc.is_empty() {
                                 format!("[{}] {} (via {})", label, name, rel)
@@ -678,18 +728,31 @@ impl RetrievalPipeline {
 
         let elapsed = t_start.elapsed();
         let bfs_count = entries.len() as u64 - seed_count;
+        let edges_dropped_bfs = bfs_policy_dropped;
+        if self.config.graph_rag_sample_first_drop_reason && edges_dropped_bfs > 0 {
+            tracing::info!(
+                target: "memory.graph_rag",
+                first_drop_reason = ?first_drop_reason,
+                edges_dropped = edges_dropped_bfs,
+                "graph_rag policy dropped expansion rows (sample)"
+            );
+        }
         tracing::info!(
+            target: "memory.graph_rag",
+            layer = "semantic",
+            grafeo_namespace = %namespace,
             seed_entities = seed_count,
             bfs_entities = bfs_count,
+            edges_in = bfs_edges_in,
+            edges_out = bfs_count,
+            edges_dropped = edges_dropped_bfs,
+            trust_tier = if policy_active { "POLICY_FILTERED" } else { "UNFILTERED" },
             duration_ms = elapsed.as_millis(),
             "graph_rag query completed"
         );
 
-        crate::graph::metrics::global_metrics().record_graph_rag_query(
-            seed_count,
-            bfs_count,
-            elapsed,
-        );
+        crate::graph::metrics::global_metrics()
+            .record_graph_rag_query(seed_count, bfs_count, elapsed);
 
         Ok(entries)
     }
@@ -724,11 +787,8 @@ impl RetrievalPipeline {
             return results
                 .iter()
                 .filter_map(|row| {
-                    row.as_object().map(|obj| {
-                        obj.iter()
-                            .map(|(k, v)| (k.clone(), v.clone()))
-                            .collect()
-                    })
+                    row.as_object()
+                        .map(|obj| obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                 })
                 .collect();
         }
@@ -908,8 +968,14 @@ mod tests {
         let rows = RetrievalPipeline::parse_grafeo_rows(&result);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].get("n.id").and_then(|v| v.as_str()), Some("id1"));
-        assert_eq!(rows[0].get("n.name").and_then(|v| v.as_str()), Some("Qdrant"));
-        assert_eq!(rows[1].get("n.label").and_then(|v| v.as_str()), Some("Technology"));
+        assert_eq!(
+            rows[0].get("n.name").and_then(|v| v.as_str()),
+            Some("Qdrant")
+        );
+        assert_eq!(
+            rows[1].get("n.label").and_then(|v| v.as_str()),
+            Some("Technology")
+        );
     }
 
     #[test]

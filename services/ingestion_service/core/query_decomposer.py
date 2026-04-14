@@ -1,10 +1,11 @@
 # core/query_decomposer.py
 # -*- coding: utf-8 -*-
 """
-QueryDecomposer: hybrid deterministic + LLM query decomposition.
+QueryDecomposer: deterministic query decomposition (parity with Rust `query::decompose`).
 
-Deterministic by default (no LLM cost). LLM refinement is optional and
-only triggered for complex multi-hop queries when an LLM client is provided.
+LLM refinement for decomposition is **not** implemented in Python in steady state; use
+ZeroClaw `dyn Provider` + `[[model_routes]]` via the Rust agent path, or delegate
+decomposition to the Rust sidecar (`decompose_bridge` + `QueryDecomposition` gRPC).
 
 Supports AND/OR tree structure for sub-questions:
   - AND: all sub-questions must be answered (conjunction, comparison)
@@ -144,21 +145,13 @@ def extract_keywords(text: str, max_keywords: int = 10) -> List[str]:
 
 
 class QueryDecomposer:
-    """Hybrid query decomposer: deterministic splitting + optional LLM.
+    """Deterministic query decomposer (zero LLM calls in Python).
 
-    Default mode: deterministic (zero LLM calls).
-    If `llm_client` is provided and query is complex, optionally refines
-    the decomposition with a single LLM call.
+    Optional constructor arguments ``llm_client`` / ``enable_llm`` are **deprecated** no-ops kept
+    for backward compatibility with older tests; they do not trigger network calls.
     """
 
     COMPLEXITY_THRESHOLD = 80
-
-    LLM_DECOMPOSE_PROMPT = (
-        "Decompose this question into 2-4 simpler sub-questions that together "
-        "answer the original. Return JSON:\n"
-        '{"sub_questions": ["q1", "q2", ...], "relation": "AND"|"OR"}\n\n'
-        "Question: {question}\n\nJSON:"
-    )
 
     def __init__(
         self,
@@ -167,9 +160,10 @@ class QueryDecomposer:
         enable_llm: bool = False,
     ):
         self._intent_classifier = QueryIntentClassifier()
-        self._llm_client = llm_client
-        self._llm_model = llm_model
-        self._enable_llm = enable_llm and llm_client is not None
+        if (llm_client is not None or enable_llm) and _LOG.isEnabledFor(logging.DEBUG):
+            _LOG.debug(
+                "QueryDecomposer: llm_client/enable_llm are ignored; use Rust Provider + model routes or gRPC delegate"
+            )
 
     def decompose(self, query: str) -> DecompositionResult:
         """Synchronous decomposition (deterministic only)."""
@@ -208,26 +202,8 @@ class QueryDecomposer:
             return result
 
     async def decompose_async(self, query: str) -> DecompositionResult:
-        """Async decomposition with optional LLM refinement for complex queries."""
-        result = self.decompose(query)
-
-        if (
-            self._enable_llm
-            and result.is_complex
-            and result.tier == DecompositionTier.DETERMINISTIC
-            and len(result.sub_questions) <= 1
-        ):
-            with Timer("decompose_llm_refine"):
-                refined = await self._llm_refine(query)
-            if refined:
-                result.sub_questions = refined
-                result.tier = DecompositionTier.LLM_REFINED
-                result.tree = self._build_tree(refined, NodeType.AND, query)
-                for sq in result.sub_questions:
-                    if not sq.keywords:
-                        sq.keywords = extract_keywords(sq.text)
-
-        return result
+        """Async entry point; same as [`decompose`][QueryDecomposer.decompose] (deterministic only)."""
+        return self.decompose(query)
 
     def _is_complex(self, query: str, intent: IntentResult) -> bool:
         if len(query) > self.COMPLEXITY_THRESHOLD:
@@ -317,40 +293,6 @@ class QueryDecomposer:
             ]
 
         return []
-
-    async def _llm_refine(self, query: str) -> Optional[List[SubQuestion]]:
-        """Optional LLM-based decomposition for queries deterministic can't split."""
-        import json as _json
-
-        prompt = self.LLM_DECOMPOSE_PROMPT.format(question=query)
-        try:
-            response = await self._llm_client.complete(
-                prompt=prompt,
-                model=self._llm_model,
-                max_tokens=500,
-                temperature=0.1,
-            )
-            text = response.strip()
-            if text.startswith("```"):
-                text = text.split("```")[1]
-                if text.startswith("json"):
-                    text = text[4:]
-            data = _json.loads(text)
-            subs = data.get("sub_questions", [])
-            relation = data.get("relation", "AND").upper()
-            if not subs or len(subs) < 2:
-                return None
-            return [
-                SubQuestion(
-                    text=sq,
-                    keywords=extract_keywords(sq),
-                    parent_relation=relation,
-                )
-                for sq in subs[:4]
-            ]
-        except Exception as e:
-            _LOG.warning("LLM decomposition failed (falling back): %s", e)
-            return None
 
     def _build_tree(
         self,

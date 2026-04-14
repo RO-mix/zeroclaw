@@ -1335,6 +1335,7 @@ async fn run_gateway_chat_with_tools(
         state.mem.clone(),
         message,
         session_id,
+        Some(state.provider.clone()),
     ))
     .await
 }

@@ -116,6 +116,7 @@ impl GrafeoClient {
     }
 
     /// Execute a Cypher query and return raw JSON response.
+    #[tracing::instrument(skip(self, query, params), fields(grafeo.cypher_chars = query.len()))]
     pub async fn execute_cypher(
         &self,
         query: &str,
@@ -140,9 +141,10 @@ impl GrafeoClient {
         let url = self.config.url.replace("grpc://", "http://");
         let endpoint = format!("{}/db/data/cypher", url.trim_end_matches('/'));
 
+        let params_json = super::grafeo_params::encode_cypher_params(params.as_ref());
         let body = serde_json::json!({
             "query": query,
-            "params": params.unwrap_or(serde_json::json!({})),
+            "params": params_json,
         });
 
         let resp = self.http_client.post(&endpoint).json(&body).send().await?;
@@ -164,9 +166,10 @@ impl GrafeoClient {
     ) -> GraphResult<serde_json::Value> {
         let endpoint = format!("{}/cypher", self.rest_url());
 
+        let params_json = super::grafeo_params::encode_cypher_params(params.as_ref());
         let body = serde_json::json!({
             "query": query,
-            "params": params.unwrap_or(serde_json::json!({})),
+            "params": params_json,
         });
 
         let resp = self.http_client.post(&endpoint).json(&body).send().await?;

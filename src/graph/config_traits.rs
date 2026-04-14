@@ -106,6 +106,9 @@ pub struct PlannerConfigView {
     pub checkpoint_enabled: bool,
     pub checkpoint_interval_secs: u64,
     pub export_format: String,
+    pub grafeo_projection_enabled: bool,
+    /// Milliseconds to debounce Grafeo projection after planner mutations; `0` = immediate.
+    pub grafeo_projection_debounce_ms: u64,
     pub auto_trigger: AutoTriggerConfigView,
 }
 
@@ -118,6 +121,8 @@ impl Default for PlannerConfigView {
             checkpoint_enabled: true,
             checkpoint_interval_secs: 30,
             export_format: "json".to_string(),
+            grafeo_projection_enabled: false,
+            grafeo_projection_debounce_ms: 0,
             auto_trigger: AutoTriggerConfigView::default(),
         }
     }

@@ -137,7 +137,7 @@ Machine-parseable log events for agent self-debugging:
 log_retrieval(query, results_count, duration_ms);
 log_tool_call(tool_name, success, duration_ms);
 log_llm_call(model, input_tokens, output_tokens, duration_ms);
-log_dreaming(phase, observations_created, duration_ms);
+log_dreaming(phase, observations_created, duration_ms, Some(deduction_ok), Some(induction_ok));
 ```
 
 #### VCR Pattern (`src/observability/vcr.rs`)

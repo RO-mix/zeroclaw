@@ -1,6 +1,9 @@
 //! E2E test runner for SOTA Memory
 //!
 //! Run with: cargo test --test test_e2e -- --nocapture
+//!
+//! Gateway + Grafeo (opt-in, нужен стенд):  
+//! `cargo test --test test_e2e gateway_grafeo_dialogue -- --nocapture`
 
 mod e2e;
 
@@ -64,7 +67,11 @@ fn test_load_docs_path() {
 
     // OCF path may not exist on all systems
     let ocf_path = ocf_docs_path();
-    println!("OCF docs path: {:?} (exists: {})", ocf_path, ocf_path.exists());
+    println!(
+        "OCF docs path: {:?} (exists: {})",
+        ocf_path,
+        ocf_path.exists()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

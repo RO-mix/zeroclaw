@@ -20,10 +20,12 @@ use zeroclaw::memory;
 use zeroclaw::memory::{Memory, MemoryCategory};
 use zeroclaw::observability::{NoopObserver, Observer};
 use zeroclaw::providers::{ChatRequest, ChatResponse, Provider, ToolCall};
+use zeroclaw::query::QueryDecomposer;
 use zeroclaw::tools::{Tool, ToolResult};
 
 use anyhow::Result;
 use async_trait::async_trait;
+use criterion::BenchmarkId;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Mock infrastructure (mirrors test mocks, kept local for benchmark isolation)
@@ -279,6 +281,22 @@ fn bench_memory_operations(c: &mut Criterion) {
 // Benchmark: Full agent turn cycle
 // ─────────────────────────────────────────────────────────────────────────────
 
+fn bench_query_decompose_deterministic(c: &mut Criterion) {
+    let dec = QueryDecomposer::new();
+    let queries = [
+        "What is X?",
+        "Compare MultiplexMemory vs NoneMemory and explain tradeoffs",
+        "How does User connect to Case when the witness is lying?",
+    ];
+    let mut group = c.benchmark_group("query_decompose_deterministic");
+    for q in queries {
+        group.bench_function(BenchmarkId::from_parameter(q.len()), |b| {
+            b.iter(|| dec.decompose(black_box(q)))
+        });
+    }
+    group.finish();
+}
+
 fn bench_agent_turn(c: &mut Criterion) {
     let rt = tokio::runtime::Runtime::new().unwrap();
 
@@ -324,6 +342,7 @@ criterion_group!(
     bench_xml_parsing,
     bench_native_parsing,
     bench_memory_operations,
+    bench_query_decompose_deterministic,
     bench_agent_turn,
 );
 criterion_main!(benches);

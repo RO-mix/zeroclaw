@@ -31,6 +31,10 @@ service IngestionService {
   
   // Health
   rpc Health (Empty) returns (HealthResponse);
+
+  // Graph-RAG (Path B; same semantics as POST /v1/query and /v1/chunks)
+  rpc GraphRagQuery (GraphRagQueryRequest) returns (GraphRagQueryResponse);
+  rpc GetChunks (GetChunksRequest) returns (GetChunksResponse);
 }
 
 // ============================================================================
@@ -264,4 +268,49 @@ message GraphRelation {
   string relation_type = 4;
   repeated string source_chunk_ids = 5;
   map<string, string> properties = 6;
+}
+
+// ============================================================================
+// Graph-RAG query (HTTP parity: /v1/query, /v1/chunks)
+// ============================================================================
+
+message GraphRagQueryRequest {
+  string query = 1;
+  string namespace = 2;
+  int32 top_k = 3;
+  int32 max_agree_iterations = 4;
+  bool include_analysis = 5;
+  bool include_pipeline_debug = 6;
+}
+
+message GraphRagQueryResponse {
+  // Same JSON object as HTTP 200 body for POST /v1/query.
+  string json_response = 1;
+}
+
+message GetChunksRequest {
+  repeated string chunk_ids = 1;
+  string namespace = 2;
+}
+
+message GetChunksResponse {
+  // Same JSON object as HTTP 200 body for POST /v1/chunks.
+  string json_response = 1;
+}
+
+// ============================================================================
+// Query decomposition (HTTP parity: POST /v1/decompose; Rust-native path)
+// ============================================================================
+
+service QueryDecomposition {
+  rpc Decompose (DecomposeRequest) returns (DecomposeResponse);
+}
+
+message DecomposeRequest {
+  string query = 1;
+}
+
+message DecomposeResponse {
+  // Same JSON object as HTTP 200 body for POST /v1/decompose.
+  string json_response = 1;
 }

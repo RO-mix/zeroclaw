@@ -5,7 +5,7 @@ services:
       context: .
       dockerfile: Dockerfile.prod
       args:
-        ZEROCLAW_CARGO_FEATURES: "binary-only,channel-lark,whatsapp-web"
+        ZEROCLAW_CARGO_FEATURES: "binary-only,channel-lark,whatsapp-web,graph-grpc"
     container_name: zeroclaw-daemon
     restart: always
     environment:

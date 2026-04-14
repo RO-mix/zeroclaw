@@ -28,6 +28,7 @@
 //! cargo test --test e2e cli_integration -- --nocapture
 //! cargo test --test e2e llm_judge -- --nocapture
 //! cargo test --test e2e ocf_validation -- --nocapture
+//! cargo test --test test_e2e gateway_grafeo_dialogue -- --nocapture
 //! ```
 //!
 //! ## Required Services
@@ -42,24 +43,25 @@
 pub mod sota_memory_harness;
 
 // Original test modules
+pub mod benchmarks;
 pub mod data_formation;
+pub mod graceful_degradation;
 pub mod graph_formation;
 pub mod planner_tests;
-pub mod graceful_degradation;
-pub mod benchmarks;
 pub mod real_ingestion;
 pub mod real_pipeline;
 
 // SOTA E2E test modules (new)
 pub mod cli_integration;
-pub mod llm_judge;
 pub mod database_isolation;
 pub mod dreaming_cycle;
-pub mod planner_integration;
+pub mod llm_judge;
 pub mod ocf_validation;
-pub mod relevance_benchmarks;
+pub mod planner_integration;
 pub mod production_readiness;
+pub mod relevance_benchmarks;
 
+pub mod gateway_grafeo_dialogue;
 pub mod graph_rag_benchmarks;
 
 pub use sota_memory_harness::*;

@@ -99,8 +99,38 @@ If you are modifying the memory subsystem, you MUST read `docs/architecture/sota
 1. **Branch:** All memory development happens on `feature/sota-memory`. Never commit to `main`.
 2. **Minimal Core Touch:** Place heavy logic in isolated files (`src/memory/honcho.rs`, `src/memory/grafeo.rs`, `src/memory/sota_hybrid.rs`) and ONLY touch core files (`src/memory/mod.rs`, `src/config/schema.rs`) for the absolute bare minimum wiring. This ensures safe rebasing when upstream ZeroClaw updates.
 
+## Query pipeline / Graph-RAG migration (feature/sota-memory)
+
+When working on **ingestion query path**, **decomposition**, or **Graph-RAG** (Rust + Python ingestion + agent `project_knowledge` tool):
+
+- **Living contract (canonical, git-tracked):** `docs/architecture/query-pipeline-agent-contract.md` — read first; **update it in the same PR** when contracts or code paths change.
+- **Path B (mandatory doc sync):** Any change to **Path B** — the on-demand agent path from the **`project_knowledge`** tool through HTTP/gRPC to ingestion (`query_ingestion_graph_rag` / `/v1/query` / future RPC) — **must** update `docs/architecture/query-pipeline-agent-contract.md` (tables *Implemented contracts* and *Drift / exceptions*). Also update `docs/architecture/sota-query-paths.md` and, if the observable agent memory/loader story changes, `docs/architecture/diagrams/agent-loop-sota-hybrid-dataflow.md` (see §3.10–3.11 in `.cursor/plans/grafeo-layers-bridges-ingest-sota.plan.md`). Same PR as the code change.
+- **Full roadmap (ingestion / decompose / gRPC):** `.cursor/plans/Rust query decomposition-53fa7d95.plan.md` (phases 0–10, risks).
+- **Operational Grafeo layers / bridges / ingest boundary (agent graph):** `.cursor/plans/grafeo-layers-bridges-ingest-sota.plan.md` and `docs/architecture/adr-005-grafeo-layers-bridges-trust-ingest.md` — complements the roadmap above; **§3.11** aligns with `query-pipeline-agent-contract.md`.
+- **Invariants (short):** decompose LLM only via **`Provider` + `[[model_routes]]`** (e.g. `hint:decompose`); **gRPC** as the primary inter-service transport (extend `ingestion_grpc_url` / `src/ingest/client.rs`); **one** canonical `ingestion.proto` — no drift between `proto/` and `services/ingestion_service/protos/`; gateway changes stay **thin** (`src/query/…`, tonic `add_service` or sidecar); **gRPC metadata** mirrors `X-API-Key` / `X-Request-ID`.
+- **Architecture context:** `docs/architecture/sota-hybrid-memory.md`, `docs/architecture/sota-query-paths.md`.
+
 ## Linked References
 
 - `@docs/contributing/change-playbooks.md` — adding providers, channels, tools, peripherals; security/gateway changes; architecture boundaries
 - `@docs/contributing/pr-discipline.md` — privacy rules, superseded-PR attribution/templates, handoff template
 - `@docs/contributing/docs-contract.md` — docs system contract, i18n rules, locale parity
+
+## Learned User Preferences
+
+- Often discusses technical work in Russian; respond in Russian when the user writes in Russian.
+- When asking to save a plan for later, expects durable artifacts in the workspace (commonly under `.cursor/plans/`).
+- Wants surprise LLM spend investigated by tracing background subsystems (for example heartbeat, cron, dreaming) and by distinguishing OpenRouter model slugs from direct provider configuration.
+- When choosing global defaults for OpenRouter, prefers `deepseek/deepseek-v3.2` over Claude-family slug defaults for routine routing unless stated otherwise.
+- When documentation and code disagree, treat the code as the source of truth and update the documentation to match.
+- When authoring Mermaid in Markdown (for example architecture diagrams under `docs/architecture`), prefer quoted node labels and avoid raw dots, slashes, and fragile `subgraph`-to-node edges so VS Code/Cursor preview renders reliably.
+- When discussing graph-backed memory, treats planner or execution graphs, conversational semantic graphs, and project-shaped graphs from ingestion as separable bases (often three distinct stores per workspace) rather than one undifferentiated graph.
+- When both stability or CI hardening and major roadmap work (for example Stage C query decomposition) matter, prefers finishing the stability track first, then the next phase—still one concern per PR, not parallel mixed tracks.
+- When validating failures, release readiness, or “live” test health, expects the assistant to actually run the relevant `cargo`/CI commands in the session and report concrete outcomes—not only suggest commands for the user to run.
+- For hybrid-SOTA and `agent_loop` architecture analysis, prefers layered views—C4-style context/containers, data-flow (DFD), and sequence/event-style flows—grounded in both `docs/architecture` and the real code paths, not documentation alone.
+
+## Learned Workspace Facts
+
+- Companion services (e.g. Honcho, embedding) may be developed in sibling directories outside this repository; exact paths vary by machine.
+- For hybrid SOTA and Grafeo-related validation, prefers exercising the real gateway dialog flow (API) and observing backend graph behavior rather than relying on graph-only unit tests in isolation.
+- A full local `cargo test` run on Windows can diverge from Linux CI (`./dev/ci.sh`); when failures look environment-specific, treat CI as authoritative for merge readiness.

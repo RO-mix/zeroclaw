@@ -83,6 +83,10 @@ zeroclaw benchmark inference-hub --output benchmarks/inference-hub-$(date +%Y%m%
 | `rerank_ms` | Время Cross-Encoder rerank | < 100 |
 | `total_e2e_ms` | Общее время от query до результата | < 500 |
 
+### Базовая линия (стабилизация графа / Path B)
+
+После стабилизации параметров Grafeo и перевода Path B на gRPC фиксируйте на эталонном корпусе значения `graph_ms`, wall time стадии `graph_rag`, а также трассировки `retrieval.stage=graph_rag` и `grafeo.cypher_chars` для регрессионного сравнения.
+
 ### Тестовые запросы
 
 ```yaml
@@ -170,6 +174,10 @@ scenarios:
 ```bash
 zeroclaw benchmark planner --scenarios all --output benchmarks/planner-$(date +%Y%m%d).json
 ```
+
+### Grafeo projection (SQLite → operational graph)
+
+При включённой проекции планировщика (`[graph.planner] grafeo_projection_enabled`) смотрите регрессию по полям **`projection_duration_ms`**, **`nodes_merged`**, **`edges_merged`** в логах с target **`graph.planner_projection`** (JSON-логи / `tracing`). Для общей регрессии пайплайна сохраняйте эталон и сравнивайте через **`zeroclaw benchmark compare`** (см. раздел *Regression / baseline* ниже) вместе с **`retrieval-pipeline`** после изменений в `src/memory/retrieval.rs` или проекции.
 
 ---
 
@@ -340,6 +348,8 @@ zeroclaw benchmark e2e --scenarios all --output benchmarks/e2e-$(date +%Y%m%d).j
 zeroclaw benchmark compare --baseline benchmarks/baseline.json --current benchmarks/latest.json
 ```
 
+**Соглашение в репозитории:** эталон для ручного сравнения можно хранить как [`zeroclaw_data/benchmarks/baseline.json`](../../zeroclaw_data/benchmarks/baseline.example.json) (копируйте из `baseline.example.json` и обновляйте после стабильного прогона на Linux; Windows-прогоны могут отличаться). CI job для `compare` остаётся **опциональной** — включайте, когда стенд Grafeo/Qdrant доступен в пайплайне.
+
 ### Формат отчёта
 
 ```
@@ -354,6 +364,15 @@ zeroclaw benchmark compare --baseline benchmarks/baseline.json --current benchma
 
 Legend: ✅ improved, ⚠️ within 5% tolerance, ❌ regression
 ```
+
+---
+
+## Evidence-driven pipeline follow-ups (Grafeo / SOTA memory)
+
+Следующие темы **не** блокируют релиз; решения принимаются после замеров (p50/p95, спаны `retrieval.stage`, дубли `memory.recall`):
+
+1. **Слияние стадий `fts` и `vector`** в один multiplex-вызов, если бенчи подтвердят избыточную стоимость двух полных recall (см. [agent-loop-sota-hybrid-dataflow.md](../architecture/diagrams/agent-loop-sota-hybrid-dataflow.md)).
+2. **Отдельная стадия `cognitive` с Honcho** — только если нужен путь отдельно от multiplex recall; иначе Honcho остаётся в составе `sota_hybrid` recall.
 
 ---
 
@@ -719,6 +738,9 @@ python -m pytest tests/pilot/ -m "not integration" -q
 | S4 | Grafeo: MERGE → READ → DELETE |
 | S5 | `GET /collections` (Qdrant) |
 | S6 | `GET /v1/metrics` (latencies / counters) |
+| S7 | `POST /v1/query` lean (`include_analysis` / `include_pipeline_debug` false; `passages` без `text`) — Path_B_two_step step 1 |
+| S8 | (опционально, `RUN_GOLDEN_SMOKE=1`) `POST /v1/query` на `sota_benchmark`, ≥1 passage |
+| S9 | `POST /v1/chunks` контракт (step 2 / `query_ingestion_chunks`) |
 
 ### Phase D — Per-algorithm diagnostics
 
@@ -733,9 +755,22 @@ python -m pytest tests/pilot/ -m "not integration" -q
 
 ### Команды
 
+### Реальные прогоны по HTTP/WS (не smoke)
+
+Быстрые проверки сервисов — `smoke_tests.py`. **Реальные** вызовы живого Ingestion и опционально gateway:
+
+| Скрипт | Что делает |
+|--------|------------|
+| **`tests/pilot/real_api_run.py`** | **Path A:** `GET /v1/health`, `POST /v1/decompose`, два `POST /v1/query` (lean + full), `POST /v1/chunks` по id из ответа. Режим **`--mode full`** — жёсткий `diagnostic_bench.py --phases D2_API,D6`. Режим **`--mode judge`** — та же матрица D6 через `ingestion_llm_judge_run.py` (оценка через `POST /webhook`, без assert по pipeline); **`--collect-only`** = только query+chunks. **`--path-b`** — `gateway_ws_benchmark.py` (нужен LLM). Требует **`INGEST_API_KEY`**. Для judge: поднятый ZeroClaw gateway + провайдер, при pairing — **`ZEROCLAW_GATEWAY_TOKEN`**. Namespace: **`REAL_API_NAMESPACE`**. |
+| `diagnostic_bench.py` | Только алгоритмические фазы (в т.ч. D6 = матрица L1–L5 на `/v1/query`). |
+| `gateway_ws_benchmark.py` | Path B: WS + вызов `project_knowledge` / `query_ingestion_graph_rag`. |
+
 ```powershell
 cd tests/pilot
 $env:INGEST_API_KEY = "textnet-secret-key"
+py -3 real_api_run.py
+py -3 real_api_run.py --mode full --output ..\..\zeroclaw_data\benchmarks\real_api_full.json
+py -3 real_api_run.py --mode judge --output ..\..\zeroclaw_data\benchmarks\ingestion_judge.json
 python smoke_tests.py
 python diagnostic_bench.py --output ../../zeroclaw_data/benchmarks/diagnostic-full.json
 python diagnostic_bench.py --phases D1,D2,D4,D5 --output ../../zeroclaw_data/benchmarks/diagnostic-fast.json
@@ -758,3 +793,4 @@ python diagnostic_bench.py --phases D2_API --quiet --output ../../zeroclaw_data/
 | 2.1.0 | 2026-04-12 | B10: Smoke tests + Phase D algorithm diagnostics; `SOTA-DIAGNOSTIC-BENCHMARK-PLAN.md` |
 | 2.1.1 | 2026-04-12 | B9/B10: явный дефолт порта ZeroClaw **42617** для `/health` и `/metrics`; синхронизация с `SOTA-DIAGNOSTIC-BENCHMARK-PLAN.md` v1.1 |
 | 2.1.2 | 2026-04-12 | Фаза 11 Path_B: `gateway_ws_benchmark` — `/health`, scrape gateway + ingestion metrics, JSON `--json-out`, env для CI |
+| 2.1.3 | 2026-04-13 | B10: smoke **S7–S9** в `tests/pilot/smoke_tests.py` (lean query, golden→S8, chunks); `SOTA-DIAGNOSTIC-BENCHMARK-PLAN.md` **v1.3** |

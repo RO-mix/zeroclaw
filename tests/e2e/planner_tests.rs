@@ -39,10 +39,7 @@ fn test_basic_tree_construction() {
     assert_eq!(tree.children(and_node).len(), 2);
 
     // Verify node types
-    assert_eq!(
-        tree.get_node(root).unwrap().node_type,
-        TaskNodeType::Goal
-    );
+    assert_eq!(tree.get_node(root).unwrap().node_type, TaskNodeType::Goal);
     assert_eq!(
         tree.get_node(and_node).unwrap().node_type,
         TaskNodeType::And
@@ -177,7 +174,9 @@ fn test_depth_limit() {
 
     let root = tree.set_root(TaskNode::new_goal("Root"));
     let level1 = tree.add_child(root, TaskNode::new_and("Level 1")).unwrap();
-    let level2 = tree.add_child(level1, TaskNode::new_and("Level 2")).unwrap();
+    let level2 = tree
+        .add_child(level1, TaskNode::new_and("Level 2"))
+        .unwrap();
 
     // Level 3 should succeed (at max depth)
     let level3 = tree.add_child(level2, TaskNode::new_action("Level 3", "tool"));
@@ -322,7 +321,9 @@ fn test_or_backtracking() {
     let mut tree = PlannerTree::new("Backtrack", 10, 3);
 
     let root = tree.set_root(TaskNode::new_goal("Goal"));
-    let or_node = tree.add_child(root, TaskNode::new_or("Strategies")).unwrap();
+    let or_node = tree
+        .add_child(root, TaskNode::new_or("Strategies"))
+        .unwrap();
 
     // Strategy A: Complex (AND with multiple steps)
     let strategy_a = tree
@@ -379,7 +380,8 @@ fn test_json_checkpoint() {
     let action1 = tree
         .add_child(
             and_node,
-            TaskNode::new_action("Step 1", "tool_1").with_input(serde_json::json!({"key": "value"})),
+            TaskNode::new_action("Step 1", "tool_1")
+                .with_input(serde_json::json!({"key": "value"})),
         )
         .unwrap();
     let action2 = tree
@@ -494,11 +496,8 @@ fn test_research_scenario() {
     .unwrap();
 
     // Phase 3: Synthesize
-    tree.add_child(
-        root,
-        TaskNode::new_action("Write summary", "llm_summarize"),
-    )
-    .unwrap();
+    tree.add_child(root, TaskNode::new_action("Write summary", "llm_summarize"))
+        .unwrap();
 
     let stats = tree.stats();
     println!("Research Scenario:");
@@ -517,9 +516,7 @@ fn test_refactoring_scenario() {
     let root = tree.set_root(TaskNode::new_goal("Refactor memory module"));
 
     // Step 1: Analyze current code
-    let analyze = tree
-        .add_child(root, TaskNode::new_and("Analyze"))
-        .unwrap();
+    let analyze = tree.add_child(root, TaskNode::new_and("Analyze")).unwrap();
     tree.add_child(
         analyze,
         TaskNode::new_action("Read files", "file_read")

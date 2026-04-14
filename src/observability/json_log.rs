@@ -157,15 +157,31 @@ pub fn log_graph_op(operation: &str, entity_count: usize, duration_ms: u64) {
 }
 
 /// Log a dreaming cycle event.
-pub fn log_dreaming(phase: &str, observations_created: usize, duration_ms: u64) {
+///
+/// When `deduction_success` / `induction_success` are set, they are included in structured
+/// metadata for dashboards and grep (local `DreamingCycle` specialists).
+pub fn log_dreaming(
+    phase: &str,
+    observations_created: usize,
+    duration_ms: u64,
+    deduction_success: Option<bool>,
+    induction_success: Option<bool>,
+) {
+    let mut meta = serde_json::json!({
+        "phase": phase,
+        "observations_created": observations_created,
+    });
+    if let Some(v) = deduction_success {
+        meta["deduction_success"] = serde_json::Value::Bool(v);
+    }
+    if let Some(v) = induction_success {
+        meta["induction_success"] = serde_json::Value::Bool(v);
+    }
     AgentLogEvent::new(
         "dreaming",
         format!("Dreaming {}: {} observations", phase, observations_created),
     )
-    .with_metadata(serde_json::json!({
-        "phase": phase,
-        "observations_created": observations_created,
-    }))
+    .with_metadata(meta)
     .with_duration(duration_ms)
     .emit();
 }

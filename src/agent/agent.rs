@@ -617,13 +617,9 @@ impl Agent {
                 "SOTA memory: Using PipelinedMemoryLoader with stages: {:?}",
                 config.memory.retrieval_stages
             );
-            Box::new(PipelinedMemoryLoader::new(
+            Box::new(PipelinedMemoryLoader::from_memory_section(
                 memory.clone(),
-                config.memory.retrieval_stages.clone(),
-                config.memory.stage_timeout_ms,
-                config.memory.fts_early_return_score,
-                5,
-                config.memory.min_relevance_score,
+                &config.memory,
             ))
         } else {
             Box::new(DefaultMemoryLoader::new(

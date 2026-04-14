@@ -185,6 +185,21 @@ fn which_npm() -> Result<String, ()> {
 
 /// Compile proto files for ingestion service gRPC client.
 fn compile_protos() {
+    // Bundle `protoc` so `graph-grpc` codegen works without a system protobuf-compiler install.
+    if std::env::var_os("PROTOC").is_none() {
+        match protoc_bin_vendored::protoc_bin_path() {
+            Ok(p) => {
+                // SAFETY: `build.rs` runs single-threaded before crate code; `prost-build` reads PROTOC.
+                unsafe {
+                    std::env::set_var("PROTOC", p);
+                }
+            }
+            Err(e) => {
+                eprintln!("cargo:warning=Could not resolve vendored protoc: {e}");
+            }
+        }
+    }
+
     let proto_dir = Path::new("proto");
     let ingestion_proto = proto_dir.join("ingestion.proto");
     let inference_proto = proto_dir.join("inference.proto");
@@ -199,7 +214,7 @@ fn compile_protos() {
     println!("cargo:rerun-if-changed=proto/inference.proto");
 
     match tonic_prost_build::configure()
-        .build_server(false)
+        .build_server(true)
         .build_client(true)
         .compile_protos(
             &[

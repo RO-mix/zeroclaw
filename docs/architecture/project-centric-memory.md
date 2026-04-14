@@ -214,6 +214,10 @@ Integration tests (require services):
 cargo test --test integration project_memory_e2e
 ```
 
+## Related (Grafeo roadmap)
+
+- Phase 1 audit (Project vs `sota_hybrid`, strategy C / optional GraphFacade): [`grafeo-phase1-project-sota-audit.md`](grafeo-phase1-project-sota-audit.md).
+
 ## Future Work
 
 - [ ] Full Grafeo integration with Cypher queries

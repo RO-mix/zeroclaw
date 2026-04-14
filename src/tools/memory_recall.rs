@@ -136,7 +136,9 @@ impl Tool for MemoryRecallTool {
 
         // SOTA-MEMORY: Use pipeline if available, else direct memory
         let recall_result = if let Some(ref pipeline) = self.pipeline {
-            pipeline.recall(query, limit, None, None, since, until).await
+            pipeline
+                .recall(query, limit, None, None, since, until)
+                .await
         } else {
             self.memory.recall(query, limit, None, since, until).await
         };
