@@ -1,0 +1,805 @@
+{
+  "timestamp": "2026-04-12T10:53:57.333790",
+  "total_duration_ms": 6994.376599992393,
+  "phases": [
+    {
+      "phase": 1,
+      "name": "Service Health Check",
+      "status": "failed",
+      "duration_ms": 4826.124499988509,
+      "details": {
+        "services": [
+          {
+            "name": "qdrant",
+            "url": "http://localhost:6444",
+            "available": true,
+            "latency_ms": 18.698700005188584,
+            "error": ""
+          },
+          {
+            "name": "grafeo",
+            "url": "http://localhost:7474",
+            "available": true,
+            "latency_ms": 4.747899991343729,
+            "error": ""
+          },
+          {
+            "name": "honcho",
+            "url": "http://localhost:8000",
+            "available": false,
+            "latency_ms": 0.0,
+            "error": "All connection attempts failed"
+          },
+          {
+            "name": "embedding",
+            "url": "localhost:7777",
+            "available": true,
+            "latency_ms": 0.0,
+            "error": ""
+          },
+          {
+            "name": "ingestion",
+            "url": "http://localhost:8888",
+            "available": true,
+            "latency_ms": 6.897200000821613,
+            "error": ""
+          },
+          {
+            "name": "gateway",
+            "url": "http://localhost:8080",
+            "available": false,
+            "latency_ms": 0.0,
+            "error": ""
+          },
+          {
+            "name": "redis",
+            "url": "localhost:6380",
+            "available": true,
+            "latency_ms": 0.0,
+            "error": ""
+          }
+        ]
+      },
+      "errors": [
+        "honcho: All connection attempts failed",
+        "gateway: unavailable"
+      ]
+    },
+    {
+      "phase": 2,
+      "name": "Ingest Benchmark Document",
+      "status": "passed",
+      "duration_ms": 711.9827999995323,
+      "details": {
+        "chunks": 51,
+        "entities": 162,
+        "relations": 45,
+        "upserted_to_qdrant": 0
+      },
+      "errors": []
+    },
+    {
+      "phase": 3,
+      "name": "Prometheus Baseline Scrape",
+      "status": "passed",
+      "duration_ms": 727.9104999906849,
+      "details": {
+        "sources_captured": {
+          "zeroclaw": false,
+          "ingestion": true
+        }
+      },
+      "errors": []
+    },
+    {
+      "phase": 8,
+      "name": "Ingestion Service Metrics",
+      "status": "passed",
+      "duration_ms": 337.69919999758713,
+      "details": {
+        "metrics": {
+          "latencies": {
+            "extract_keywords": {
+              "count": 1,
+              "mean_ms": 0.37,
+              "p50_ms": 0.37,
+              "p95_ms": 0.37,
+              "p99_ms": 0.37
+            },
+            "decompose_deterministic": {
+              "count": 1,
+              "mean_ms": 1.02,
+              "p50_ms": 1.02,
+              "p95_ms": 1.02,
+              "p99_ms": 1.02
+            }
+          },
+          "counters": {
+            "decompose_total": 1
+          },
+          "quality": {}
+        }
+      },
+      "errors": []
+    },
+    {
+      "phase": 9,
+      "name": "Algorithm Micro-Benchmarks",
+      "status": "failed",
+      "duration_ms": 388.7606000062078,
+      "details": {
+        "benchmarks": [
+          {
+            "name": "decompose: What is MultiplexMemory?",
+            "category": "decomposer",
+            "latency_ms": 1.014599998597987,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 1
+            }
+          },
+          {
+            "name": "decompose: How does Qdrant differ from Grafeo?",
+            "category": "decomposer",
+            "latency_ms": 1.2459999998100102,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 3,
+              "is_complex": true,
+              "keywords": 3
+            }
+          },
+          {
+            "name": "decompose: What happens if the graph database is down?",
+            "category": "decomposer",
+            "latency_ms": 0.3310999891255051,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 4
+            }
+          },
+          {
+            "name": "decompose: How does MultiplexMemory connect to Grafeo through",
+            "category": "decomposer",
+            "latency_ms": 0.2469000028213486,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 3,
+              "is_complex": true,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: Compare Static Schema Graph and Dynamic Local Grap",
+            "category": "decomposer",
+            "latency_ms": 0.42389999725855887,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 10
+            }
+          },
+          {
+            "name": "decompose: What are the 5 memory layers and what role does ea",
+            "category": "decomposer",
+            "latency_ms": 0.22029998945072293,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: Explain RRF fusion and how it combines results fro",
+            "category": "decomposer",
+            "latency_ms": 0.26929999876301736,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 3,
+              "is_complex": true,
+              "keywords": 9
+            }
+          },
+          {
+            "name": "decompose: What is the AgREE loop and how does it use connect",
+            "category": "decomposer",
+            "latency_ms": 0.27439999394118786,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 7
+            }
+          },
+          {
+            "name": "decompose: If Qdrant returns 10 results and Grafeo returns 5 ",
+            "category": "decomposer",
+            "latency_ms": 0.2801999944495037,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 8
+            }
+          },
+          {
+            "name": "decompose: Describe the full query pipeline from user questio",
+            "category": "decomposer",
+            "latency_ms": 0.2184999902965501,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 9
+            }
+          },
+          {
+            "name": "decompose: What is ZeroClaw?",
+            "category": "decomposer",
+            "latency_ms": 0.08820000221021473,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 1
+            }
+          },
+          {
+            "name": "decompose: List all retrieval stages",
+            "category": "decomposer",
+            "latency_ms": 0.10210000618826598,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 4
+            }
+          },
+          {
+            "name": "decompose: How does BFS expansion work in graph_rag?",
+            "category": "decomposer",
+            "latency_ms": 0.1711000077193603,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 4
+            }
+          },
+          {
+            "name": "decompose: What is the role of confidence scores in entity ex",
+            "category": "decomposer",
+            "latency_ms": 0.17610000213608146,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: How are chunk IDs linked to graph entities?",
+            "category": "decomposer",
+            "latency_ms": 0.15950000670272857,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: What is the difference between dense and sparse ve",
+            "category": "decomposer",
+            "latency_ms": 0.32860001374501735,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 3,
+              "is_complex": true,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: Explain keyword extraction and stop word filtering",
+            "category": "decomposer",
+            "latency_ms": 0.1807999942684546,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 6
+            }
+          },
+          {
+            "name": "decompose: How does the LocalGraphBuilder create cross-passag",
+            "category": "decomposer",
+            "latency_ms": 0.18479999562259763,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: What Grafeo algorithms are used and for what purpo",
+            "category": "decomposer",
+            "latency_ms": 0.1914000022225082,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 4
+            }
+          },
+          {
+            "name": "decompose: Summarize the reranking strategy: BGE vs ColBERT",
+            "category": "decomposer",
+            "latency_ms": 0.2001999964704737,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 3,
+              "is_complex": true,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "PageRank",
+            "category": "grafeo",
+            "latency_ms": 2.3846999974921346,
+            "success": false,
+            "details": {
+              "rows": 0,
+              "status": 400
+            }
+          },
+          {
+            "name": "Louvain",
+            "category": "grafeo",
+            "latency_ms": 2.491899998858571,
+            "success": false,
+            "details": {
+              "rows": 0,
+              "status": 400
+            }
+          },
+          {
+            "name": "ConnectedComponents",
+            "category": "grafeo",
+            "latency_ms": 4.235200001858175,
+            "success": false,
+            "details": {
+              "rows": 0,
+              "status": 400
+            }
+          },
+          {
+            "name": "BFS",
+            "category": "grafeo",
+            "latency_ms": 2.763800002867356,
+            "success": true,
+            "details": {
+              "rows": 5,
+              "status": 200
+            }
+          },
+          {
+            "name": "qdrant_init",
+            "category": "qdrant",
+            "latency_ms": 0,
+            "success": false,
+            "details": {
+              "error": "The grpc package installed is at version 1.78.1, but the generated code in protos/inference_pb2_grpc.py depends on grpcio>=1.80.0. Please upgrade your grpc module to grpcio>=1.80.0 or downgrade your generated code using grpcio-tools<=1.78.1."
+            }
+          }
+        ]
+      },
+      "errors": [
+        "agree_loop: LocalGraphAnalysis.__init__() got an unexpected keyword argument 'betweenness_top'"
+      ]
+    }
+  ],
+  "service_health": [
+    {
+      "name": "qdrant",
+      "url": "http://localhost:6444",
+      "available": true,
+      "latency_ms": 18.698700005188584,
+      "error": ""
+    },
+    {
+      "name": "grafeo",
+      "url": "http://localhost:7474",
+      "available": true,
+      "latency_ms": 4.747899991343729,
+      "error": ""
+    },
+    {
+      "name": "honcho",
+      "url": "http://localhost:8000",
+      "available": false,
+      "latency_ms": 0.0,
+      "error": "All connection attempts failed"
+    },
+    {
+      "name": "embedding",
+      "url": "localhost:7777",
+      "available": true,
+      "latency_ms": 0.0,
+      "error": ""
+    },
+    {
+      "name": "ingestion",
+      "url": "http://localhost:8888",
+      "available": true,
+      "latency_ms": 6.897200000821613,
+      "error": ""
+    },
+    {
+      "name": "gateway",
+      "url": "http://localhost:8080",
+      "available": false,
+      "latency_ms": 0.0,
+      "error": ""
+    },
+    {
+      "name": "redis",
+      "url": "localhost:6380",
+      "available": true,
+      "latency_ms": 0.0,
+      "error": ""
+    }
+  ],
+  "algorithm_benchmarks": [
+    {
+      "name": "decompose: What is MultiplexMemory?",
+      "category": "decomposer",
+      "latency_ms": 1.014599998597987,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 1
+      }
+    },
+    {
+      "name": "decompose: How does Qdrant differ from Grafeo?",
+      "category": "decomposer",
+      "latency_ms": 1.2459999998100102,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 3,
+        "is_complex": true,
+        "keywords": 3
+      }
+    },
+    {
+      "name": "decompose: What happens if the graph database is down?",
+      "category": "decomposer",
+      "latency_ms": 0.3310999891255051,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 4
+      }
+    },
+    {
+      "name": "decompose: How does MultiplexMemory connect to Grafeo through",
+      "category": "decomposer",
+      "latency_ms": 0.2469000028213486,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 3,
+        "is_complex": true,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: Compare Static Schema Graph and Dynamic Local Grap",
+      "category": "decomposer",
+      "latency_ms": 0.42389999725855887,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 10
+      }
+    },
+    {
+      "name": "decompose: What are the 5 memory layers and what role does ea",
+      "category": "decomposer",
+      "latency_ms": 0.22029998945072293,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: Explain RRF fusion and how it combines results fro",
+      "category": "decomposer",
+      "latency_ms": 0.26929999876301736,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 3,
+        "is_complex": true,
+        "keywords": 9
+      }
+    },
+    {
+      "name": "decompose: What is the AgREE loop and how does it use connect",
+      "category": "decomposer",
+      "latency_ms": 0.27439999394118786,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 7
+      }
+    },
+    {
+      "name": "decompose: If Qdrant returns 10 results and Grafeo returns 5 ",
+      "category": "decomposer",
+      "latency_ms": 0.2801999944495037,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 8
+      }
+    },
+    {
+      "name": "decompose: Describe the full query pipeline from user questio",
+      "category": "decomposer",
+      "latency_ms": 0.2184999902965501,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 9
+      }
+    },
+    {
+      "name": "decompose: What is ZeroClaw?",
+      "category": "decomposer",
+      "latency_ms": 0.08820000221021473,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 1
+      }
+    },
+    {
+      "name": "decompose: List all retrieval stages",
+      "category": "decomposer",
+      "latency_ms": 0.10210000618826598,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 4
+      }
+    },
+    {
+      "name": "decompose: How does BFS expansion work in graph_rag?",
+      "category": "decomposer",
+      "latency_ms": 0.1711000077193603,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 4
+      }
+    },
+    {
+      "name": "decompose: What is the role of confidence scores in entity ex",
+      "category": "decomposer",
+      "latency_ms": 0.17610000213608146,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: How are chunk IDs linked to graph entities?",
+      "category": "decomposer",
+      "latency_ms": 0.15950000670272857,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: What is the difference between dense and sparse ve",
+      "category": "decomposer",
+      "latency_ms": 0.32860001374501735,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 3,
+        "is_complex": true,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: Explain keyword extraction and stop word filtering",
+      "category": "decomposer",
+      "latency_ms": 0.1807999942684546,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 6
+      }
+    },
+    {
+      "name": "decompose: How does the LocalGraphBuilder create cross-passag",
+      "category": "decomposer",
+      "latency_ms": 0.18479999562259763,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: What Grafeo algorithms are used and for what purpo",
+      "category": "decomposer",
+      "latency_ms": 0.1914000022225082,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 4
+      }
+    },
+    {
+      "name": "decompose: Summarize the reranking strategy: BGE vs ColBERT",
+      "category": "decomposer",
+      "latency_ms": 0.2001999964704737,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 3,
+        "is_complex": true,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "PageRank",
+      "category": "grafeo",
+      "latency_ms": 2.3846999974921346,
+      "success": false,
+      "details": {
+        "rows": 0,
+        "status": 400
+      }
+    },
+    {
+      "name": "Louvain",
+      "category": "grafeo",
+      "latency_ms": 2.491899998858571,
+      "success": false,
+      "details": {
+        "rows": 0,
+        "status": 400
+      }
+    },
+    {
+      "name": "ConnectedComponents",
+      "category": "grafeo",
+      "latency_ms": 4.235200001858175,
+      "success": false,
+      "details": {
+        "rows": 0,
+        "status": 400
+      }
+    },
+    {
+      "name": "BFS",
+      "category": "grafeo",
+      "latency_ms": 2.763800002867356,
+      "success": true,
+      "details": {
+        "rows": 5,
+        "status": 200
+      }
+    },
+    {
+      "name": "qdrant_init",
+      "category": "qdrant",
+      "latency_ms": 0,
+      "success": false,
+      "details": {
+        "error": "The grpc package installed is at version 1.78.1, but the generated code in protos/inference_pb2_grpc.py depends on grpcio>=1.80.0. Please upgrade your grpc module to grpcio>=1.80.0 or downgrade your generated code using grpcio-tools<=1.78.1."
+      }
+    }
+  ],
+  "graph_rag_results": [],
+  "multi_turn_results": null,
+  "prometheus_deltas": null,
+  "ingestion_metrics": {
+    "latencies": {
+      "extract_keywords": {
+        "count": 1,
+        "mean_ms": 0.37,
+        "p50_ms": 0.37,
+        "p95_ms": 0.37,
+        "p99_ms": 0.37
+      },
+      "decompose_deterministic": {
+        "count": 1,
+        "mean_ms": 1.02,
+        "p50_ms": 1.02,
+        "p95_ms": 1.02,
+        "p99_ms": 1.02
+      }
+    },
+    "counters": {
+      "decompose_total": 1
+    },
+    "quality": {}
+  },
+  "ablation_results": null,
+  "summary": {
+    "phases_passed": 3,
+    "phases_failed": 2,
+    "phases_skipped": 0,
+    "total_phases": 5,
+    "algorithm_benchmarks_passed": 21,
+    "algorithm_benchmarks_total": 25,
+    "overall_status": "FAILED"
+  }
+}

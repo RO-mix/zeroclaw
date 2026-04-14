@@ -1,0 +1,274 @@
+{
+  "timestamp": "2026-04-12T15:25:19.748423+00:00",
+  "diagnostics": [
+    {
+      "name": "D5_AgREELoop",
+      "passed": 19,
+      "failed": 0,
+      "total": 19,
+      "latency_mean_ms": 0.3131470567656352,
+      "latency_p50_ms": 0.24720000510569662,
+      "latency_p95_ms": 1.3985999976284802,
+      "details": [
+        {
+          "name": "agree:perfect_graph",
+          "passed": true,
+          "latency_ms": 0.7516000041505322,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 0.992,
+            "gaps": 0,
+            "cc_count": 1,
+            "kw_coverage": 1.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:disconnected",
+          "passed": true,
+          "latency_ms": 1.3985999976284802,
+          "details": {
+            "expected": "GAPS_FOUND",
+            "got": "GAPS_FOUND",
+            "coverage": 0.06,
+            "gaps": 5,
+            "cc_count": 6,
+            "kw_coverage": 0.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:partial_keywords",
+          "passed": true,
+          "latency_ms": 0.38440000207629055,
+          "details": {
+            "expected": "GAPS_FOUND",
+            "got": "GAPS_FOUND",
+            "coverage": 0.485,
+            "gaps": 3,
+            "cc_count": 1,
+            "kw_coverage": 0.2
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:all_keywords_covered",
+          "passed": true,
+          "latency_ms": 0.2935999946203083,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 0.837,
+            "gaps": 0,
+            "cc_count": 2,
+            "kw_coverage": 0.8
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:empty_graph_autopass",
+          "passed": true,
+          "latency_ms": 0.01170000177808106,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 1.0,
+            "gaps": 0,
+            "cc_count": 0,
+            "kw_coverage": 0.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:just_below_threshold",
+          "passed": true,
+          "latency_ms": 0.3176000027451664,
+          "details": {
+            "expected": "GAPS_FOUND",
+            "got": "GAPS_FOUND",
+            "coverage": 0.425,
+            "gaps": 4,
+            "cc_count": 3,
+            "kw_coverage": 0.2
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:strong_single_community",
+          "passed": true,
+          "latency_ms": 0.24720000510569662,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 1.0,
+            "gaps": 0,
+            "cc_count": 1,
+            "kw_coverage": 1.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:many_components_no_bridges",
+          "passed": true,
+          "latency_ms": 0.3938999871024862,
+          "details": {
+            "expected": "GAPS_FOUND",
+            "got": "GAPS_FOUND",
+            "coverage": 0.0,
+            "gaps": 5,
+            "cc_count": 8,
+            "kw_coverage": 0.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:coverage_below_threshold_no_gaps_test",
+          "passed": true,
+          "latency_ms": 0.22869999520480633,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 1.0,
+            "gaps": 0,
+            "cc_count": 1,
+            "kw_coverage": 1.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:good_bridges_low_cc",
+          "passed": true,
+          "latency_ms": 0.27319999935571104,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 0.91,
+            "gaps": 0,
+            "cc_count": 2,
+            "kw_coverage": 1.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:no_keywords_match",
+          "passed": true,
+          "latency_ms": 0.24249999842140824,
+          "details": {
+            "expected": "GAPS_FOUND",
+            "got": "GAPS_FOUND",
+            "coverage": 0.3,
+            "gaps": 4,
+            "cc_count": 1,
+            "kw_coverage": 0.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:large_graph_sufficient",
+          "passed": true,
+          "latency_ms": 0.29379999614320695,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 1.0,
+            "gaps": 0,
+            "cc_count": 1,
+            "kw_coverage": 1.0
+          },
+          "error": ""
+        },
+        {
+          "name": "autopass:nodes=0",
+          "passed": true,
+          "latency_ms": 0.011999989510513842,
+          "details": {
+            "node_count": 0,
+            "autopass": true,
+            "verdict": "SUFFICIENT"
+          },
+          "error": ""
+        },
+        {
+          "name": "autopass:nodes=1",
+          "passed": true,
+          "latency_ms": 0.008799994247965515,
+          "details": {
+            "node_count": 1,
+            "autopass": true,
+            "verdict": "SUFFICIENT"
+          },
+          "error": ""
+        },
+        {
+          "name": "autopass:nodes=2",
+          "passed": true,
+          "latency_ms": 0.007599999662488699,
+          "details": {
+            "node_count": 2,
+            "autopass": true,
+            "verdict": "SUFFICIENT"
+          },
+          "error": ""
+        },
+        {
+          "name": "autopass:nodes=3",
+          "passed": true,
+          "latency_ms": 0.24529999063815922,
+          "details": {
+            "node_count": 3,
+            "autopass": false,
+            "verdict": "GAPS_FOUND"
+          },
+          "error": ""
+        },
+        {
+          "name": "autopass:nodes=4",
+          "passed": true,
+          "latency_ms": 0.21300000662449747,
+          "details": {
+            "node_count": 4,
+            "autopass": false,
+            "verdict": "GAPS_FOUND"
+          },
+          "error": ""
+        },
+        {
+          "name": "substring_fp:api_in_mapping",
+          "passed": true,
+          "latency_ms": 0.0,
+          "details": {
+            "kw_coverage": 0.0,
+            "verdict": "GAPS_FOUND"
+          },
+          "error": ""
+        },
+        {
+          "name": "permissive_coverage",
+          "passed": true,
+          "latency_ms": 0.0,
+          "details": {
+            "coverage": 1.0,
+            "verdict": "SUFFICIENT",
+            "gaps": 0
+          },
+          "error": ""
+        }
+      ],
+      "bugs_found": [
+        "BUG#3 confirmed: auto-pass at 0 nodes (min_nodes_for_eval=3)",
+        "BUG#3 confirmed: auto-pass at 1 nodes (min_nodes_for_eval=3)",
+        "BUG#3 confirmed: auto-pass at 2 nodes (min_nodes_for_eval=3)"
+      ]
+    }
+  ],
+  "summary": {
+    "total_passed": 19,
+    "total_failed": 0,
+    "bugs_found": [
+      "BUG#3 confirmed: auto-pass at 0 nodes (min_nodes_for_eval=3)",
+      "BUG#3 confirmed: auto-pass at 1 nodes (min_nodes_for_eval=3)",
+      "BUG#3 confirmed: auto-pass at 2 nodes (min_nodes_for_eval=3)"
+    ]
+  }
+}

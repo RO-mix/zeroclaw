@@ -1,0 +1,23 @@
+{
+  "description": "Copy to baseline.json after a stable Linux benchmark run; adjust paths and metrics to match your zeroclaw benchmark output.",
+  "benchmark_id": "zeroclaw-sota-memory-example",
+  "timestamp": "2026-04-14T00:00:00Z",
+  "environment": {
+    "note": "Fill from actual run (os, cpu, zeroclaw_version)."
+  },
+  "results": {
+    "retrieval-pipeline": {
+      "total_e2e_ms_p95": null,
+      "graph_ms_p95": null
+    },
+    "memory-throughput": {
+      "recall_ops_per_sec": null
+    },
+    "planner": {
+      "tree_creation_ms_p95": null
+    },
+    "graphrag-quality": {
+      "precision_at_5": null
+    }
+  }
+}

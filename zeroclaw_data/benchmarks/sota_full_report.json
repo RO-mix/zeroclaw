@@ -1,0 +1,193 @@
+{
+  "run_id": "2f825a28-9be6-49bd-9044-00489c7e21e7",
+  "timestamp": "2026-04-13T01:32:44.048032",
+  "total_duration_ms": 7172.852300005616,
+  "phases": [
+    {
+      "phase": 9,
+      "name": "Algorithm Micro-Benchmarks",
+      "status": "passed",
+      "duration_ms": 7171.56519999844,
+      "details": {
+        "benchmarks": [
+          {
+            "name": "decompose: What is MultiplexMemory?",
+            "category": "decomposer",
+            "latency_ms": 1.051800005370751,
+            "success": true,
+            "details": {
+              "sub_questions": 1
+            }
+          },
+          {
+            "name": "decompose: How does Qdrant differ from Gr",
+            "category": "decomposer",
+            "latency_ms": 1.1854000040329993,
+            "success": true,
+            "details": {
+              "sub_questions": 3
+            }
+          },
+          {
+            "name": "decompose: Compare Static Schema Graph an",
+            "category": "decomposer",
+            "latency_ms": 0.2818000066326931,
+            "success": true,
+            "details": {
+              "sub_questions": 2
+            }
+          },
+          {
+            "name": "decompose: What are the 5 memory layers?",
+            "category": "decomposer",
+            "latency_ms": 0.12399999832268804,
+            "success": true,
+            "details": {
+              "sub_questions": 1
+            }
+          },
+          {
+            "name": "decompose: Explain RRF fusion",
+            "category": "decomposer",
+            "latency_ms": 0.09210000280290842,
+            "success": true,
+            "details": {
+              "sub_questions": 1
+            }
+          },
+          {
+            "name": "PageRank",
+            "category": "grafeo",
+            "latency_ms": 17.05119998950977,
+            "success": false,
+            "details": {
+              "status": 400
+            }
+          },
+          {
+            "name": "BFS",
+            "category": "grafeo",
+            "latency_ms": 4.000999993877485,
+            "success": true,
+            "details": {
+              "status": 200
+            }
+          },
+          {
+            "name": "agree_eval",
+            "category": "agree",
+            "latency_ms": 0.30670000705868006,
+            "success": true,
+            "details": {
+              "verdict": "GAPS_FOUND"
+            }
+          },
+          {
+            "name": "qdrant_search",
+            "category": "qdrant",
+            "latency_ms": 4671.86989999027,
+            "success": true,
+            "details": {}
+          }
+        ]
+      },
+      "errors": []
+    }
+  ],
+  "service_health": [],
+  "algorithm_benchmarks": [
+    {
+      "name": "decompose: What is MultiplexMemory?",
+      "category": "decomposer",
+      "latency_ms": 1.051800005370751,
+      "success": true,
+      "details": {
+        "sub_questions": 1
+      }
+    },
+    {
+      "name": "decompose: How does Qdrant differ from Gr",
+      "category": "decomposer",
+      "latency_ms": 1.1854000040329993,
+      "success": true,
+      "details": {
+        "sub_questions": 3
+      }
+    },
+    {
+      "name": "decompose: Compare Static Schema Graph an",
+      "category": "decomposer",
+      "latency_ms": 0.2818000066326931,
+      "success": true,
+      "details": {
+        "sub_questions": 2
+      }
+    },
+    {
+      "name": "decompose: What are the 5 memory layers?",
+      "category": "decomposer",
+      "latency_ms": 0.12399999832268804,
+      "success": true,
+      "details": {
+        "sub_questions": 1
+      }
+    },
+    {
+      "name": "decompose: Explain RRF fusion",
+      "category": "decomposer",
+      "latency_ms": 0.09210000280290842,
+      "success": true,
+      "details": {
+        "sub_questions": 1
+      }
+    },
+    {
+      "name": "PageRank",
+      "category": "grafeo",
+      "latency_ms": 17.05119998950977,
+      "success": false,
+      "details": {
+        "status": 400
+      }
+    },
+    {
+      "name": "BFS",
+      "category": "grafeo",
+      "latency_ms": 4.000999993877485,
+      "success": true,
+      "details": {
+        "status": 200
+      }
+    },
+    {
+      "name": "agree_eval",
+      "category": "agree",
+      "latency_ms": 0.30670000705868006,
+      "success": true,
+      "details": {
+        "verdict": "GAPS_FOUND"
+      }
+    },
+    {
+      "name": "qdrant_search",
+      "category": "qdrant",
+      "latency_ms": 4671.86989999027,
+      "success": true,
+      "details": {}
+    }
+  ],
+  "graph_rag_results": [],
+  "multi_turn_results": null,
+  "prometheus_deltas": null,
+  "ingestion_metrics": null,
+  "ablation_results": null,
+  "observability_summary": {
+    "graph_algorithms": [],
+    "agree_cycles": 0,
+    "agree_gaps": [],
+    "retrieval_fusion": [],
+    "total_tokens_saved": 0,
+    "errors": []
+  },
+  "summary": {}
+}

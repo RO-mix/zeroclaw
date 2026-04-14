@@ -1,0 +1,118 @@
+{
+  "timestamp": "2026-04-12T13:47:24.168821+00:00",
+  "total_duration_ms": 2359.1110999986995,
+  "phases": [
+    {
+      "phase": 1,
+      "name": "Service Health Check",
+      "status": "passed",
+      "duration_ms": 2358.829299992067,
+      "details": {
+        "services": [
+          {
+            "name": "qdrant",
+            "url": "http://localhost:6444",
+            "available": true,
+            "latency_ms": 29.681999993044883,
+            "error": ""
+          },
+          {
+            "name": "grafeo",
+            "url": "http://localhost:7474",
+            "available": true,
+            "latency_ms": 8.24139999167528,
+            "error": ""
+          },
+          {
+            "name": "embedding",
+            "url": "localhost:7777",
+            "available": true,
+            "latency_ms": 0.0,
+            "error": ""
+          },
+          {
+            "name": "ingestion",
+            "url": "http://localhost:8888",
+            "available": true,
+            "latency_ms": 8.041599998250604,
+            "error": ""
+          },
+          {
+            "name": "gateway",
+            "url": "http://localhost:42617",
+            "available": true,
+            "latency_ms": 3.8825000083306804,
+            "error": ""
+          },
+          {
+            "name": "redis",
+            "url": "localhost:6380",
+            "available": true,
+            "latency_ms": 0.0,
+            "error": ""
+          }
+        ]
+      },
+      "errors": []
+    }
+  ],
+  "service_health": [
+    {
+      "name": "qdrant",
+      "url": "http://localhost:6444",
+      "available": true,
+      "latency_ms": 29.681999993044883,
+      "error": ""
+    },
+    {
+      "name": "grafeo",
+      "url": "http://localhost:7474",
+      "available": true,
+      "latency_ms": 8.24139999167528,
+      "error": ""
+    },
+    {
+      "name": "embedding",
+      "url": "localhost:7777",
+      "available": true,
+      "latency_ms": 0.0,
+      "error": ""
+    },
+    {
+      "name": "ingestion",
+      "url": "http://localhost:8888",
+      "available": true,
+      "latency_ms": 8.041599998250604,
+      "error": ""
+    },
+    {
+      "name": "gateway",
+      "url": "http://localhost:42617",
+      "available": true,
+      "latency_ms": 3.8825000083306804,
+      "error": ""
+    },
+    {
+      "name": "redis",
+      "url": "localhost:6380",
+      "available": true,
+      "latency_ms": 0.0,
+      "error": ""
+    }
+  ],
+  "algorithm_benchmarks": [],
+  "graph_rag_results": [],
+  "multi_turn_results": null,
+  "prometheus_deltas": null,
+  "ingestion_metrics": null,
+  "ablation_results": null,
+  "summary": {
+    "phases_passed": 1,
+    "phases_failed": 0,
+    "phases_skipped": 0,
+    "total_phases": 1,
+    "algorithm_benchmarks_passed": 0,
+    "algorithm_benchmarks_total": 0,
+    "overall_status": "PASSED"
+  }
+}

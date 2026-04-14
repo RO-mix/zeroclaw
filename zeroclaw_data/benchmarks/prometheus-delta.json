@@ -1,0 +1,129 @@
+{
+  "timestamp": "2026-04-12T14:23:34.347030",
+  "snapshots": {
+    "zeroclaw": [
+      {
+        "timestamp": "2026-04-12T14:23:30.940471",
+        "metric_count": 0,
+        "metrics": {}
+      },
+      {
+        "timestamp": "2026-04-12T14:23:33.809468",
+        "metric_count": 0,
+        "metrics": {}
+      }
+    ],
+    "ingestion": [
+      {
+        "timestamp": "2026-04-12T14:23:31.325811",
+        "metric_count": 8,
+        "metrics": {
+          "ingestion_counters_decompose_total": {
+            "value": 93.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_local_graph_nodes": {
+            "value": 0.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_local_graph_edges": {
+            "value": 0.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_local_graph_bridges": {
+            "value": 0.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_agree_iterations": {
+            "value": 87.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_agree_sufficient": {
+            "value": 87.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_pipeline_queries": {
+            "value": 87.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_decompose_complex": {
+            "value": 34.0,
+            "type": "gauge",
+            "labels": {}
+          }
+        }
+      },
+      {
+        "timestamp": "2026-04-12T14:23:34.346524",
+        "metric_count": 8,
+        "metrics": {
+          "ingestion_counters_decompose_total": {
+            "value": 93.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_local_graph_nodes": {
+            "value": 0.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_local_graph_edges": {
+            "value": 0.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_local_graph_bridges": {
+            "value": 0.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_agree_iterations": {
+            "value": 87.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_agree_sufficient": {
+            "value": 87.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_pipeline_queries": {
+            "value": 87.0,
+            "type": "gauge",
+            "labels": {}
+          },
+          "ingestion_counters_decompose_complex": {
+            "value": 34.0,
+            "type": "gauge",
+            "labels": {}
+          }
+        }
+      }
+    ]
+  },
+  "deltas": {
+    "zeroclaw": {
+      "before": "2026-04-12T14:23:30.940471",
+      "after": "2026-04-12T14:23:33.809468",
+      "duration_s": 2.868997,
+      "changed_metrics": 0,
+      "counters_incremented": 0,
+      "deltas": []
+    },
+    "ingestion": {
+      "before": "2026-04-12T14:23:31.325811",
+      "after": "2026-04-12T14:23:34.346524",
+      "duration_s": 3.020713,
+      "changed_metrics": 0,
+      "counters_incremented": 0,
+      "deltas": []
+    }
+  }
+}

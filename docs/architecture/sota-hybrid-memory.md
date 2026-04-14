@@ -357,5 +357,6 @@ Dima (Person) --LIVES_IN--> Saint Petersburg (Location)
 
 ## See also
 
+- [SOTA-memory status and graph contours](./sota-memory-status-and-graph.md) — сводный статус реализации, три способа доступа к графу, диаграммы
 - [SOTA query paths (Path A vs Path B, AgREE inside `/v1/query`)](./sota-query-paths.md)
 - [Ingestion log correlation (`X-Request-ID`)](../ops/INGESTION_LOG_CORRELATION.md)

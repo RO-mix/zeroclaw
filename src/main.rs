@@ -96,6 +96,9 @@ mod heartbeat;
 mod hooks;
 mod i18n;
 mod identity;
+mod ingest {
+    pub use zeroclaw::ingest::*;
+}
 mod integrations;
 mod llm {
     pub use zeroclaw::llm::*;

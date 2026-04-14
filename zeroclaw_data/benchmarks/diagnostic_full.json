@@ -1,0 +1,1308 @@
+{
+  "timestamp": "2026-04-12T11:57:48.375496+00:00",
+  "diagnostics": [
+    {
+      "name": "D1_QueryIntentClassifier",
+      "passed": 20,
+      "failed": 0,
+      "total": 20,
+      "latency_mean_ms": 0.11712999985320494,
+      "latency_p50_ms": 0.08749999688006938,
+      "latency_p95_ms": 0.6655999895883724,
+      "details": [
+        {
+          "name": "intent:??? ???????? ??????????? ?????????",
+          "passed": true,
+          "latency_ms": 0.6655999895883724,
+          "details": {
+            "expected": "FACTUAL",
+            "acceptable": [],
+            "got": "FACTUAL",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:What is the retrieval pipeline?",
+          "passed": true,
+          "latency_ms": 0.13390000094659626,
+          "details": {
+            "expected": "FACTUAL",
+            "acceptable": [],
+            "got": "FACTUAL",
+            "confidence": 0.5,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:????? ??? ?????? MultiplexMemory?",
+          "passed": true,
+          "latency_ms": 0.08749999688006938,
+          "details": {
+            "expected": "FACTUAL",
+            "acceptable": [],
+            "got": "FACTUAL",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:????? ?????? ?????? ?????????? ????",
+          "passed": true,
+          "latency_ms": 0.08600000001024455,
+          "details": {
+            "expected": "LEGAL_BASIS",
+            "acceptable": [],
+            "got": "LEGAL_BASIS",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:What regulation applies to data retention?",
+          "passed": true,
+          "latency_ms": 0.10089999705087394,
+          "details": {
+            "expected": "LEGAL_BASIS",
+            "acceptable": [
+              "FACTUAL"
+            ],
+            "got": "FACTUAL",
+            "confidence": 0.5,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:??????????? ?? ??????? ?????",
+          "passed": true,
+          "latency_ms": 0.076299998909235,
+          "details": {
+            "expected": "LEGAL_BASIS",
+            "acceptable": [],
+            "got": "LEGAL_BASIS",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:?????? SQLite ? Qdrant",
+          "passed": true,
+          "latency_ms": 0.10259999544359744,
+          "details": {
+            "expected": "COMPARISON",
+            "acceptable": [],
+            "got": "COMPARISON",
+            "confidence": 1.0,
+            "strategy": "graph_weighted"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:What is the difference between BFS and PageRank?",
+          "passed": true,
+          "latency_ms": 0.119399992399849,
+          "details": {
+            "expected": "COMPARISON",
+            "acceptable": [
+              "FACTUAL"
+            ],
+            "got": "FACTUAL",
+            "confidence": 0.333,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:SQLite vs Qdrant backends",
+          "passed": true,
+          "latency_ms": 0.07449999975506216,
+          "details": {
+            "expected": "COMPARISON",
+            "acceptable": [],
+            "got": "COMPARISON",
+            "confidence": 1.0,
+            "strategy": "graph_weighted"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:?????? ?????????? ????????",
+          "passed": true,
+          "latency_ms": 0.07199999527074397,
+          "details": {
+            "expected": "TIMELINE",
+            "acceptable": [],
+            "got": "TIMELINE",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:What is the timeline of development?",
+          "passed": true,
+          "latency_ms": 0.0931999966269359,
+          "details": {
+            "expected": "TIMELINE",
+            "acceptable": [
+              "FACTUAL"
+            ],
+            "got": "FACTUAL",
+            "confidence": 0.333,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:Show the sequence of pipeline stages",
+          "passed": true,
+          "latency_ms": 0.102700010756962,
+          "details": {
+            "expected": "TIMELINE",
+            "acceptable": [],
+            "got": "TIMELINE",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:?????? ????? ???????????",
+          "passed": true,
+          "latency_ms": 0.06949999078642577,
+          "details": {
+            "expected": "SUMMARY",
+            "acceptable": [],
+            "got": "SUMMARY",
+            "confidence": 1.0,
+            "strategy": "vector_expand"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:Give me a brief overview of the system",
+          "passed": true,
+          "latency_ms": 0.10130000009667128,
+          "details": {
+            "expected": "SUMMARY",
+            "acceptable": [],
+            "got": "SUMMARY",
+            "confidence": 1.0,
+            "strategy": "vector_expand"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:Summarize the memory layers",
+          "passed": true,
+          "latency_ms": 0.07619999814778566,
+          "details": {
+            "expected": "SUMMARY",
+            "acceptable": [],
+            "got": "SUMMARY",
+            "confidence": 1.0,
+            "strategy": "vector_expand"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:??? ????? AgREE?",
+          "passed": true,
+          "latency_ms": 0.05990000499878079,
+          "details": {
+            "expected": "ENTITY_LOOKUP",
+            "acceptable": [
+              "FACTUAL"
+            ],
+            "got": "FACTUAL",
+            "confidence": 0.5,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:??? ????? MultiplexMemory?",
+          "passed": true,
+          "latency_ms": 0.06900000153109431,
+          "details": {
+            "expected": "ENTITY_LOOKUP",
+            "acceptable": [
+              "FACTUAL"
+            ],
+            "got": "FACTUAL",
+            "confidence": 0.5,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:Tell me about PageRank in graph stage",
+          "passed": true,
+          "latency_ms": 0.10210000618826598,
+          "details": {
+            "expected": "ENTITY_LOOKUP",
+            "acceptable": [],
+            "got": "ENTITY_LOOKUP",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:random gibberish asdf qwerty",
+          "passed": true,
+          "latency_ms": 0.07980001100804657,
+          "details": {
+            "expected": "EXPLORATORY",
+            "acceptable": [],
+            "got": "EXPLORATORY",
+            "confidence": 1.0,
+            "strategy": "graph_weighted"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:xyzzy plugh abracadabra",
+          "passed": true,
+          "latency_ms": 0.07020001066848636,
+          "details": {
+            "expected": "EXPLORATORY",
+            "acceptable": [],
+            "got": "EXPLORATORY",
+            "confidence": 1.0,
+            "strategy": "graph_weighted"
+          },
+          "error": ""
+        }
+      ],
+      "bugs_found": [
+        "BUG#13 confirmed: EXPLORATORY confidence=1.0 on 'random gibberish asdf qwerty'",
+        "BUG#13 confirmed: EXPLORATORY confidence=1.0 on 'xyzzy plugh abracadabra'"
+      ]
+    },
+    {
+      "name": "D2_QueryDecomposer",
+      "passed": 30,
+      "failed": 0,
+      "total": 30,
+      "latency_mean_ms": 0.2639900005306117,
+      "latency_p50_ms": 0.19659999816212803,
+      "latency_p95_ms": 0.7996999920578673,
+      "details": [
+        {
+          "name": "decompose:What is X?",
+          "passed": true,
+          "latency_ms": 0.9878999990178272,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 0,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Who built it?",
+          "passed": true,
+          "latency_ms": 0.17670000670477748,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 1,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Explain BFS",
+          "passed": true,
+          "latency_ms": 0.12840000272262841,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 2,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Compare SQLite vs Qdrant for storage",
+          "passed": true,
+          "latency_ms": 0.7996999920578673,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 4,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:What is the difference between BFS and PageRank?",
+          "passed": true,
+          "latency_ms": 0.720199997886084,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:?????? SQLite ?????? Qdrant",
+          "passed": true,
+          "latency_ms": 0.19659999816212803,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 4,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:How does MultiplexMemory connect to Grafeo?",
+          "passed": true,
+          "latency_ms": 0.1996000064536929,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:How does AgREE relate to LocalGraphBuilder?",
+          "passed": true,
+          "latency_ms": 0.17919999663718045,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:What happens if Grafeo is down?",
+          "passed": true,
+          "latency_ms": 0.3428000054555014,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 2,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:What happens when the pipeline fails?",
+          "passed": true,
+          "latency_ms": 0.17640000442042947,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 2,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Explain the retrieval pipeline and the memory laye",
+          "passed": true,
+          "latency_ms": 0.2373000024817884,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 2,
+            "is_complex": true,
+            "keywords": 6,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:List BFS traversal and PageRank scoring algorithms",
+          "passed": true,
+          "latency_ms": 0.1917000045068562,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 2,
+            "is_complex": true,
+            "keywords": 6,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Which layers have the most throughput?",
+          "passed": true,
+          "latency_ms": 0.15330000314861536,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:",
+          "passed": true,
+          "latency_ms": 0.0788999896030873,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 0,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "passed": true,
+          "latency_ms": 0.6043999892426655,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": true,
+            "keywords": 1,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Hello unicode test text",
+          "passed": true,
+          "latency_ms": 0.109200002043508,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 4,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:BFS and A",
+          "passed": true,
+          "latency_ms": 0.07950000872369856,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 1,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:How does MultiplexMemory connect to SchemaGraphBui",
+          "passed": true,
+          "latency_ms": 0.2057999954558909,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:StaticSchemaGraphBuilder versus DynamicLocalGraphB",
+          "passed": true,
+          "latency_ms": 0.2136999974027276,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 4,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Explain BFS traversal and PageRank scoring and Lou",
+          "passed": true,
+          "latency_ms": 0.2767999976640567,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 9,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Describe memory",
+          "passed": true,
+          "latency_ms": 0.0909000082174316,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 2,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:What is the full architecture of the Graph-RAG ret",
+          "passed": true,
+          "latency_ms": 0.25680000544525683,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": true,
+            "keywords": 9,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:How does AgREE detect gaps?",
+          "passed": true,
+          "latency_ms": 0.13810000382363796,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:????? ????????? ???????????? ? ??? ?????",
+          "passed": true,
+          "latency_ms": 0.16820000018924475,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Which entity extraction approach yields the most a",
+          "passed": true,
+          "latency_ms": 0.23620000865776092,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": true,
+            "keywords": 9,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "sweep:len=59",
+          "passed": true,
+          "latency_ms": 0.1604999997653067,
+          "details": {
+            "query_len": 59,
+            "threshold": 80,
+            "is_complex": false,
+            "expected_complex": false
+          },
+          "error": ""
+        },
+        {
+          "name": "sweep:len=86",
+          "passed": true,
+          "latency_ms": 0.18229999113827944,
+          "details": {
+            "query_len": 86,
+            "threshold": 80,
+            "is_complex": true,
+            "expected_complex": true
+          },
+          "error": ""
+        },
+        {
+          "name": "sweep:len=102",
+          "passed": true,
+          "latency_ms": 0.19109999993816018,
+          "details": {
+            "query_len": 102,
+            "threshold": 80,
+            "is_complex": true,
+            "expected_complex": true
+          },
+          "error": ""
+        },
+        {
+          "name": "sweep:len=119",
+          "passed": true,
+          "latency_ms": 0.21909999486524612,
+          "details": {
+            "query_len": 119,
+            "threshold": 80,
+            "is_complex": true,
+            "expected_complex": true
+          },
+          "error": ""
+        },
+        {
+          "name": "sweep:len=134",
+          "passed": true,
+          "latency_ms": 0.218400004087016,
+          "details": {
+            "query_len": 134,
+            "threshold": 80,
+            "is_complex": true,
+            "expected_complex": true
+          },
+          "error": ""
+        }
+      ],
+      "bugs_found": []
+    },
+    {
+      "name": "D4_GrafeoAlgorithms",
+      "passed": 8,
+      "failed": 0,
+      "total": 8,
+      "latency_mean_ms": 3.5019000012349957,
+      "latency_p50_ms": 2.754300003289245,
+      "latency_p95_ms": 8.404800013522618,
+      "details": [
+        {
+          "name": "setup",
+          "passed": true,
+          "latency_ms": 0.0,
+          "details": {
+            "nodes": 10,
+            "edges": 12
+          },
+          "error": ""
+        },
+        {
+          "name": "BFS_1hop",
+          "passed": true,
+          "latency_ms": 3.038499999092892,
+          "details": {
+            "rows": 3,
+            "status": 200
+          },
+          "error": ""
+        },
+        {
+          "name": "BFS_2hop",
+          "passed": true,
+          "latency_ms": 2.754300003289245,
+          "details": {
+            "rows": 7,
+            "status": 200
+          },
+          "error": ""
+        },
+        {
+          "name": "BFS_3hop",
+          "passed": true,
+          "latency_ms": 2.412899993942119,
+          "details": {
+            "rows": 9,
+            "status": 200
+          },
+          "error": ""
+        },
+        {
+          "name": "MatchAll",
+          "passed": true,
+          "latency_ms": 2.2356999979820102,
+          "details": {
+            "rows": 10,
+            "status": 200
+          },
+          "error": ""
+        },
+        {
+          "name": "CountEdges",
+          "passed": true,
+          "latency_ms": 2.165199999581091,
+          "details": {
+            "rows": 1,
+            "status": 200
+          },
+          "error": ""
+        },
+        {
+          "name": "KeywordFilter",
+          "passed": true,
+          "latency_ms": 8.404800013522618,
+          "details": {
+            "rows": 4,
+            "status": 200
+          },
+          "error": ""
+        },
+        {
+          "name": "cleanup",
+          "passed": true,
+          "latency_ms": 0.0,
+          "details": {},
+          "error": ""
+        }
+      ],
+      "bugs_found": []
+    },
+    {
+      "name": "D5_AgREELoop",
+      "passed": 19,
+      "failed": 0,
+      "total": 19,
+      "latency_mean_ms": 0.10080000142539468,
+      "latency_p50_ms": 0.11530000483617187,
+      "latency_p95_ms": 0.1939999929163605,
+      "details": [
+        {
+          "name": "agree:perfect_graph",
+          "passed": true,
+          "latency_ms": 0.1939999929163605,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 1.0,
+            "gaps": 0,
+            "cc_count": 1,
+            "kw_coverage": 1.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:disconnected",
+          "passed": true,
+          "latency_ms": 0.18200000340584666,
+          "details": {
+            "expected": "GAPS_FOUND",
+            "got": "GAPS_FOUND",
+            "coverage": 0.06,
+            "gaps": 5,
+            "cc_count": 6,
+            "kw_coverage": 0.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:partial_keywords",
+          "passed": true,
+          "latency_ms": 0.13760000001639128,
+          "details": {
+            "expected": "GAPS_FOUND",
+            "got": "GAPS_FOUND",
+            "coverage": 0.485,
+            "gaps": 3,
+            "cc_count": 1,
+            "kw_coverage": 0.2
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:all_keywords_covered",
+          "passed": true,
+          "latency_ms": 0.11530000483617187,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 0.85,
+            "gaps": 0,
+            "cc_count": 2,
+            "kw_coverage": 0.8
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:empty_graph_autopass",
+          "passed": true,
+          "latency_ms": 0.00890000956133008,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 1.0,
+            "gaps": 0,
+            "cc_count": 0,
+            "kw_coverage": 0.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:just_below_threshold",
+          "passed": true,
+          "latency_ms": 0.14170000213198364,
+          "details": {
+            "expected": "GAPS_FOUND",
+            "got": "GAPS_FOUND",
+            "coverage": 0.425,
+            "gaps": 4,
+            "cc_count": 3,
+            "kw_coverage": 0.2
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:strong_single_community",
+          "passed": true,
+          "latency_ms": 0.09099999442696571,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 1.0,
+            "gaps": 0,
+            "cc_count": 1,
+            "kw_coverage": 1.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:many_components_no_bridges",
+          "passed": true,
+          "latency_ms": 0.15780000831000507,
+          "details": {
+            "expected": "GAPS_FOUND",
+            "got": "GAPS_FOUND",
+            "coverage": 0.0,
+            "gaps": 5,
+            "cc_count": 8,
+            "kw_coverage": 0.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:coverage_below_threshold_no_gaps_test",
+          "passed": true,
+          "latency_ms": 0.08870000601746142,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 1.0,
+            "gaps": 0,
+            "cc_count": 1,
+            "kw_coverage": 1.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:good_bridges_low_cc",
+          "passed": true,
+          "latency_ms": 0.08260000322479755,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 0.79,
+            "gaps": 0,
+            "cc_count": 2,
+            "kw_coverage": 0.6
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:no_keywords_match",
+          "passed": true,
+          "latency_ms": 0.1303999888477847,
+          "details": {
+            "expected": "GAPS_FOUND",
+            "got": "GAPS_FOUND",
+            "coverage": 0.3,
+            "gaps": 4,
+            "cc_count": 1,
+            "kw_coverage": 0.0
+          },
+          "error": ""
+        },
+        {
+          "name": "agree:large_graph_sufficient",
+          "passed": true,
+          "latency_ms": 0.09580000187270343,
+          "details": {
+            "expected": "SUFFICIENT",
+            "got": "SUFFICIENT",
+            "coverage": 1.0,
+            "gaps": 0,
+            "cc_count": 1,
+            "kw_coverage": 1.0
+          },
+          "error": ""
+        },
+        {
+          "name": "autopass:nodes=0",
+          "passed": true,
+          "latency_ms": 0.008700008038431406,
+          "details": {
+            "node_count": 0,
+            "autopass": true,
+            "verdict": "SUFFICIENT"
+          },
+          "error": ""
+        },
+        {
+          "name": "autopass:nodes=1",
+          "passed": true,
+          "latency_ms": 0.006699992809444666,
+          "details": {
+            "node_count": 1,
+            "autopass": true,
+            "verdict": "SUFFICIENT"
+          },
+          "error": ""
+        },
+        {
+          "name": "autopass:nodes=2",
+          "passed": true,
+          "latency_ms": 0.006000002031214535,
+          "details": {
+            "node_count": 2,
+            "autopass": true,
+            "verdict": "SUFFICIENT"
+          },
+          "error": ""
+        },
+        {
+          "name": "autopass:nodes=3",
+          "passed": true,
+          "latency_ms": 0.13630000466946512,
+          "details": {
+            "node_count": 3,
+            "autopass": false,
+            "verdict": "GAPS_FOUND"
+          },
+          "error": ""
+        },
+        {
+          "name": "autopass:nodes=4",
+          "passed": true,
+          "latency_ms": 0.13010000111535192,
+          "details": {
+            "node_count": 4,
+            "autopass": false,
+            "verdict": "GAPS_FOUND"
+          },
+          "error": ""
+        },
+        {
+          "name": "substring_fp:api_in_mapping",
+          "passed": true,
+          "latency_ms": 0.0,
+          "details": {
+            "kw_coverage": 0.0,
+            "verdict": "GAPS_FOUND"
+          },
+          "error": ""
+        },
+        {
+          "name": "permissive_coverage",
+          "passed": true,
+          "latency_ms": 0.0,
+          "details": {
+            "coverage": 1.0,
+            "verdict": "SUFFICIENT",
+            "gaps": 0
+          },
+          "error": ""
+        }
+      ],
+      "bugs_found": [
+        "BUG#3 confirmed: auto-pass at 0 nodes (min_nodes_for_eval=3)",
+        "BUG#3 confirmed: auto-pass at 1 nodes (min_nodes_for_eval=3)",
+        "BUG#3 confirmed: auto-pass at 2 nodes (min_nodes_for_eval=3)"
+      ]
+    },
+    {
+      "name": "D6_PipelineE2E",
+      "passed": 12,
+      "failed": 0,
+      "total": 12,
+      "latency_mean_ms": 637.6490333313996,
+      "latency_p50_ms": 629.6676000056323,
+      "latency_p95_ms": 822.8422999964096,
+      "details": [
+        {
+          "name": "e2e:L1_01",
+          "passed": true,
+          "latency_ms": 391.2179000035394,
+          "details": {
+            "level": "L1",
+            "total_ms": 59,
+            "graph_seed_count": 2,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 1,
+            "entity_total": 1,
+            "entity_recall": 1.0,
+            "pipeline_stages": {
+              "total_ms": 59
+            }
+          },
+          "error": ""
+        },
+        {
+          "name": "e2e:L1_02",
+          "passed": true,
+          "latency_ms": 594.0067999908933,
+          "details": {
+            "level": "L1",
+            "total_ms": 257,
+            "graph_seed_count": 14,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 1,
+            "entity_total": 1,
+            "entity_recall": 1.0,
+            "pipeline_stages": {
+              "total_ms": 257
+            }
+          },
+          "error": ""
+        },
+        {
+          "name": "e2e:L1_03",
+          "passed": true,
+          "latency_ms": 503.17850000283215,
+          "details": {
+            "level": "L1",
+            "total_ms": 158,
+            "graph_seed_count": 1,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 1,
+            "entity_total": 1,
+            "entity_recall": 1.0,
+            "pipeline_stages": {
+              "total_ms": 158
+            }
+          },
+          "error": ""
+        },
+        {
+          "name": "e2e:L2_01",
+          "passed": true,
+          "latency_ms": 604.6968999871751,
+          "details": {
+            "level": "L2",
+            "total_ms": 270,
+            "graph_seed_count": 18,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 2,
+            "entity_total": 2,
+            "entity_recall": 1.0,
+            "pipeline_stages": {
+              "total_ms": 270
+            }
+          },
+          "error": ""
+        },
+        {
+          "name": "e2e:L2_02",
+          "passed": true,
+          "latency_ms": 667.8717000031611,
+          "details": {
+            "level": "L2",
+            "total_ms": 341,
+            "graph_seed_count": 5,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 2,
+            "entity_total": 2,
+            "entity_recall": 1.0,
+            "pipeline_stages": {
+              "total_ms": 341
+            }
+          },
+          "error": ""
+        },
+        {
+          "name": "e2e:L2_03",
+          "passed": true,
+          "latency_ms": 603.7891000014497,
+          "details": {
+            "level": "L2",
+            "total_ms": 274,
+            "graph_seed_count": 0,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 0,
+            "entity_total": 1,
+            "entity_recall": 0.0,
+            "pipeline_stages": {
+              "total_ms": 274
+            }
+          },
+          "error": ""
+        },
+        {
+          "name": "e2e:L3_01",
+          "passed": true,
+          "latency_ms": 629.6676000056323,
+          "details": {
+            "level": "L3",
+            "total_ms": 307,
+            "graph_seed_count": 8,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 0,
+            "entity_total": 3,
+            "entity_recall": 0.0,
+            "pipeline_stages": {
+              "total_ms": 307
+            }
+          },
+          "error": ""
+        },
+        {
+          "name": "e2e:L3_02",
+          "passed": true,
+          "latency_ms": 622.2927999915555,
+          "details": {
+            "level": "L3",
+            "total_ms": 284,
+            "graph_seed_count": 2,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 1,
+            "entity_total": 1,
+            "entity_recall": 1.0,
+            "pipeline_stages": {
+              "total_ms": 284
+            }
+          },
+          "error": ""
+        },
+        {
+          "name": "e2e:L3_03",
+          "passed": true,
+          "latency_ms": 763.8966999948025,
+          "details": {
+            "level": "L3",
+            "total_ms": 409,
+            "graph_seed_count": 7,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 0,
+            "entity_total": 2,
+            "entity_recall": 0.0,
+            "pipeline_stages": {
+              "total_ms": 409
+            }
+          },
+          "error": ""
+        },
+        {
+          "name": "e2e:L4_01",
+          "passed": true,
+          "latency_ms": 694.9165999976685,
+          "details": {
+            "level": "L4",
+            "total_ms": 351,
+            "graph_seed_count": 7,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 0,
+            "entity_total": 4,
+            "entity_recall": 0.0,
+            "pipeline_stages": {
+              "total_ms": 351
+            }
+          },
+          "error": ""
+        },
+        {
+          "name": "e2e:L4_02",
+          "passed": true,
+          "latency_ms": 753.4115000016754,
+          "details": {
+            "level": "L4",
+            "total_ms": 369,
+            "graph_seed_count": 5,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 1,
+            "entity_total": 1,
+            "entity_recall": 1.0,
+            "pipeline_stages": {
+              "total_ms": 369
+            }
+          },
+          "error": ""
+        },
+        {
+          "name": "e2e:L4_03",
+          "passed": true,
+          "latency_ms": 822.8422999964096,
+          "details": {
+            "level": "L4",
+            "total_ms": 374,
+            "graph_seed_count": 1,
+            "passage_count": 0,
+            "agree_verdict": "SUFFICIENT",
+            "agree_coverage": 1.0,
+            "entity_hits": 1,
+            "entity_total": 1,
+            "entity_recall": 1.0,
+            "pipeline_stages": {
+              "total_ms": 374
+            }
+          },
+          "error": ""
+        }
+      ],
+      "bugs_found": [
+        "METRIC L1: avg_ms=158 entity_recall=3/3",
+        "METRIC L2: avg_ms=295 entity_recall=4/5",
+        "METRIC L3: avg_ms=333 entity_recall=1/6",
+        "METRIC L4: avg_ms=365 entity_recall=2/6"
+      ]
+    }
+  ],
+  "summary": {
+    "total_passed": 89,
+    "total_failed": 0,
+    "bugs_found": [
+      "BUG#13 confirmed: EXPLORATORY confidence=1.0 on 'random gibberish asdf qwerty'",
+      "BUG#13 confirmed: EXPLORATORY confidence=1.0 on 'xyzzy plugh abracadabra'",
+      "BUG#3 confirmed: auto-pass at 0 nodes (min_nodes_for_eval=3)",
+      "BUG#3 confirmed: auto-pass at 1 nodes (min_nodes_for_eval=3)",
+      "BUG#3 confirmed: auto-pass at 2 nodes (min_nodes_for_eval=3)",
+      "METRIC L1: avg_ms=158 entity_recall=3/3",
+      "METRIC L2: avg_ms=295 entity_recall=4/5",
+      "METRIC L3: avg_ms=333 entity_recall=1/6",
+      "METRIC L4: avg_ms=365 entity_recall=2/6"
+    ]
+  }
+}

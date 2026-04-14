@@ -1,0 +1,35 @@
+{
+  "timestamp": "2026-04-12T14:23:29.898620+00:00",
+  "total_duration_ms": 7197.020399995381,
+  "phases": [
+    {
+      "phase": 2,
+      "name": "Ingest Benchmark Document",
+      "status": "passed",
+      "duration_ms": 7196.49919999938,
+      "details": {
+        "chunks": 51,
+        "entities": 162,
+        "relations": 45,
+        "upserted_to_qdrant": 0
+      },
+      "errors": []
+    }
+  ],
+  "service_health": [],
+  "algorithm_benchmarks": [],
+  "graph_rag_results": [],
+  "multi_turn_results": null,
+  "prometheus_deltas": null,
+  "ingestion_metrics": null,
+  "ablation_results": null,
+  "summary": {
+    "phases_passed": 1,
+    "phases_failed": 0,
+    "phases_skipped": 0,
+    "total_phases": 1,
+    "algorithm_benchmarks_passed": 0,
+    "algorithm_benchmarks_total": 0,
+    "overall_status": "PASSED"
+  }
+}

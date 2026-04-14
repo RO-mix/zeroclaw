@@ -1,0 +1,1079 @@
+{
+  "timestamp": "2026-04-12T10:56:05.344671",
+  "total_duration_ms": 6935.491600001114,
+  "phases": [
+    {
+      "phase": 1,
+      "name": "Service Health Check",
+      "status": "failed",
+      "duration_ms": 4881.059000006644,
+      "details": {
+        "services": [
+          {
+            "name": "qdrant",
+            "url": "http://localhost:6444",
+            "available": true,
+            "latency_ms": 19.88760000676848,
+            "error": ""
+          },
+          {
+            "name": "grafeo",
+            "url": "http://localhost:7474",
+            "available": true,
+            "latency_ms": 6.111499998951331,
+            "error": ""
+          },
+          {
+            "name": "honcho",
+            "url": "http://localhost:8000",
+            "available": false,
+            "latency_ms": 0.0,
+            "error": "All connection attempts failed"
+          },
+          {
+            "name": "embedding",
+            "url": "localhost:7777",
+            "available": true,
+            "latency_ms": 0.0,
+            "error": ""
+          },
+          {
+            "name": "ingestion",
+            "url": "http://localhost:8888",
+            "available": true,
+            "latency_ms": 9.03039998956956,
+            "error": ""
+          },
+          {
+            "name": "gateway",
+            "url": "http://localhost:8080",
+            "available": false,
+            "latency_ms": 0.0,
+            "error": ""
+          },
+          {
+            "name": "redis",
+            "url": "localhost:6380",
+            "available": true,
+            "latency_ms": 0.0,
+            "error": ""
+          }
+        ]
+      },
+      "errors": [
+        "honcho: All connection attempts failed",
+        "gateway: unavailable"
+      ]
+    },
+    {
+      "phase": 2,
+      "name": "Ingest Benchmark Document",
+      "status": "passed",
+      "duration_ms": 692.9187999921851,
+      "details": {
+        "chunks": 51,
+        "entities": 162,
+        "relations": 45,
+        "upserted_to_qdrant": 0
+      },
+      "errors": []
+    },
+    {
+      "phase": 3,
+      "name": "Prometheus Baseline Scrape",
+      "status": "passed",
+      "duration_ms": 634.8051999957534,
+      "details": {
+        "sources_captured": {
+          "zeroclaw": false,
+          "ingestion": true
+        }
+      },
+      "errors": []
+    },
+    {
+      "phase": 8,
+      "name": "Ingestion Service Metrics",
+      "status": "passed",
+      "duration_ms": 297.37410000234377,
+      "details": {
+        "metrics": {
+          "latencies": {
+            "extract_keywords": {
+              "count": 1,
+              "mean_ms": 0.37,
+              "p50_ms": 0.37,
+              "p95_ms": 0.37,
+              "p99_ms": 0.37
+            },
+            "decompose_deterministic": {
+              "count": 1,
+              "mean_ms": 1.02,
+              "p50_ms": 1.02,
+              "p95_ms": 1.02,
+              "p99_ms": 1.02
+            }
+          },
+          "counters": {
+            "decompose_total": 1
+          },
+          "quality": {}
+        }
+      },
+      "errors": []
+    },
+    {
+      "phase": 9,
+      "name": "Algorithm Micro-Benchmarks",
+      "status": "passed",
+      "duration_ms": 427.34130000462756,
+      "details": {
+        "benchmarks": [
+          {
+            "name": "decompose: What is MultiplexMemory?",
+            "category": "decomposer",
+            "latency_ms": 0.9674999892013147,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 1
+            }
+          },
+          {
+            "name": "decompose: How does Qdrant differ from Grafeo?",
+            "category": "decomposer",
+            "latency_ms": 1.375199994072318,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 3,
+              "is_complex": true,
+              "keywords": 3
+            }
+          },
+          {
+            "name": "decompose: What happens if the graph database is down?",
+            "category": "decomposer",
+            "latency_ms": 0.3369000041857362,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 4
+            }
+          },
+          {
+            "name": "decompose: How does MultiplexMemory connect to Grafeo through",
+            "category": "decomposer",
+            "latency_ms": 0.2229000092484057,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 3,
+              "is_complex": true,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: Compare Static Schema Graph and Dynamic Local Grap",
+            "category": "decomposer",
+            "latency_ms": 0.4154999915044755,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 10
+            }
+          },
+          {
+            "name": "decompose: What are the 5 memory layers and what role does ea",
+            "category": "decomposer",
+            "latency_ms": 0.21649998961947858,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: Explain RRF fusion and how it combines results fro",
+            "category": "decomposer",
+            "latency_ms": 0.25859999004751444,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 3,
+              "is_complex": true,
+              "keywords": 9
+            }
+          },
+          {
+            "name": "decompose: What is the AgREE loop and how does it use connect",
+            "category": "decomposer",
+            "latency_ms": 0.27579999004956335,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 7
+            }
+          },
+          {
+            "name": "decompose: If Qdrant returns 10 results and Grafeo returns 5 ",
+            "category": "decomposer",
+            "latency_ms": 0.2710999979171902,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 8
+            }
+          },
+          {
+            "name": "decompose: Describe the full query pipeline from user questio",
+            "category": "decomposer",
+            "latency_ms": 0.20920000679325312,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 9
+            }
+          },
+          {
+            "name": "decompose: What is ZeroClaw?",
+            "category": "decomposer",
+            "latency_ms": 0.08880000677891076,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 1
+            }
+          },
+          {
+            "name": "decompose: List all retrieval stages",
+            "category": "decomposer",
+            "latency_ms": 0.10350000229664147,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 4
+            }
+          },
+          {
+            "name": "decompose: How does BFS expansion work in graph_rag?",
+            "category": "decomposer",
+            "latency_ms": 0.15029999485705048,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 4
+            }
+          },
+          {
+            "name": "decompose: What is the role of confidence scores in entity ex",
+            "category": "decomposer",
+            "latency_ms": 0.19710000196937472,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: How are chunk IDs linked to graph entities?",
+            "category": "decomposer",
+            "latency_ms": 0.15999999595806003,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: What is the difference between dense and sparse ve",
+            "category": "decomposer",
+            "latency_ms": 0.3062000032514334,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 3,
+              "is_complex": true,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: Explain keyword extraction and stop word filtering",
+            "category": "decomposer",
+            "latency_ms": 0.2023999986704439,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 6
+            }
+          },
+          {
+            "name": "decompose: How does the LocalGraphBuilder create cross-passag",
+            "category": "decomposer",
+            "latency_ms": 0.18109999655280262,
+            "success": true,
+            "details": {
+              "tier": "PASSTHROUGH",
+              "sub_questions": 1,
+              "is_complex": false,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "decompose: What Grafeo algorithms are used and for what purpo",
+            "category": "decomposer",
+            "latency_ms": 0.2094000083161518,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 2,
+              "is_complex": true,
+              "keywords": 4
+            }
+          },
+          {
+            "name": "decompose: Summarize the reranking strategy: BGE vs ColBERT",
+            "category": "decomposer",
+            "latency_ms": 0.2032000047620386,
+            "success": true,
+            "details": {
+              "tier": "DETERMINISTIC",
+              "sub_questions": 3,
+              "is_complex": true,
+              "keywords": 5
+            }
+          },
+          {
+            "name": "BFS_1hop",
+            "category": "grafeo",
+            "latency_ms": 3.0509000062011182,
+            "success": true,
+            "details": {
+              "rows": 2,
+              "status": 200
+            }
+          },
+          {
+            "name": "BFS_2hop",
+            "category": "grafeo",
+            "latency_ms": 3.7969999975757673,
+            "success": true,
+            "details": {
+              "rows": 5,
+              "status": 200
+            }
+          },
+          {
+            "name": "BFS_3hop",
+            "category": "grafeo",
+            "latency_ms": 3.0602999904658645,
+            "success": true,
+            "details": {
+              "rows": 5,
+              "status": 200
+            }
+          },
+          {
+            "name": "MatchAll",
+            "category": "grafeo",
+            "latency_ms": 2.5716999953147024,
+            "success": true,
+            "details": {
+              "rows": 5,
+              "status": 200
+            }
+          },
+          {
+            "name": "CountEdges",
+            "category": "grafeo",
+            "latency_ms": 3.5340000031283125,
+            "success": true,
+            "details": {
+              "rows": 1,
+              "status": 200
+            }
+          },
+          {
+            "name": "KeywordFilter",
+            "category": "grafeo",
+            "latency_ms": 11.650900007225573,
+            "success": true,
+            "details": {
+              "rows": 2,
+              "status": 200
+            }
+          },
+          {
+            "name": "agree_well_connected",
+            "category": "agree",
+            "latency_ms": 0.21500000730156898,
+            "success": false,
+            "details": {
+              "verdict": "GAPS_FOUND",
+              "expected": "SUFFICIENT",
+              "coverage": 0.7
+            }
+          },
+          {
+            "name": "agree_disconnected",
+            "category": "agree",
+            "latency_ms": 0.1866000093286857,
+            "success": true,
+            "details": {
+              "verdict": "GAPS_FOUND",
+              "expected": "GAPS_FOUND",
+              "coverage": 0.37
+            }
+          },
+          {
+            "name": "agree_partial_coverage",
+            "category": "agree",
+            "latency_ms": 0.12870000500697643,
+            "success": true,
+            "details": {
+              "verdict": "GAPS_FOUND",
+              "expected": "GAPS_FOUND",
+              "coverage": 0.46
+            }
+          },
+          {
+            "name": "agree_good_bridges",
+            "category": "agree",
+            "latency_ms": 0.09989998943638057,
+            "success": false,
+            "details": {
+              "verdict": "GAPS_FOUND",
+              "expected": "SUFFICIENT",
+              "coverage": 0.7
+            }
+          },
+          {
+            "name": "agree_empty_graph",
+            "category": "agree",
+            "latency_ms": 0.011399999493733048,
+            "success": true,
+            "details": {
+              "verdict": "SUFFICIENT",
+              "expected": "SUFFICIENT",
+              "coverage": 1.0
+            }
+          },
+          {
+            "name": "agree_large_well_connected",
+            "category": "agree",
+            "latency_ms": 0.11490000179037452,
+            "success": false,
+            "details": {
+              "verdict": "GAPS_FOUND",
+              "expected": "SUFFICIENT",
+              "coverage": 0.7
+            }
+          },
+          {
+            "name": "agree_many_components",
+            "category": "agree",
+            "latency_ms": 0.15779999375808984,
+            "success": true,
+            "details": {
+              "verdict": "GAPS_FOUND",
+              "expected": "GAPS_FOUND",
+              "coverage": 0.25
+            }
+          },
+          {
+            "name": "agree_weak_bridges",
+            "category": "agree",
+            "latency_ms": 0.09980000322684646,
+            "success": true,
+            "details": {
+              "verdict": "GAPS_FOUND",
+              "expected": "GAPS_FOUND",
+              "coverage": 0.61
+            }
+          },
+          {
+            "name": "agree_strong_coverage",
+            "category": "agree",
+            "latency_ms": 0.0897999998414889,
+            "success": true,
+            "details": {
+              "verdict": "SUFFICIENT",
+              "expected": "SUFFICIENT",
+              "coverage": 0.987
+            }
+          },
+          {
+            "name": "agree_no_keywords",
+            "category": "agree",
+            "latency_ms": 0.11949999316129833,
+            "success": true,
+            "details": {
+              "verdict": "GAPS_FOUND",
+              "expected": "GAPS_FOUND",
+              "coverage": 0.55
+            }
+          },
+          {
+            "name": "qdrant_init",
+            "category": "qdrant",
+            "latency_ms": 0,
+            "success": false,
+            "details": {
+              "error": "The grpc package installed is at version 1.78.1, but the generated code in protos/inference_pb2_grpc.py depends on grpcio>=1.80.0. Please upgrade your grpc module to grpcio>=1.80.0 or downgrade your generated code using grpcio-tools<=1.78.1."
+            }
+          }
+        ]
+      },
+      "errors": []
+    },
+    {
+      "phase": 10,
+      "name": "Report Generation",
+      "status": "passed",
+      "duration_ms": 0.07419999747071415,
+      "details": {
+        "phase_statuses": {
+          "1": "failed",
+          "2": "passed",
+          "3": "passed",
+          "8": "passed",
+          "9": "passed"
+        }
+      },
+      "errors": []
+    }
+  ],
+  "service_health": [
+    {
+      "name": "qdrant",
+      "url": "http://localhost:6444",
+      "available": true,
+      "latency_ms": 19.88760000676848,
+      "error": ""
+    },
+    {
+      "name": "grafeo",
+      "url": "http://localhost:7474",
+      "available": true,
+      "latency_ms": 6.111499998951331,
+      "error": ""
+    },
+    {
+      "name": "honcho",
+      "url": "http://localhost:8000",
+      "available": false,
+      "latency_ms": 0.0,
+      "error": "All connection attempts failed"
+    },
+    {
+      "name": "embedding",
+      "url": "localhost:7777",
+      "available": true,
+      "latency_ms": 0.0,
+      "error": ""
+    },
+    {
+      "name": "ingestion",
+      "url": "http://localhost:8888",
+      "available": true,
+      "latency_ms": 9.03039998956956,
+      "error": ""
+    },
+    {
+      "name": "gateway",
+      "url": "http://localhost:8080",
+      "available": false,
+      "latency_ms": 0.0,
+      "error": ""
+    },
+    {
+      "name": "redis",
+      "url": "localhost:6380",
+      "available": true,
+      "latency_ms": 0.0,
+      "error": ""
+    }
+  ],
+  "algorithm_benchmarks": [
+    {
+      "name": "decompose: What is MultiplexMemory?",
+      "category": "decomposer",
+      "latency_ms": 0.9674999892013147,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 1
+      }
+    },
+    {
+      "name": "decompose: How does Qdrant differ from Grafeo?",
+      "category": "decomposer",
+      "latency_ms": 1.375199994072318,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 3,
+        "is_complex": true,
+        "keywords": 3
+      }
+    },
+    {
+      "name": "decompose: What happens if the graph database is down?",
+      "category": "decomposer",
+      "latency_ms": 0.3369000041857362,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 4
+      }
+    },
+    {
+      "name": "decompose: How does MultiplexMemory connect to Grafeo through",
+      "category": "decomposer",
+      "latency_ms": 0.2229000092484057,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 3,
+        "is_complex": true,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: Compare Static Schema Graph and Dynamic Local Grap",
+      "category": "decomposer",
+      "latency_ms": 0.4154999915044755,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 10
+      }
+    },
+    {
+      "name": "decompose: What are the 5 memory layers and what role does ea",
+      "category": "decomposer",
+      "latency_ms": 0.21649998961947858,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: Explain RRF fusion and how it combines results fro",
+      "category": "decomposer",
+      "latency_ms": 0.25859999004751444,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 3,
+        "is_complex": true,
+        "keywords": 9
+      }
+    },
+    {
+      "name": "decompose: What is the AgREE loop and how does it use connect",
+      "category": "decomposer",
+      "latency_ms": 0.27579999004956335,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 7
+      }
+    },
+    {
+      "name": "decompose: If Qdrant returns 10 results and Grafeo returns 5 ",
+      "category": "decomposer",
+      "latency_ms": 0.2710999979171902,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 8
+      }
+    },
+    {
+      "name": "decompose: Describe the full query pipeline from user questio",
+      "category": "decomposer",
+      "latency_ms": 0.20920000679325312,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 9
+      }
+    },
+    {
+      "name": "decompose: What is ZeroClaw?",
+      "category": "decomposer",
+      "latency_ms": 0.08880000677891076,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 1
+      }
+    },
+    {
+      "name": "decompose: List all retrieval stages",
+      "category": "decomposer",
+      "latency_ms": 0.10350000229664147,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 4
+      }
+    },
+    {
+      "name": "decompose: How does BFS expansion work in graph_rag?",
+      "category": "decomposer",
+      "latency_ms": 0.15029999485705048,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 4
+      }
+    },
+    {
+      "name": "decompose: What is the role of confidence scores in entity ex",
+      "category": "decomposer",
+      "latency_ms": 0.19710000196937472,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: How are chunk IDs linked to graph entities?",
+      "category": "decomposer",
+      "latency_ms": 0.15999999595806003,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: What is the difference between dense and sparse ve",
+      "category": "decomposer",
+      "latency_ms": 0.3062000032514334,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 3,
+        "is_complex": true,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: Explain keyword extraction and stop word filtering",
+      "category": "decomposer",
+      "latency_ms": 0.2023999986704439,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 6
+      }
+    },
+    {
+      "name": "decompose: How does the LocalGraphBuilder create cross-passag",
+      "category": "decomposer",
+      "latency_ms": 0.18109999655280262,
+      "success": true,
+      "details": {
+        "tier": "PASSTHROUGH",
+        "sub_questions": 1,
+        "is_complex": false,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "decompose: What Grafeo algorithms are used and for what purpo",
+      "category": "decomposer",
+      "latency_ms": 0.2094000083161518,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 2,
+        "is_complex": true,
+        "keywords": 4
+      }
+    },
+    {
+      "name": "decompose: Summarize the reranking strategy: BGE vs ColBERT",
+      "category": "decomposer",
+      "latency_ms": 0.2032000047620386,
+      "success": true,
+      "details": {
+        "tier": "DETERMINISTIC",
+        "sub_questions": 3,
+        "is_complex": true,
+        "keywords": 5
+      }
+    },
+    {
+      "name": "BFS_1hop",
+      "category": "grafeo",
+      "latency_ms": 3.0509000062011182,
+      "success": true,
+      "details": {
+        "rows": 2,
+        "status": 200
+      }
+    },
+    {
+      "name": "BFS_2hop",
+      "category": "grafeo",
+      "latency_ms": 3.7969999975757673,
+      "success": true,
+      "details": {
+        "rows": 5,
+        "status": 200
+      }
+    },
+    {
+      "name": "BFS_3hop",
+      "category": "grafeo",
+      "latency_ms": 3.0602999904658645,
+      "success": true,
+      "details": {
+        "rows": 5,
+        "status": 200
+      }
+    },
+    {
+      "name": "MatchAll",
+      "category": "grafeo",
+      "latency_ms": 2.5716999953147024,
+      "success": true,
+      "details": {
+        "rows": 5,
+        "status": 200
+      }
+    },
+    {
+      "name": "CountEdges",
+      "category": "grafeo",
+      "latency_ms": 3.5340000031283125,
+      "success": true,
+      "details": {
+        "rows": 1,
+        "status": 200
+      }
+    },
+    {
+      "name": "KeywordFilter",
+      "category": "grafeo",
+      "latency_ms": 11.650900007225573,
+      "success": true,
+      "details": {
+        "rows": 2,
+        "status": 200
+      }
+    },
+    {
+      "name": "agree_well_connected",
+      "category": "agree",
+      "latency_ms": 0.21500000730156898,
+      "success": false,
+      "details": {
+        "verdict": "GAPS_FOUND",
+        "expected": "SUFFICIENT",
+        "coverage": 0.7
+      }
+    },
+    {
+      "name": "agree_disconnected",
+      "category": "agree",
+      "latency_ms": 0.1866000093286857,
+      "success": true,
+      "details": {
+        "verdict": "GAPS_FOUND",
+        "expected": "GAPS_FOUND",
+        "coverage": 0.37
+      }
+    },
+    {
+      "name": "agree_partial_coverage",
+      "category": "agree",
+      "latency_ms": 0.12870000500697643,
+      "success": true,
+      "details": {
+        "verdict": "GAPS_FOUND",
+        "expected": "GAPS_FOUND",
+        "coverage": 0.46
+      }
+    },
+    {
+      "name": "agree_good_bridges",
+      "category": "agree",
+      "latency_ms": 0.09989998943638057,
+      "success": false,
+      "details": {
+        "verdict": "GAPS_FOUND",
+        "expected": "SUFFICIENT",
+        "coverage": 0.7
+      }
+    },
+    {
+      "name": "agree_empty_graph",
+      "category": "agree",
+      "latency_ms": 0.011399999493733048,
+      "success": true,
+      "details": {
+        "verdict": "SUFFICIENT",
+        "expected": "SUFFICIENT",
+        "coverage": 1.0
+      }
+    },
+    {
+      "name": "agree_large_well_connected",
+      "category": "agree",
+      "latency_ms": 0.11490000179037452,
+      "success": false,
+      "details": {
+        "verdict": "GAPS_FOUND",
+        "expected": "SUFFICIENT",
+        "coverage": 0.7
+      }
+    },
+    {
+      "name": "agree_many_components",
+      "category": "agree",
+      "latency_ms": 0.15779999375808984,
+      "success": true,
+      "details": {
+        "verdict": "GAPS_FOUND",
+        "expected": "GAPS_FOUND",
+        "coverage": 0.25
+      }
+    },
+    {
+      "name": "agree_weak_bridges",
+      "category": "agree",
+      "latency_ms": 0.09980000322684646,
+      "success": true,
+      "details": {
+        "verdict": "GAPS_FOUND",
+        "expected": "GAPS_FOUND",
+        "coverage": 0.61
+      }
+    },
+    {
+      "name": "agree_strong_coverage",
+      "category": "agree",
+      "latency_ms": 0.0897999998414889,
+      "success": true,
+      "details": {
+        "verdict": "SUFFICIENT",
+        "expected": "SUFFICIENT",
+        "coverage": 0.987
+      }
+    },
+    {
+      "name": "agree_no_keywords",
+      "category": "agree",
+      "latency_ms": 0.11949999316129833,
+      "success": true,
+      "details": {
+        "verdict": "GAPS_FOUND",
+        "expected": "GAPS_FOUND",
+        "coverage": 0.55
+      }
+    },
+    {
+      "name": "qdrant_init",
+      "category": "qdrant",
+      "latency_ms": 0,
+      "success": false,
+      "details": {
+        "error": "The grpc package installed is at version 1.78.1, but the generated code in protos/inference_pb2_grpc.py depends on grpcio>=1.80.0. Please upgrade your grpc module to grpcio>=1.80.0 or downgrade your generated code using grpcio-tools<=1.78.1."
+      }
+    }
+  ],
+  "graph_rag_results": [],
+  "multi_turn_results": null,
+  "prometheus_deltas": null,
+  "ingestion_metrics": {
+    "latencies": {
+      "extract_keywords": {
+        "count": 1,
+        "mean_ms": 0.37,
+        "p50_ms": 0.37,
+        "p95_ms": 0.37,
+        "p99_ms": 0.37
+      },
+      "decompose_deterministic": {
+        "count": 1,
+        "mean_ms": 1.02,
+        "p50_ms": 1.02,
+        "p95_ms": 1.02,
+        "p99_ms": 1.02
+      }
+    },
+    "counters": {
+      "decompose_total": 1
+    },
+    "quality": {}
+  },
+  "ablation_results": null,
+  "summary": {
+    "phases_passed": 4,
+    "phases_failed": 1,
+    "phases_skipped": 0,
+    "total_phases": 5,
+    "algorithm_benchmarks_passed": 33,
+    "algorithm_benchmarks_total": 37,
+    "overall_status": "FAILED"
+  }
+}

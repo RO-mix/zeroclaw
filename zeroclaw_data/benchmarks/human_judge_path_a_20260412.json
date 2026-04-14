@@ -1,0 +1,324 @@
+{
+  "ingestion_url": "http://localhost:8888",
+  "namespace": "sota_benchmark",
+  "runs": [
+    {
+      "query": "What backend types does MultiplexMemory support?",
+      "query_response": {
+        "query": "What backend types does MultiplexMemory support?",
+        "sub_questions": [
+          {
+            "text": "What backend types does MultiplexMemory support?",
+            "keywords": [
+              "backend",
+              "types",
+              "MultiplexMemory",
+              "support"
+            ]
+          }
+        ],
+        "passages": [],
+        "evidence_chains": [],
+        "agree": {
+          "verdict": "SUFFICIENT",
+          "iterations": 1,
+          "coverage_score": 1.0,
+          "gaps": []
+        },
+        "graph_seeds": [
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409"
+        ],
+        "keywords": [
+          "backend",
+          "types",
+          "MultiplexMemory",
+          "support"
+        ],
+        "total_ms": 318,
+        "analysis": {
+          "node_count": 0,
+          "edge_count": 0,
+          "connected_components": 119,
+          "communities": 129,
+          "pagerank_top": [
+            {
+              "node_id": 36,
+              "score": 0.016092398345223385
+            },
+            {
+              "node_id": 35,
+              "score": 0.012357518241917912
+            },
+            {
+              "node_id": 45,
+              "score": 0.01134809405058566
+            },
+            {
+              "node_id": 47,
+              "score": 0.009620206731796813
+            },
+            {
+              "node_id": 48,
+              "score": 0.008468281852604249
+            }
+          ],
+          "bridges": []
+        },
+        "pipeline_log": [
+          {
+            "step": "decompose",
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1
+          },
+          {
+            "step": "vector_search",
+            "passages": 0,
+            "ms": 2
+          },
+          {
+            "step": "graph_seeds",
+            "seed_chunks": 6,
+            "ms": 302
+          },
+          {
+            "step": "local_graph",
+            "nodes": 0,
+            "edges": 0,
+            "ms": 13
+          },
+          {
+            "step": "agree",
+            "verdict": "SUFFICIENT",
+            "iterations": 1,
+            "coverage": 1.0,
+            "ms": 0
+          }
+        ]
+      },
+      "context_chunks": []
+    },
+    {
+      "query": "What algorithms does Qdrant provide for hybrid search?",
+      "query_response": {
+        "query": "What algorithms does Qdrant provide for hybrid search?",
+        "sub_questions": [
+          {
+            "text": "What algorithms does Qdrant provide for hybrid search?",
+            "keywords": [
+              "algorithms",
+              "Qdrant",
+              "provide",
+              "hybrid",
+              "search"
+            ]
+          }
+        ],
+        "passages": [],
+        "evidence_chains": [],
+        "agree": {
+          "verdict": "SUFFICIENT",
+          "iterations": 1,
+          "coverage_score": 1.0,
+          "gaps": []
+        },
+        "graph_seeds": [
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "ce1671d0e8c65944",
+          "1a5555d740049382",
+          "98b4e6787cdd4713",
+          "ae6d56e274df737c",
+          "187e45b877e23479",
+          "b05025a97f78592c",
+          "494227b124862129",
+          "1bded081341537fe",
+          "762b2b6e2cfb8e5e",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409"
+        ],
+        "keywords": [
+          "algorithms",
+          "Qdrant",
+          "provide",
+          "hybrid",
+          "search"
+        ],
+        "total_ms": 355,
+        "analysis": {
+          "node_count": 0,
+          "edge_count": 0,
+          "connected_components": 119,
+          "communities": 129,
+          "pagerank_top": [
+            {
+              "node_id": 36,
+              "score": 0.016092398345223385
+            },
+            {
+              "node_id": 35,
+              "score": 0.012357518241917912
+            },
+            {
+              "node_id": 45,
+              "score": 0.01134809405058566
+            },
+            {
+              "node_id": 47,
+              "score": 0.009620206731796813
+            },
+            {
+              "node_id": 48,
+              "score": 0.008468281852604249
+            }
+          ],
+          "bridges": []
+        },
+        "pipeline_log": [
+          {
+            "step": "decompose",
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1
+          },
+          {
+            "step": "vector_search",
+            "passages": 0,
+            "ms": 2
+          },
+          {
+            "step": "graph_seeds",
+            "seed_chunks": 20,
+            "ms": 341
+          },
+          {
+            "step": "local_graph",
+            "nodes": 0,
+            "edges": 0,
+            "ms": 10
+          },
+          {
+            "step": "agree",
+            "verdict": "SUFFICIENT",
+            "iterations": 1,
+            "coverage": 1.0,
+            "ms": 0
+          }
+        ]
+      },
+      "context_chunks": []
+    },
+    {
+      "query": "How does the AgREE self-reflection loop detect context gaps?",
+      "query_response": {
+        "query": "How does the AgREE self-reflection loop detect context gaps?",
+        "sub_questions": [
+          {
+            "text": "How does the AgREE self-reflection loop detect context gaps?",
+            "keywords": [
+              "AgREE",
+              "self",
+              "reflection",
+              "loop",
+              "detect",
+              "context",
+              "gaps"
+            ]
+          }
+        ],
+        "passages": [],
+        "evidence_chains": [],
+        "agree": {
+          "verdict": "SUFFICIENT",
+          "iterations": 1,
+          "coverage_score": 1.0,
+          "gaps": []
+        },
+        "graph_seeds": [
+          "6c9a29b358e54409",
+          "6c9a29b358e54409"
+        ],
+        "keywords": [
+          "AgREE",
+          "self",
+          "reflection",
+          "loop",
+          "detect",
+          "context",
+          "gaps"
+        ],
+        "total_ms": 363,
+        "analysis": {
+          "node_count": 0,
+          "edge_count": 0,
+          "connected_components": 119,
+          "communities": 129,
+          "pagerank_top": [
+            {
+              "node_id": 36,
+              "score": 0.016092398345223385
+            },
+            {
+              "node_id": 35,
+              "score": 0.012357518241917912
+            },
+            {
+              "node_id": 45,
+              "score": 0.01134809405058566
+            },
+            {
+              "node_id": 47,
+              "score": 0.009620206731796813
+            },
+            {
+              "node_id": 48,
+              "score": 0.008468281852604249
+            }
+          ],
+          "bridges": []
+        },
+        "pipeline_log": [
+          {
+            "step": "decompose",
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1
+          },
+          {
+            "step": "vector_search",
+            "passages": 0,
+            "ms": 2
+          },
+          {
+            "step": "graph_seeds",
+            "seed_chunks": 2,
+            "ms": 352
+          },
+          {
+            "step": "local_graph",
+            "nodes": 0,
+            "edges": 0,
+            "ms": 8
+          },
+          {
+            "step": "agree",
+            "verdict": "SUFFICIENT",
+            "iterations": 1,
+            "coverage": 1.0,
+            "ms": 0
+          }
+        ]
+      },
+      "context_chunks": []
+    }
+  ]
+}

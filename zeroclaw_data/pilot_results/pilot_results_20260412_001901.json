@@ -1,0 +1,30 @@
+{
+  "timestamp": "2026-04-12T00:19:01.815582",
+  "summary": {
+    "total": 2,
+    "passed": 0,
+    "failed": 2,
+    "pass_rate": 0.0,
+    "avg_latency_ms": 0.0
+  },
+  "results": [
+    {
+      "scenario_id": "s1_knowledge_updates",
+      "passed": false,
+      "latency_ms": 0,
+      "response": "",
+      "expected_contains_matched": [],
+      "expected_not_contains_violated": [],
+      "error": "'charmap' codec can't encode character '\\U0001f44b' in position 36: character maps to <undefined>"
+    },
+    {
+      "scenario_id": "s11_structured_memory",
+      "passed": false,
+      "latency_ms": 0,
+      "response": "",
+      "expected_contains_matched": [],
+      "expected_not_contains_violated": [],
+      "error": "'charmap' codec can't encode character '\\U0001f980' in position 80: character maps to <undefined>"
+    }
+  ]
+}

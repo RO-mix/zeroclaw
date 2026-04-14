@@ -1,0 +1,695 @@
+{
+  "timestamp": "2026-04-12T13:38:17.546013+00:00",
+  "diagnostics": [
+    {
+      "name": "D1_QueryIntentClassifier",
+      "passed": 20,
+      "failed": 0,
+      "total": 20,
+      "latency_mean_ms": 0.180315000761766,
+      "latency_p50_ms": 0.14170000213198364,
+      "latency_p95_ms": 0.9461000008741394,
+      "details": [
+        {
+          "name": "intent:??? ???????? ??????????? ?????????",
+          "passed": true,
+          "latency_ms": 0.9461000008741394,
+          "details": {
+            "expected": "FACTUAL",
+            "acceptable": [],
+            "got": "FACTUAL",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:What is the retrieval pipeline?",
+          "passed": true,
+          "latency_ms": 0.19529998826328665,
+          "details": {
+            "expected": "FACTUAL",
+            "acceptable": [],
+            "got": "FACTUAL",
+            "confidence": 0.5,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:????? ??? ?????? MultiplexMemory?",
+          "passed": true,
+          "latency_ms": 0.16480000340379775,
+          "details": {
+            "expected": "FACTUAL",
+            "acceptable": [],
+            "got": "FACTUAL",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:????? ?????? ?????? ?????????? ????",
+          "passed": true,
+          "latency_ms": 0.16540000797249377,
+          "details": {
+            "expected": "LEGAL_BASIS",
+            "acceptable": [],
+            "got": "LEGAL_BASIS",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:What regulation applies to data retention?",
+          "passed": true,
+          "latency_ms": 0.1875000016298145,
+          "details": {
+            "expected": "LEGAL_BASIS",
+            "acceptable": [
+              "FACTUAL"
+            ],
+            "got": "FACTUAL",
+            "confidence": 0.5,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:??????????? ?? ??????? ?????",
+          "passed": true,
+          "latency_ms": 0.14170000213198364,
+          "details": {
+            "expected": "LEGAL_BASIS",
+            "acceptable": [],
+            "got": "LEGAL_BASIS",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:?????? SQLite ? Qdrant",
+          "passed": true,
+          "latency_ms": 0.1353999978164211,
+          "details": {
+            "expected": "COMPARISON",
+            "acceptable": [],
+            "got": "COMPARISON",
+            "confidence": 1.0,
+            "strategy": "graph_weighted"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:What is the difference between BFS and PageRank?",
+          "passed": true,
+          "latency_ms": 0.19910000264644623,
+          "details": {
+            "expected": "COMPARISON",
+            "acceptable": [
+              "FACTUAL"
+            ],
+            "got": "FACTUAL",
+            "confidence": 0.333,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:SQLite vs Qdrant backends",
+          "passed": true,
+          "latency_ms": 0.1314999972237274,
+          "details": {
+            "expected": "COMPARISON",
+            "acceptable": [],
+            "got": "COMPARISON",
+            "confidence": 1.0,
+            "strategy": "graph_weighted"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:?????? ?????????? ????????",
+          "passed": true,
+          "latency_ms": 0.1331000094069168,
+          "details": {
+            "expected": "TIMELINE",
+            "acceptable": [],
+            "got": "TIMELINE",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:What is the timeline of development?",
+          "passed": true,
+          "latency_ms": 0.17129999469034374,
+          "details": {
+            "expected": "TIMELINE",
+            "acceptable": [
+              "FACTUAL"
+            ],
+            "got": "FACTUAL",
+            "confidence": 0.333,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:Show the sequence of pipeline stages",
+          "passed": true,
+          "latency_ms": 0.16759999562054873,
+          "details": {
+            "expected": "TIMELINE",
+            "acceptable": [],
+            "got": "TIMELINE",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:?????? ????? ???????????",
+          "passed": true,
+          "latency_ms": 0.12879999121651053,
+          "details": {
+            "expected": "SUMMARY",
+            "acceptable": [],
+            "got": "SUMMARY",
+            "confidence": 1.0,
+            "strategy": "vector_expand"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:Give me a brief overview of the system",
+          "passed": true,
+          "latency_ms": 0.17610000213608146,
+          "details": {
+            "expected": "SUMMARY",
+            "acceptable": [],
+            "got": "SUMMARY",
+            "confidence": 1.0,
+            "strategy": "vector_expand"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:Summarize the memory layers",
+          "passed": true,
+          "latency_ms": 0.13550001312978566,
+          "details": {
+            "expected": "SUMMARY",
+            "acceptable": [],
+            "got": "SUMMARY",
+            "confidence": 1.0,
+            "strategy": "vector_expand"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:??? ????? AgREE?",
+          "passed": true,
+          "latency_ms": 0.08440000237897038,
+          "details": {
+            "expected": "ENTITY_LOOKUP",
+            "acceptable": [
+              "FACTUAL"
+            ],
+            "got": "FACTUAL",
+            "confidence": 0.5,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:??? ????? MultiplexMemory?",
+          "passed": true,
+          "latency_ms": 0.0746000005165115,
+          "details": {
+            "expected": "ENTITY_LOOKUP",
+            "acceptable": [
+              "FACTUAL"
+            ],
+            "got": "FACTUAL",
+            "confidence": 0.5,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:Tell me about PageRank in graph stage",
+          "passed": true,
+          "latency_ms": 0.10130000009667128,
+          "details": {
+            "expected": "ENTITY_LOOKUP",
+            "acceptable": [],
+            "got": "ENTITY_LOOKUP",
+            "confidence": 1.0,
+            "strategy": "graph_primary"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:random gibberish asdf qwerty",
+          "passed": true,
+          "latency_ms": 0.08450000314041972,
+          "details": {
+            "expected": "EXPLORATORY",
+            "acceptable": [],
+            "got": "EXPLORATORY",
+            "confidence": 1.0,
+            "strategy": "graph_weighted"
+          },
+          "error": ""
+        },
+        {
+          "name": "intent:xyzzy plugh abracadabra",
+          "passed": true,
+          "latency_ms": 0.08230000094044954,
+          "details": {
+            "expected": "EXPLORATORY",
+            "acceptable": [],
+            "got": "EXPLORATORY",
+            "confidence": 1.0,
+            "strategy": "graph_weighted"
+          },
+          "error": ""
+        }
+      ],
+      "bugs_found": [
+        "BUG#13 confirmed: EXPLORATORY confidence=1.0 on 'random gibberish asdf qwerty'",
+        "BUG#13 confirmed: EXPLORATORY confidence=1.0 on 'xyzzy plugh abracadabra'"
+      ]
+    },
+    {
+      "name": "D2_QueryDecomposer",
+      "passed": 30,
+      "failed": 0,
+      "total": 30,
+      "latency_mean_ms": 0.4334733336387823,
+      "latency_p50_ms": 0.32700000156182796,
+      "latency_p95_ms": 1.17050000699237,
+      "details": [
+        {
+          "name": "decompose:What is X?",
+          "passed": true,
+          "latency_ms": 1.17050000699237,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 0,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Who built it?",
+          "passed": true,
+          "latency_ms": 0.2398000069661066,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 1,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Explain BFS",
+          "passed": true,
+          "latency_ms": 0.1795999996829778,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 2,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Compare SQLite vs Qdrant for storage",
+          "passed": true,
+          "latency_ms": 0.9791000047698617,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 4,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:What is the difference between BFS and PageRank?",
+          "passed": true,
+          "latency_ms": 1.0981999948853627,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:?????? SQLite ?????? Qdrant",
+          "passed": true,
+          "latency_ms": 0.3112999984296039,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 4,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:How does MultiplexMemory connect to Grafeo?",
+          "passed": true,
+          "latency_ms": 0.2136999974027276,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:How does AgREE relate to LocalGraphBuilder?",
+          "passed": true,
+          "latency_ms": 0.20110000332351774,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:What happens if Grafeo is down?",
+          "passed": true,
+          "latency_ms": 0.3826000029221177,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 2,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:What happens when the pipeline fails?",
+          "passed": true,
+          "latency_ms": 0.20149999181739986,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 2,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Explain the retrieval pipeline and the memory laye",
+          "passed": true,
+          "latency_ms": 0.25949999690055847,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 2,
+            "is_complex": true,
+            "keywords": 6,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:List BFS traversal and PageRank scoring algorithms",
+          "passed": true,
+          "latency_ms": 0.23439999495167285,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 2,
+            "is_complex": true,
+            "keywords": 6,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Which layers have the most throughput?",
+          "passed": true,
+          "latency_ms": 0.19489999976940453,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:",
+          "passed": true,
+          "latency_ms": 0.17810000281315297,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 0,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "passed": true,
+          "latency_ms": 1.3542999950004742,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": true,
+            "keywords": 1,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Hello unicode test text",
+          "passed": true,
+          "latency_ms": 0.24399999529123306,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 4,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:BFS and A",
+          "passed": true,
+          "latency_ms": 0.1841000048443675,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 1,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:How does MultiplexMemory connect to SchemaGraphBui",
+          "passed": true,
+          "latency_ms": 0.3868000057991594,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:StaticSchemaGraphBuilder versus DynamicLocalGraphB",
+          "passed": true,
+          "latency_ms": 0.450699997600168,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 4,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Explain BFS traversal and PageRank scoring and Lou",
+          "passed": true,
+          "latency_ms": 0.5830000009154901,
+          "details": {
+            "tier": "DETERMINISTIC",
+            "sub_questions": 3,
+            "is_complex": true,
+            "keywords": 9,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Describe memory",
+          "passed": true,
+          "latency_ms": 0.20929999300278723,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 2,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:What is the full architecture of the Graph-RAG ret",
+          "passed": true,
+          "latency_ms": 0.526699994225055,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": true,
+            "keywords": 9,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:How does AgREE detect gaps?",
+          "passed": true,
+          "latency_ms": 0.27570000384002924,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:????? ????????? ???????????? ? ??? ?????",
+          "passed": true,
+          "latency_ms": 0.3166999958921224,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": false,
+            "keywords": 3,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "decompose:Which entity extraction approach yields the most a",
+          "passed": true,
+          "latency_ms": 0.4807999939657748,
+          "details": {
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1,
+            "is_complex": true,
+            "keywords": 9,
+            "issues": []
+          },
+          "error": ""
+        },
+        {
+          "name": "sweep:len=59",
+          "passed": true,
+          "latency_ms": 0.32700000156182796,
+          "details": {
+            "query_len": 59,
+            "threshold": 80,
+            "is_complex": false,
+            "expected_complex": false
+          },
+          "error": ""
+        },
+        {
+          "name": "sweep:len=86",
+          "passed": true,
+          "latency_ms": 0.4222000134177506,
+          "details": {
+            "query_len": 86,
+            "threshold": 80,
+            "is_complex": true,
+            "expected_complex": true
+          },
+          "error": ""
+        },
+        {
+          "name": "sweep:len=102",
+          "passed": true,
+          "latency_ms": 0.42630000098142773,
+          "details": {
+            "query_len": 102,
+            "threshold": 80,
+            "is_complex": true,
+            "expected_complex": true
+          },
+          "error": ""
+        },
+        {
+          "name": "sweep:len=119",
+          "passed": true,
+          "latency_ms": 0.4704000020865351,
+          "details": {
+            "query_len": 119,
+            "threshold": 80,
+            "is_complex": true,
+            "expected_complex": true
+          },
+          "error": ""
+        },
+        {
+          "name": "sweep:len=134",
+          "passed": true,
+          "latency_ms": 0.5019000091124326,
+          "details": {
+            "query_len": 134,
+            "threshold": 80,
+            "is_complex": true,
+            "expected_complex": true
+          },
+          "error": ""
+        }
+      ],
+      "bugs_found": []
+    }
+  ],
+  "summary": {
+    "total_passed": 50,
+    "total_failed": 0,
+    "bugs_found": [
+      "BUG#13 confirmed: EXPLORATORY confidence=1.0 on 'random gibberish asdf qwerty'",
+      "BUG#13 confirmed: EXPLORATORY confidence=1.0 on 'xyzzy plugh abracadabra'"
+    ]
+  }
+}

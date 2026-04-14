@@ -1,6 +1,6 @@
 # Agent loop + hybrid SOTA memory: реальный датафлоу (C4, DFD, Sequence/Event)
 
-Этот документ фиксирует **наблюдаемое поведение кода** на момент последней правки. При расхождении с другими страницами или с ADR **канон — код** (и тесты): документы и диаграммы обновляют под фактический путь исполнения; см. [`adr-005-grafeo-layers-bridges-trust-ingest.md`](../adr-005-grafeo-layers-bridges-trust-ingest.md) (подраздел _Documentation vs code_) и §3.10 в [плане реализации](../../../.cursor/plans/grafeo-layers-bridges-ingest-sota.plan.md).
+Этот документ фиксирует **наблюдаемое поведение кода** на момент последней правки (**2026-04-14**). При расхождении с другими страницами или с ADR **канон — код** (и тесты): документы и диаграммы обновляют под фактический путь исполнения; см. [`adr-005-grafeo-layers-bridges-trust-ingest.md`](../adr-005-grafeo-layers-bridges-trust-ingest.md) (подраздел _Documentation vs code_) и §3.10 в [плане реализации](../../../.cursor/plans/grafeo-layers-bridges-ingest-sota.plan.md). Сводный статус SOTA-memory и трёх контуров графа: [`../sota-memory-status-and-graph.md`](../sota-memory-status-and-graph.md).
 
 ## Док ↔ код: важные расхождения
 
@@ -254,19 +254,47 @@ sequenceDiagram
 
 ## Sequence — on-demand Ingestion (Path B)
 
+В **дефолтной** сборке включён feature **`graph-grpc`** (`Cargo.toml` `default`): сначала **gRPC** `GraphRagQuery` / `GetChunks` на `ingestion_grpc_url` с metadata, зеркалирующим `X-API-Key` и `X-Request-ID`; при ошибке — **HTTP** `POST /v1/query` или `/v1/chunks` с тем же телом. См. [`../sota-query-paths.md`](../sota-query-paths.md), [`../query-pipeline-agent-contract.md`](../query-pipeline-agent-contract.md).
+
 ```mermaid
 sequenceDiagram
   participant LLM as LLM
   participant TCL as run_tool_call_loop
-  participant Tool as project_knowledge tool
-  participant ING as Ingestion v1 query
+  participant Tool as project_knowledge
+  participant GRPC as Ingestion gRPC
+  participant HTTP as Ingestion HTTP
 
   LLM-->>TCL: tool call project_knowledge
   TCL->>Tool: execute
-  Tool->>ING: HTTP JSON and X-Request-ID
-  ING-->>Tool: passages evidence chains agree
+  alt graph-grpc OK
+    Tool->>GRPC: GraphRagQuery or GetChunks
+    GRPC-->>Tool: json_response
+  else fallback or no grpc feature
+    Tool->>HTTP: POST /v1/query or /v1/chunks
+    HTTP-->>Tool: JSON body
+  end
   Tool-->>TCL: truncated tool result
   TCL-->>LLM: tool result in history
+```
+
+---
+
+## Sequence — запись в оперативный Grafeo после консолидации хода
+
+После ответа ассистента `consolidate_turn` (если включена цепочка в `loop_.rs` / gateway) извлекает сущности; фаза 4 кладёт JSON графа в `Memory::store`. В `MultiplexMemory` это асинхронно доходит до `GrafeoMemory::store`, который парсит `GraphExtraction` и выполняет MERGE в namespace `[memory.grafeo]`.
+
+```mermaid
+sequenceDiagram
+  participant Loop as Agent loop
+  participant Con as consolidate_turn
+  participant MUX as MultiplexMemory
+  participant GF as GrafeoMemory
+
+  Loop->>Con: user + assistant text
+  Con->>Con: LLM JSON ConsolidationResult
+  Con->>MUX: store facts, store graph_* JSON
+  MUX->>GF: spawn store(graph payload)
+  GF->>GF: ingest_graph_data MERGE Cypher
 ```
 
 ---
@@ -306,6 +334,7 @@ flowchart LR
 
 ## Связанные документы
 
+- [`../sota-memory-status-and-graph.md`](../sota-memory-status-and-graph.md) — сводный статус SOTA-memory, три контура графа, таблицы.
 - [`../adr-005-grafeo-layers-bridges-trust-ingest.md`](../adr-005-grafeo-layers-bridges-trust-ingest.md) — слои, мосты, trust, граница инджеста (ADR).
 - [`../sota-hybrid-memory.md`](../sota-hybrid-memory.md)
 - [`../sota-query-paths.md`](../sota-query-paths.md)

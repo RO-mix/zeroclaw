@@ -126,6 +126,7 @@ When working on **ingestion query path**, **decomposition**, or **Graph-RAG** (R
 - When authoring Mermaid in Markdown (for example architecture diagrams under `docs/architecture`), prefer quoted node labels and avoid raw dots, slashes, and fragile `subgraph`-to-node edges so VS Code/Cursor preview renders reliably.
 - When discussing graph-backed memory, treats planner or execution graphs, conversational semantic graphs, and project-shaped graphs from ingestion as separable bases (often three distinct stores per workspace) rather than one undifferentiated graph.
 - When both stability or CI hardening and major roadmap work (for example Stage C query decomposition) matter, prefers finishing the stability track first, then the next phase—still one concern per PR, not parallel mixed tracks.
+- When executing linked multi-phase plans or roadmaps, prefers progressing through the listed phases and sub-tasks in order without skipping intermediate items unless the scope is explicitly narrowed.
 - When validating failures, release readiness, or “live” test health, expects the assistant to actually run the relevant `cargo`/CI commands in the session and report concrete outcomes—not only suggest commands for the user to run.
 - For hybrid-SOTA and `agent_loop` architecture analysis, prefers layered views—C4-style context/containers, data-flow (DFD), and sequence/event-style flows—grounded in both `docs/architecture` and the real code paths, not documentation alone.
 

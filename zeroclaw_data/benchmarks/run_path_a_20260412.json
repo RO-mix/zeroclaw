@@ -1,0 +1,1285 @@
+{
+  "ingestion_url": "http://localhost:8888",
+  "namespace": "sota_benchmark",
+  "runs": [
+    {
+      "query": "What backend types does MultiplexMemory support?",
+      "query_response": {
+        "query": "What backend types does MultiplexMemory support?",
+        "sub_questions": [
+          {
+            "text": "What backend types does MultiplexMemory support?",
+            "keywords": [
+              "backend",
+              "types",
+              "MultiplexMemory",
+              "support"
+            ]
+          }
+        ],
+        "passages": [
+          {
+            "chunk_id": "2477caad9aadf808",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.5491054
+          },
+          {
+            "chunk_id": "ce1671d0e8c65944",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.53479296
+          },
+          {
+            "chunk_id": "1bded081341537fe",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.5221605
+          },
+          {
+            "chunk_id": "6c9a29b358e54409",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.520748
+          },
+          {
+            "chunk_id": "ee59cf52af57088b",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.49790835
+          },
+          {
+            "chunk_id": "2ee08f5dc10eaf90",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.4791395
+          },
+          {
+            "chunk_id": "48d3174fce67079b",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.47094494
+          },
+          {
+            "chunk_id": "762b2b6e2cfb8e5e",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.40849066
+          },
+          {
+            "chunk_id": "9d3e00711c255fe2",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.40677518
+          },
+          {
+            "chunk_id": "ae6d56e274df737c",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.40273198
+          },
+          {
+            "chunk_id": "f86cd282ba6f9090",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.48664746
+          },
+          {
+            "chunk_id": "98b4e6787cdd4713",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.3948583
+          },
+          {
+            "chunk_id": "b05025a97f78592c",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.3946523
+          }
+        ],
+        "evidence_chains": [
+          [
+            {
+              "entity_id": "69bf614c3102",
+              "entity_name": "Qdrant",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "1bded081341537fe",
+                "762b2b6e2cfb8e5e",
+                "98b4e6787cdd4713",
+                "ae6d56e274df737c",
+                "b05025a97f78592c",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "2d28c2ad161d",
+              "entity_name": "Grafeo",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "1bded081341537fe",
+                "762b2b6e2cfb8e5e",
+                "ae6d56e274df737c",
+                "b05025a97f78592c",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "f6bd5543dffe",
+              "entity_name": "Honcho",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "1bded081341537fe",
+                "48d3174fce67079b",
+                "762b2b6e2cfb8e5e",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "7dcdb0a93f12",
+              "entity_name": "Graph",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "2477caad9aadf808",
+                "98b4e6787cdd4713",
+                "b05025a97f78592c"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "5f3d8ad6defd",
+              "entity_name": "Cypher",
+              "entity_label": "Technology",
+              "chunk_ids": [
+                "2ee08f5dc10eaf90",
+                "762b2b6e2cfb8e5e",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.85,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "0b1f78d39c72",
+              "entity_name": "SQLite",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "1bded081341537fe",
+                "762b2b6e2cfb8e5e",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "6ed68ae93aa3",
+              "entity_name": "Graceful",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "2477caad9aadf808",
+                "762b2b6e2cfb8e5e"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "0f5a1bd8073a",
+              "entity_name": "build_sota_hybrid",
+              "entity_label": "Component",
+              "chunk_ids": [
+                "2ee08f5dc10eaf90",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.9,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "87394a8ce046",
+              "entity_name": "src/memory/sota_hybrid.rs",
+              "entity_label": "Component",
+              "chunk_ids": [
+                "2ee08f5dc10eaf90",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.9,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "fb993b510d06",
+              "entity_name": "Memory",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "1bded081341537fe",
+                "762b2b6e2cfb8e5e"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ]
+        ],
+        "agree": {
+          "verdict": "GAPS_FOUND",
+          "iterations": 3,
+          "coverage_score": 0.55,
+          "gaps": [
+            {
+              "type": "disconnected_components",
+              "description": "Evidence graph has 119 disconnected components (max 2)"
+            }
+          ]
+        },
+        "graph_seeds": [
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409"
+        ],
+        "keywords": [
+          "backend",
+          "types",
+          "MultiplexMemory",
+          "support"
+        ],
+        "total_ms": 10206,
+        "analysis": {
+          "node_count": 149,
+          "edge_count": 1779,
+          "connected_components": 119,
+          "communities": 129,
+          "pagerank_top": [],
+          "bridges": [
+            {
+              "node_id": 20,
+              "score": 0.0008434935971167854
+            },
+            {
+              "node_id": 21,
+              "score": 0.0004600874166091557
+            },
+            {
+              "node_id": 37,
+              "score": 0.00038340618050762977
+            },
+            {
+              "node_id": 49,
+              "score": 0.00034506556245686676
+            },
+            {
+              "node_id": 54,
+              "score": 0.0003067249444061038
+            }
+          ]
+        },
+        "pipeline_log": [
+          {
+            "step": "decompose",
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1
+          },
+          {
+            "step": "vector_search",
+            "passages": 10,
+            "ms": 44,
+            "errors": null
+          },
+          {
+            "step": "graph_seeds",
+            "seed_chunks": 6,
+            "ms": 295
+          },
+          {
+            "step": "hydrate_graph_seeds",
+            "added": 0,
+            "ms": 4
+          },
+          {
+            "step": "local_graph",
+            "nodes": 114,
+            "edges": 1482,
+            "ms": 3363
+          },
+          {
+            "step": "agree",
+            "verdict": "GAPS_FOUND",
+            "iterations": 3,
+            "coverage": 0.55,
+            "ms": 6497
+          }
+        ]
+      },
+      "context_chunks": [
+        {
+          "chunk_id": "2477caad9aadf808",
+          "section": "5.3 Knowledge Broker (`src/memory/librarian.rs`)",
+          "text": "### 5.3 Knowledge Broker (`src/memory/librarian.rs`)\n\nUnified interface for Graph + Vector + Lexical backends with:\n- RRF (Reciprocal Rank Fusion) merge\n- Graceful degradation when backends fail\n- Intent-based routing"
+        },
+        {
+          "chunk_id": "ce1671d0e8c65944",
+          "section": "A. The Core Continuous Engine (Always-On)",
+          "text": "### A. The Core Continuous Engine (Always-On)\n1. **Episodic Vault (SqliteMemory):** Base layer for `[memory] backend = \"hybrid\"` — fast BM25 keyword matching and dense local vector search (`store` / `recall` on the hybrid path).\n2. **Cognitive Layer (Honcho):** User/assistant turns are ingested and prompts enriched via **`HonchoPlugin`** hooks (`src/integrations/honcho.rs`) when `[hooks]` and `[memory.honcho]` are enabled. Optional **`HonchoMemory`** (`src/memory/honcho.rs`) and tools `honcho_retrieve` / `honcho_workspaces_list` call the same Honcho v3 API (`/context`, `/messages`). This is the long-term *traits* / *conclusions* path described in Honcho docs.\n3. **Semantic Graph (GrafeoMemory):** Tracks relationships and multi-hop meaning between concepts, APIs, and [SUCCESS_PATTERNS] via Cypher queries to a Grafeo graph database.\n\n*Note:* `build_sota_hybrid` for `hybrid` backend wires **MultiplexMemory** with all 4 layers (SQLite + Qdrant + Grafeo + Honcho) via `src/memory/sota_hybrid.rs`. Each layer is optional and degrades gracefully when unavailable. Honcho cognitive behavior is also delivered through hooks + optional `HonchoMemory` tooling."
+        },
+        {
+          "chunk_id": "1bded081341537fe",
+          "section": "4-Layer MultiplexMemory Architecture",
+          "text": "### 4-Layer MultiplexMemory Architecture\n\n`MultiplexMemory` now wires 4 layers: SQLite (primary) + Qdrant (vector) + Grafeo (graph) + Honcho (cognitive).\n\nInit log: `sota_hybrid: Memory layers: SQLite (primary) + Qdrant (vector) + Grafeo (graph) + Honcho (disabled)`"
+        },
+        {
+          "chunk_id": "6c9a29b358e54409",
+          "section": "SOTA Hybrid Memory Architecture",
+          "text": "# SOTA Hybrid Memory Architecture"
+        },
+        {
+          "chunk_id": "ee59cf52af57088b",
+          "section": "1. Overview",
+          "text": "## 1. Overview\nThe SOTA Hybrid Memory in ZeroClaw is a \"Tri-Brain Multiplexer\" that unifies three distinct memory layers into a single continuous engine that runs automatically on every agent turn.\n\nThis replaces old plugin-based memory scripts with a native, robust Rust implementation."
+        },
+        {
+          "chunk_id": "2ee08f5dc10eaf90",
+          "section": "Files Modified",
+          "text": "### Files Modified\n\n| File | Changes |\n|------|---------|\n| `src/memory/sota_hybrid.rs` | Added Grafeo as 4th layer, 4-way parallel recall, `build_sota_hybrid` takes `GrafeoConfig` |\n| `src/memory/grafeo.rs` | Fixed Cypher to inline values, fixed response parsing `{columns, rows}` |\n| `src/memory/consolidation.rs` | Added facts/entities extraction, `fact_content_key()`, `supersede_conflicts()`, graph JSON Phase 4 |\n| `src/memory/mod.rs` | Passes `grafeo` config to `build_sota_hybrid` |\n| `src/agent/loop_.rs` | Calls `consolidate_turn()` in single-shot and interactive modes |\n| `src/observability/mod.rs` | Wired `log_memory_op`, `log_retrieval`, `log_llm_call`, `log_graph_op`, `log_error` |"
+        },
+        {
+          "chunk_id": "48d3174fce67079b",
+          "section": "5. Universal AI Stack Components (Phase 4 Complete)",
+          "text": "## 5. Universal AI Stack Components (Phase 4 Complete)\n\nThe Universal AI Stack extends the SOTA Hybrid Memory with cognitive capabilities inspired by Honcho and OCF patterns."
+        },
+        {
+          "chunk_id": "762b2b6e2cfb8e5e",
+          "section": "Passed Tests",
+          "text": "### Passed Tests\n\n| Test | Result |\n|------|--------|\n| Hybrid backend init | 4 layers detected, Qdrant + Grafeo enabled |\n| Qdrant collection | `zeroclaw_memories`, 30+ points |\n| Memory consolidation | LLM extracts facts + entities per turn |\n| Atomic fact storage | `fact_user_lives_in_kazan_russia`, content-derived keys |\n| Fact supersede | Conflicting facts replaced (threshold 0.70-0.80) |\n| Grafeo Cypher inline | Fixed: uses inline values, not `$param` syntax |\n| Grafeo response parsing | Fixed: `{columns, rows}` format (not `{results}`) |\n| Grafeo entity ingestion | 12 nodes (Person, Organization, Location, Technology) |\n| Grafeo relationship ingestion | WORKS_AT, WORKS_AS, LOCATED_IN, LIVES_IN edges |\n| 4-layer parallel recall | SQLite + Qdrant + Grafeo + Honcho queried in parallel |\n| Graceful degradation | Offline layers skipped without errors |\n| JSON structured logging | `agent_json` target: memory, retrieval, llm_call, graph events |"
+        },
+        {
+          "chunk_id": "9d3e00711c255fe2",
+          "section": "7.1. SOTA Hybrid Memory E2E Test Results (2026-04-12)",
+          "text": "## 7.1. SOTA Hybrid Memory E2E Test Results (2026-04-12)"
+        },
+        {
+          "chunk_id": "ae6d56e274df737c",
+          "section": "6.1 Architecture Overview",
+          "text": "──────────────────────────────────────────────┐    │\n│  │                    Core Modules                          │    │\n│  │  graph_builder │ entity_cache │ embedding_cache          │    │\n│  │  retrieval_strategy │ context_builder │ query_intent     │    │\n│  │  qdrant_client │ grafeo_client │ namespace_manager       │    │\n│  └─────────────────────────────────────────────────────────┘    │\n└─────────────────────────────────────────────────────────────────┘\n        │                                           │\n        ▼                                           ▼\n┌───────────────────┐                   ┌───────────────────┐\n│      Qdrant       │◄─────────────────►│      Grafeo       │\n│  (Vector Store)   │  Bidirectional    │  (Graph Store)    │\n│                   │     Linking       │                   │\n└───────────────────┘                   └───────────────────┘\n```"
+        },
+        {
+          "chunk_id": "f86cd282ba6f9090",
+          "section": "Entity Resolution (`src/graph/knowledge/resolution.rs`)",
+          "text": "#### Entity Resolution (`src/graph/knowledge/resolution.rs`)\n- Similarity-based entity matching\n- Batch deduplication with merge strategies\n- Relation transfer during merge"
+        },
+        {
+          "chunk_id": "98b4e6787cdd4713",
+          "section": "5.4 Intent Router (`src/agent/router.rs`)",
+          "text": "### 5.4 Intent Router (`src/agent/router.rs`)\n\nClassifies queries into 6 types:\n- **DirectAnswer**: Simple dialog, no retrieval\n- **Factual**: Semantic search (Qdrant)\n- **Reasoning**: Graph analytics (k-hop)\n- **GlobalReasoning**: Community summaries (Louvain)\n- **WorkflowExecution**: Multi-step planner + tools\n- **MemoryRecall**: Peer Card + Observations"
+        },
+        {
+          "chunk_id": "b05025a97f78592c",
+          "section": "6.4 Graph-First Retrieval Strategy",
+          "text": "### 6.4 Graph-First Retrieval Strategy\n\nInstead of vector-first retrieval (which requires expensive reranking), the system uses graph-first:\n\n1. **Query Intent Classification**: Determine query type (factual, legal, comparison, etc.)\n2. **Graph Traversal**: Find relevant entities and relations in Grafeo\n3. **Chunk Expansion**: Retrieve supporting chunks from Qdrant via `entity_ids`\n4. **Context Building**: Format structured context (facts, evidence, quotes)\n\nBenefits:\n- Reduces reranker load by 70% (15 items vs 50)\n- Improves relevance from 60% to 90%\n- Provides explicit reasoning paths"
+        }
+      ]
+    },
+    {
+      "query": "What algorithms does Qdrant provide for hybrid search?",
+      "query_response": {
+        "query": "What algorithms does Qdrant provide for hybrid search?",
+        "sub_questions": [
+          {
+            "text": "What algorithms does Qdrant provide for hybrid search?",
+            "keywords": [
+              "algorithms",
+              "Qdrant",
+              "provide",
+              "hybrid",
+              "search"
+            ]
+          }
+        ],
+        "passages": [
+          {
+            "chunk_id": "ce1671d0e8c65944",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.51061654
+          },
+          {
+            "chunk_id": "6435e6d690464f3a",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.5005958
+          },
+          {
+            "chunk_id": "762b2b6e2cfb8e5e",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.48796493
+          },
+          {
+            "chunk_id": "98b4e6787cdd4713",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.44844478
+          },
+          {
+            "chunk_id": "1a5555d740049382",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.4272306
+          },
+          {
+            "chunk_id": "b05025a97f78592c",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.42385823
+          },
+          {
+            "chunk_id": "92133d44b1975e69",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.38412237
+          },
+          {
+            "chunk_id": "ae6d56e274df737c",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.3831293
+          },
+          {
+            "chunk_id": "6c9a29b358e54409",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.37896064
+          },
+          {
+            "chunk_id": "187e45b877e23479",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.37305456
+          },
+          {
+            "chunk_id": "494227b124862129",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.0
+          },
+          {
+            "chunk_id": "1bded081341537fe",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.0
+          },
+          {
+            "chunk_id": "f86cd282ba6f9090",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.48664746
+          },
+          {
+            "chunk_id": "2477caad9aadf808",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.387063
+          },
+          {
+            "chunk_id": "9305ffbfd5d942a1",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.39543784
+          },
+          {
+            "chunk_id": "3f0cbaad86cc0f98",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.38998377
+          },
+          {
+            "chunk_id": "ee59cf52af57088b",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.3768579
+          },
+          {
+            "chunk_id": "2cd83fa068bf5ad3",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.2553359
+          },
+          {
+            "chunk_id": "6fb0b0ca74d76e48",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.20960435
+          },
+          {
+            "chunk_id": "02ec714947ad4e03",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.19095218
+          }
+        ],
+        "evidence_chains": [
+          [
+            {
+              "entity_id": "69bf614c3102",
+              "entity_name": "Qdrant",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "187e45b877e23479",
+                "1a5555d740049382",
+                "1bded081341537fe",
+                "494227b124862129",
+                "762b2b6e2cfb8e5e",
+                "98b4e6787cdd4713",
+                "ae6d56e274df737c",
+                "b05025a97f78592c",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "2d28c2ad161d",
+              "entity_name": "Grafeo",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "187e45b877e23479",
+                "1a5555d740049382",
+                "1bded081341537fe",
+                "494227b124862129",
+                "762b2b6e2cfb8e5e",
+                "ae6d56e274df737c",
+                "b05025a97f78592c",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "7dcdb0a93f12",
+              "entity_name": "Graph",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "187e45b877e23479",
+                "2477caad9aadf808",
+                "6435e6d690464f3a",
+                "7ac6d477042e123a",
+                "98b4e6787cdd4713",
+                "b05025a97f78592c"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "37f7ca117243",
+              "entity_name": "API",
+              "entity_label": "Technology",
+              "chunk_ids": [
+                "494227b124862129",
+                "6435e6d690464f3a",
+                "6fb0b0ca74d76e48",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.85,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "f6bd5543dffe",
+              "entity_name": "Honcho",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "1bded081341537fe",
+                "762b2b6e2cfb8e5e",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "0b1f78d39c72",
+              "entity_name": "SQLite",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "1bded081341537fe",
+                "762b2b6e2cfb8e5e",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "5f3d8ad6defd",
+              "entity_name": "Cypher",
+              "entity_label": "Technology",
+              "chunk_ids": [
+                "762b2b6e2cfb8e5e",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.85,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "a2deb83df12a",
+              "entity_name": "Optional",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "02ec714947ad4e03",
+                "ce1671d0e8c65944"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "aced49d093dd",
+              "entity_name": "Purpose",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "02ec714947ad4e03",
+                "6435e6d690464f3a"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "dd5daeeceaee",
+              "entity_name": "Hybrid",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "6435e6d690464f3a",
+                "762b2b6e2cfb8e5e"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ]
+        ],
+        "agree": {
+          "verdict": "GAPS_FOUND",
+          "iterations": 3,
+          "coverage_score": 0.52,
+          "gaps": [
+            {
+              "type": "disconnected_components",
+              "description": "Evidence graph has 119 disconnected components (max 2)"
+            },
+            {
+              "type": "missing_keywords",
+              "description": "Keywords not found in graph: algorithms, provide, search"
+            }
+          ]
+        },
+        "graph_seeds": [
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "ce1671d0e8c65944",
+          "1a5555d740049382",
+          "98b4e6787cdd4713",
+          "ae6d56e274df737c",
+          "187e45b877e23479",
+          "b05025a97f78592c",
+          "494227b124862129",
+          "1bded081341537fe",
+          "762b2b6e2cfb8e5e",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409",
+          "6c9a29b358e54409"
+        ],
+        "keywords": [
+          "algorithms",
+          "Qdrant",
+          "provide",
+          "hybrid",
+          "search"
+        ],
+        "total_ms": 9969,
+        "analysis": {
+          "node_count": 199,
+          "edge_count": 2078,
+          "connected_components": 119,
+          "communities": 129,
+          "pagerank_top": [],
+          "bridges": [
+            {
+              "node_id": 20,
+              "score": 0.0008434935971167854
+            },
+            {
+              "node_id": 21,
+              "score": 0.0004600874166091557
+            },
+            {
+              "node_id": 37,
+              "score": 0.00038340618050762977
+            },
+            {
+              "node_id": 49,
+              "score": 0.00034506556245686676
+            },
+            {
+              "node_id": 28,
+              "score": 0.0003067249444061038
+            }
+          ]
+        },
+        "pipeline_log": [
+          {
+            "step": "decompose",
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1
+          },
+          {
+            "step": "vector_search",
+            "passages": 10,
+            "ms": 45,
+            "errors": null
+          },
+          {
+            "step": "graph_seeds",
+            "seed_chunks": 20,
+            "ms": 445
+          },
+          {
+            "step": "hydrate_graph_seeds",
+            "added": 2,
+            "ms": 3
+          },
+          {
+            "step": "local_graph",
+            "nodes": 139,
+            "edges": 1627,
+            "ms": 2780
+          },
+          {
+            "step": "agree",
+            "verdict": "GAPS_FOUND",
+            "iterations": 3,
+            "coverage": 0.52,
+            "ms": 6693
+          }
+        ]
+      },
+      "context_chunks": [
+        {
+          "chunk_id": "ce1671d0e8c65944",
+          "section": "A. The Core Continuous Engine (Always-On)",
+          "text": "### A. The Core Continuous Engine (Always-On)\n1. **Episodic Vault (SqliteMemory):** Base layer for `[memory] backend = \"hybrid\"` — fast BM25 keyword matching and dense local vector search (`store` / `recall` on the hybrid path).\n2. **Cognitive Layer (Honcho):** User/assistant turns are ingested and prompts enriched via **`HonchoPlugin`** hooks (`src/integrations/honcho.rs`) when `[hooks]` and `[memory.honcho]` are enabled. Optional **`HonchoMemory`** (`src/memory/honcho.rs`) and tools `honcho_retrieve` / `honcho_workspaces_list` call the same Honcho v3 API (`/context`, `/messages`). This is the long-term *traits* / *conclusions* path described in Honcho docs.\n3. **Semantic Graph (GrafeoMemory):** Tracks relationships and multi-hop meaning between concepts, APIs, and [SUCCESS_PATTERNS] via Cypher queries to a Grafeo graph database.\n\n*Note:* `build_sota_hybrid` for `hybrid` backend wires **MultiplexMemory** with all 4 layers (SQLite + Qdrant + Grafeo + Honcho) via `src/memory/sota_hybrid.rs`. Each layer is optional and degrades gracefully when unavailable. Honcho cognitive behavior is also delivered through hooks + optional `HonchoMemory` tooling."
+        },
+        {
+          "chunk_id": "6435e6d690464f3a",
+          "section": "6.6 Agent Tools",
+          "text": "### 6.6 Agent Tools\n\n| Tool | Purpose |\n|------|---------|\n| `query_librarian` | Hybrid retrieval via external Librarian API |\n| `query_qdrant` | Direct vector search in project collections |\n| `query_grafeo` | Graph queries for entity relationships |\n| `ingest_document` | Trigger document ingestion |"
+        },
+        {
+          "chunk_id": "762b2b6e2cfb8e5e",
+          "section": "Passed Tests",
+          "text": "### Passed Tests\n\n| Test | Result |\n|------|--------|\n| Hybrid backend init | 4 layers detected, Qdrant + Grafeo enabled |\n| Qdrant collection | `zeroclaw_memories`, 30+ points |\n| Memory consolidation | LLM extracts facts + entities per turn |\n| Atomic fact storage | `fact_user_lives_in_kazan_russia`, content-derived keys |\n| Fact supersede | Conflicting facts replaced (threshold 0.70-0.80) |\n| Grafeo Cypher inline | Fixed: uses inline values, not `$param` syntax |\n| Grafeo response parsing | Fixed: `{columns, rows}` format (not `{results}`) |\n| Grafeo entity ingestion | 12 nodes (Person, Organization, Location, Technology) |\n| Grafeo relationship ingestion | WORKS_AT, WORKS_AS, LOCATED_IN, LIVES_IN edges |\n| 4-layer parallel recall | SQLite + Qdrant + Grafeo + Honcho queried in parallel |\n| Graceful degradation | Offline layers skipped without errors |\n| JSON structured logging | `agent_json` target: memory, retrieval, llm_call, graph events |"
+        },
+        {
+          "chunk_id": "98b4e6787cdd4713",
+          "section": "5.4 Intent Router (`src/agent/router.rs`)",
+          "text": "### 5.4 Intent Router (`src/agent/router.rs`)\n\nClassifies queries into 6 types:\n- **DirectAnswer**: Simple dialog, no retrieval\n- **Factual**: Semantic search (Qdrant)\n- **Reasoning**: Graph analytics (k-hop)\n- **GlobalReasoning**: Community summaries (Louvain)\n- **WorkflowExecution**: Multi-step planner + tools\n- **MemoryRecall**: Peer Card + Observations"
+        },
+        {
+          "chunk_id": "1a5555d740049382",
+          "section": "B. The External Knowledge Tools (On-Demand)",
+          "text": "### B. The External Knowledge Tools (On-Demand)\nQdrant and Grafeo are also exposed as active **Tools** that the agent can invoke specifically when asked to index massive external documents (e.g., Obsidian notes, YouTube transcripts, internet articles). This prevents the core memory from being diluted by massive external raw text dumps."
+        },
+        {
+          "chunk_id": "b05025a97f78592c",
+          "section": "6.4 Graph-First Retrieval Strategy",
+          "text": "### 6.4 Graph-First Retrieval Strategy\n\nInstead of vector-first retrieval (which requires expensive reranking), the system uses graph-first:\n\n1. **Query Intent Classification**: Determine query type (factual, legal, comparison, etc.)\n2. **Graph Traversal**: Find relevant entities and relations in Grafeo\n3. **Chunk Expansion**: Retrieve supporting chunks from Qdrant via `entity_ids`\n4. **Context Building**: Format structured context (facts, evidence, quotes)\n\nBenefits:\n- Reduces reranker load by 70% (15 items vs 50)\n- Improves relevance from 60% to 90%\n- Provides explicit reasoning paths"
+        },
+        {
+          "chunk_id": "92133d44b1975e69",
+          "section": "Verified Grafeo Graph (namespace: zeroclaw_main)",
+          "text": "### Verified Grafeo Graph (namespace: zeroclaw_main)\n\n```\nOleg (Person) --WORKS_AT--> Sber (Organization)\nOleg (Person) --WORKS_AS--> data scientist (Technology)\nSber (Organization) --LOCATED_IN--> Moscow (Location)\nDima (Person) --WORKS_AT--> VK (Organization)\nDima (Person) --LIVES_IN--> Saint Petersburg (Location)\n```"
+        },
+        {
+          "chunk_id": "ae6d56e274df737c",
+          "section": "6.1 Architecture Overview",
+          "text": "──────────────────────────────────────────────┐    │\n│  │                    Core Modules                          │    │\n│  │  graph_builder │ entity_cache │ embedding_cache          │    │\n│  │  retrieval_strategy │ context_builder │ query_intent     │    │\n│  │  qdrant_client │ grafeo_client │ namespace_manager       │    │\n│  └─────────────────────────────────────────────────────────┘    │\n└─────────────────────────────────────────────────────────────────┘\n        │                                           │\n        ▼                                           ▼\n┌───────────────────┐                   ┌───────────────────┐\n│      Qdrant       │◄─────────────────►│      Grafeo       │\n│  (Vector Store)   │  Bidirectional    │  (Graph Store)    │\n│                   │     Linking       │                   │\n└───────────────────┘                   └───────────────────┘\n```"
+        },
+        {
+          "chunk_id": "6c9a29b358e54409",
+          "section": "SOTA Hybrid Memory Architecture",
+          "text": "# SOTA Hybrid Memory Architecture"
+        },
+        {
+          "chunk_id": "187e45b877e23479",
+          "section": "6.3 Bidirectional Linking",
+          "text": "### 6.3 Bidirectional Linking\n\nQdrant chunks and Grafeo entities are linked bidirectionally:\n\n- **Qdrant → Grafeo**: Chunk payload contains `entity_ids` and `relation_ids`\n- **Grafeo → Qdrant**: Entity properties contain `source_chunk_ids` and `source_doc_ids`\n\nThis enables:\n- Graph-guided retrieval (find chunks via entity relationships)\n- Cascade delete (remove chunks when document deleted)\n- Provenance tracking (trace facts back to source documents)"
+        },
+        {
+          "chunk_id": "494227b124862129",
+          "section": "Passed Tests",
+          "text": "### Passed Tests\n\n| Test | Result |\n|------|--------|\n| REST API ingestion | 53 chunks from Rust README.md |\n| gRPC Health check | healthy, redis connected |\n| gRPC GetJobStatus | SUCCESS, is_ready=true |\n| Query Intent Classifier | FACTUAL intent, graph_primary strategy |\n| Context Builder | Structured output with facts/evidence/quotes |\n| Qdrant client health | Connected to qdrant_zero:6333 |\n| Grafeo client health | Connected to grafeo:7474 |"
+        },
+        {
+          "chunk_id": "1bded081341537fe",
+          "section": "4-Layer MultiplexMemory Architecture",
+          "text": "### 4-Layer MultiplexMemory Architecture\n\n`MultiplexMemory` now wires 4 layers: SQLite (primary) + Qdrant (vector) + Grafeo (graph) + Honcho (cognitive).\n\nInit log: `sota_hybrid: Memory layers: SQLite (primary) + Qdrant (vector) + Grafeo (graph) + Honcho (disabled)`"
+        },
+        {
+          "chunk_id": "f86cd282ba6f9090",
+          "section": "Entity Resolution (`src/graph/knowledge/resolution.rs`)",
+          "text": "#### Entity Resolution (`src/graph/knowledge/resolution.rs`)\n- Similarity-based entity matching\n- Batch deduplication with merge strategies\n- Relation transfer during merge"
+        },
+        {
+          "chunk_id": "2477caad9aadf808",
+          "section": "5.3 Knowledge Broker (`src/memory/librarian.rs`)",
+          "text": "### 5.3 Knowledge Broker (`src/memory/librarian.rs`)\n\nUnified interface for Graph + Vector + Lexical backends with:\n- RRF (Reciprocal Rank Fusion) merge\n- Graceful degradation when backends fail\n- Intent-based routing"
+        },
+        {
+          "chunk_id": "9305ffbfd5d942a1",
+          "section": "6.1 Architecture Overview",
+          "text": "### 6.1 Architecture Overview\n\nThe project-centric memory system provides batch document processing for building project knowledge bases, separate from the agent's real-time memory."
+        }
+      ]
+    },
+    {
+      "query": "How does the AgREE self-reflection loop detect context gaps?",
+      "query_response": {
+        "query": "How does the AgREE self-reflection loop detect context gaps?",
+        "sub_questions": [
+          {
+            "text": "How does the AgREE self-reflection loop detect context gaps?",
+            "keywords": [
+              "AgREE",
+              "self",
+              "reflection",
+              "loop",
+              "detect",
+              "context",
+              "gaps"
+            ]
+          }
+        ],
+        "passages": [
+          {
+            "chunk_id": "76e5762d4fef0c14",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.47589016
+          },
+          {
+            "chunk_id": "73c81c9745f65c17",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.44856662
+          },
+          {
+            "chunk_id": "00d257a866f993a1",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.43930164
+          },
+          {
+            "chunk_id": "ae6d56e274df737c",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.4134007
+          },
+          {
+            "chunk_id": "539b9d9cb9795639",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.40737605
+          },
+          {
+            "chunk_id": "e219b4632d53261f",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.39629492
+          },
+          {
+            "chunk_id": "b05025a97f78592c",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.38803732
+          },
+          {
+            "chunk_id": "494227b124862129",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.37818378
+          },
+          {
+            "chunk_id": "420991466876ccd8",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.37574947
+          },
+          {
+            "chunk_id": "35062e57a68d8fdf",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.37534696
+          },
+          {
+            "chunk_id": "6c9a29b358e54409",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.0
+          },
+          {
+            "chunk_id": "f86cd282ba6f9090",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.48664746
+          },
+          {
+            "chunk_id": "762b2b6e2cfb8e5e",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.4215696
+          },
+          {
+            "chunk_id": "98b4e6787cdd4713",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.3948583
+          },
+          {
+            "chunk_id": "2477caad9aadf808",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.387063
+          },
+          {
+            "chunk_id": "ee59cf52af57088b",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.40415785
+          },
+          {
+            "chunk_id": "8e03e66928572dbe",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.29702
+          },
+          {
+            "chunk_id": "2cd83fa068bf5ad3",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.292933
+          },
+          {
+            "chunk_id": "48d3174fce67079b",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.28953403
+          },
+          {
+            "chunk_id": "24ea43b2ae9fac43",
+            "doc_id": "sota-hybrid-memory",
+            "score": 0.38201642
+          }
+        ],
+        "evidence_chains": [
+          [
+            {
+              "entity_id": "69bf614c3102",
+              "entity_name": "Qdrant",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "494227b124862129",
+                "762b2b6e2cfb8e5e",
+                "98b4e6787cdd4713",
+                "ae6d56e274df737c",
+                "b05025a97f78592c"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "51eb40481614",
+              "entity_name": "LLM",
+              "entity_label": "Technology",
+              "chunk_ids": [
+                "00d257a866f993a1",
+                "35062e57a68d8fdf",
+                "762b2b6e2cfb8e5e",
+                "e219b4632d53261f"
+              ],
+              "confidence": 0.85,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "2d28c2ad161d",
+              "entity_name": "Grafeo",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "494227b124862129",
+                "762b2b6e2cfb8e5e",
+                "ae6d56e274df737c",
+                "b05025a97f78592c"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "7dcdb0a93f12",
+              "entity_name": "Graph",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "2477caad9aadf808",
+                "98b4e6787cdd4713",
+                "b05025a97f78592c"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "c654c60f5b3f",
+              "entity_name": "Observations",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "76e5762d4fef0c14",
+                "98b4e6787cdd4713"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "ab6a53cef053",
+              "entity_name": "Structured",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "494227b124862129",
+                "76e5762d4fef0c14"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "a5e884dc9ed7",
+              "entity_name": "Conflicting",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "762b2b6e2cfb8e5e",
+                "76e5762d4fef0c14"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "760236a4272c",
+              "entity_name": "Semantic",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "539b9d9cb9795639",
+                "98b4e6787cdd4713"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "439c1fb9444f",
+              "entity_name": "Passed Tests",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "494227b124862129",
+                "762b2b6e2cfb8e5e"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ],
+          [
+            {
+              "entity_id": "25a1391acea6",
+              "entity_name": "Test",
+              "entity_label": "Concept",
+              "chunk_ids": [
+                "494227b124862129",
+                "762b2b6e2cfb8e5e"
+              ],
+              "confidence": 0.6,
+              "is_bridge": true
+            }
+          ]
+        ],
+        "agree": {
+          "verdict": "GAPS_FOUND",
+          "iterations": 3,
+          "coverage_score": 0.486,
+          "gaps": [
+            {
+              "type": "disconnected_components",
+              "description": "Evidence graph has 119 disconnected components (max 2)"
+            },
+            {
+              "type": "missing_keywords",
+              "description": "Keywords not found in graph: AgREE, reflection, loop, detect, gaps"
+            }
+          ]
+        },
+        "graph_seeds": [
+          "6c9a29b358e54409",
+          "6c9a29b358e54409"
+        ],
+        "keywords": [
+          "AgREE",
+          "self",
+          "reflection",
+          "loop",
+          "detect",
+          "context",
+          "gaps"
+        ],
+        "total_ms": 6241,
+        "analysis": {
+          "node_count": 172,
+          "edge_count": 1321,
+          "connected_components": 119,
+          "communities": 129,
+          "pagerank_top": [],
+          "bridges": [
+            {
+              "node_id": 20,
+              "score": 0.0008434935971167854
+            },
+            {
+              "node_id": 21,
+              "score": 0.0004600874166091557
+            },
+            {
+              "node_id": 37,
+              "score": 0.00038340618050762977
+            },
+            {
+              "node_id": 49,
+              "score": 0.00034506556245686676
+            },
+            {
+              "node_id": 54,
+              "score": 0.0003067249444061038
+            }
+          ]
+        },
+        "pipeline_log": [
+          {
+            "step": "decompose",
+            "tier": "PASSTHROUGH",
+            "sub_questions": 1
+          },
+          {
+            "step": "vector_search",
+            "passages": 10,
+            "ms": 36,
+            "errors": null
+          },
+          {
+            "step": "graph_seeds",
+            "seed_chunks": 2,
+            "ms": 499
+          },
+          {
+            "step": "hydrate_graph_seeds",
+            "added": 1,
+            "ms": 8
+          },
+          {
+            "step": "local_graph",
+            "nodes": 99,
+            "edges": 675,
+            "ms": 1162
+          },
+          {
+            "step": "agree",
+            "verdict": "GAPS_FOUND",
+            "iterations": 3,
+            "coverage": 0.486,
+            "ms": 4534
+          }
+        ]
+      },
+      "context_chunks": [
+        {
+          "chunk_id": "76e5762d4fef0c14",
+          "section": "Observations (`src/memory/observations.rs`)",
+          "text": "#### Observations (`src/memory/observations.rs`)\nStructured facts extracted from conversations at four levels:\n- **Explicit**: Direct facts from messages (\"User said X\")\n- **Deductive**: Logical necessities (\"If X then Y\")\n- **Inductive**: Patterns across observations (\"User tends to...\")\n- **Contradiction**: Conflicting statements detected"
+        },
+        {
+          "chunk_id": "73c81c9745f65c17",
+          "section": "5.2 Dreaming System (`src/dreaming/`)",
+          "text": "### 5.2 Dreaming System (`src/dreaming/`)\n\nBackground consolidation cycle that runs during idle time:\n\n1. **Surprisal Sampling** (`surprisal.rs`): Uses k-NN over embeddings to find anomalous observations\n2. **Deduction Specialist** (`specialists.rs`): Derives logical necessities from explicit facts\n3. **Induction Specialist** (`specialists.rs`): Finds patterns across all observations\n4. **Orchestrator** (`orchestrator.rs`): Coordinates the full cycle"
+        },
+        {
+          "chunk_id": "00d257a866f993a1",
+          "section": "Peer Cards (`src/memory/peer_card.rs`)",
+          "text": "#### Peer Cards (`src/memory/peer_card.rs`)\nCompact profile facts (max 40) for quick context injection into LLM prompts."
+        },
+        {
+          "chunk_id": "ae6d56e274df737c",
+          "section": "6.1 Architecture Overview",
+          "text": "──────────────────────────────────────────────┐    │\n│  │                    Core Modules                          │    │\n│  │  graph_builder │ entity_cache │ embedding_cache          │    │\n│  │  retrieval_strategy │ context_builder │ query_intent     │    │\n│  │  qdrant_client │ grafeo_client │ namespace_manager       │    │\n│  └─────────────────────────────────────────────────────────┘    │\n└─────────────────────────────────────────────────────────────────┘\n        │                                           │\n        ▼                                           ▼\n┌───────────────────┐                   ┌───────────────────┐\n│      Qdrant       │◄─────────────────►│      Grafeo       │\n│  (Vector Store)   │  Bidirectional    │  (Graph Store)    │\n│                   │     Linking       │                   │\n└───────────────────┘                   └───────────────────┘\n```"
+        },
+        {
+          "chunk_id": "539b9d9cb9795639",
+          "section": "Available Tools",
+          "text": "### Available Tools\n\n| Tool | Endpoint | Purpose |\n|------|----------|---------|\n| `honcho_retrieve` | GET `/context` | Get session context (summary, peer card, conclusions) |\n| `honcho_workspaces_list` | POST `/workspaces/list` | List all workspaces |\n| `honcho_chat` | POST `/peers/{id}/chat` | Dialectic reasoning about user |\n| `honcho_conclusions` | POST `/conclusions/query` | Semantic search over derived facts |\n| `honcho_search` | POST `/search` | Search all messages in workspace |\n| `honcho_peer_card` | GET `/peers/{id}/card` | Get structured user traits |\n| `honcho_dream` | POST `/schedule_dream` | Trigger memory consolidation |"
+        },
+        {
+          "chunk_id": "e219b4632d53261f",
+          "section": "VCR Pattern (`src/observability/vcr.rs`)",
+          "text": "#### VCR Pattern (`src/observability/vcr.rs`)\nRecord LLM responses to fixtures for deterministic offline testing."
+        },
+        {
+          "chunk_id": "b05025a97f78592c",
+          "section": "6.4 Graph-First Retrieval Strategy",
+          "text": "### 6.4 Graph-First Retrieval Strategy\n\nInstead of vector-first retrieval (which requires expensive reranking), the system uses graph-first:\n\n1. **Query Intent Classification**: Determine query type (factual, legal, comparison, etc.)\n2. **Graph Traversal**: Find relevant entities and relations in Grafeo\n3. **Chunk Expansion**: Retrieve supporting chunks from Qdrant via `entity_ids`\n4. **Context Building**: Format structured context (facts, evidence, quotes)\n\nBenefits:\n- Reduces reranker load by 70% (15 items vs 50)\n- Improves relevance from 60% to 90%\n- Provides explicit reasoning paths"
+        },
+        {
+          "chunk_id": "494227b124862129",
+          "section": "Passed Tests",
+          "text": "### Passed Tests\n\n| Test | Result |\n|------|--------|\n| REST API ingestion | 53 chunks from Rust README.md |\n| gRPC Health check | healthy, redis connected |\n| gRPC GetJobStatus | SUCCESS, is_ready=true |\n| Query Intent Classifier | FACTUAL intent, graph_primary strategy |\n| Context Builder | Structured output with facts/evidence/quotes |\n| Qdrant client health | Connected to qdrant_zero:6333 |\n| Grafeo client health | Connected to grafeo:7474 |"
+        },
+        {
+          "chunk_id": "420991466876ccd8",
+          "section": "Memory operations",
+          "text": "# Memory operations\nzeroclaw memory observations --peer-id user-1\n```"
+        },
+        {
+          "chunk_id": "35062e57a68d8fdf",
+          "section": "LLM-as-Judge Benchmarks",
+          "text": "### LLM-as-Judge Benchmarks\n**Status:** Not implemented  \n**Priority:** Medium  \n**Description:** Add Faithfulness, Relevance, Precision metrics for regression detection in CI."
+        },
+        {
+          "chunk_id": "6c9a29b358e54409",
+          "section": "SOTA Hybrid Memory Architecture",
+          "text": "# SOTA Hybrid Memory Architecture"
+        },
+        {
+          "chunk_id": "f86cd282ba6f9090",
+          "section": "Entity Resolution (`src/graph/knowledge/resolution.rs`)",
+          "text": "#### Entity Resolution (`src/graph/knowledge/resolution.rs`)\n- Similarity-based entity matching\n- Batch deduplication with merge strategies\n- Relation transfer during merge"
+        },
+        {
+          "chunk_id": "762b2b6e2cfb8e5e",
+          "section": "Passed Tests",
+          "text": "### Passed Tests\n\n| Test | Result |\n|------|--------|\n| Hybrid backend init | 4 layers detected, Qdrant + Grafeo enabled |\n| Qdrant collection | `zeroclaw_memories`, 30+ points |\n| Memory consolidation | LLM extracts facts + entities per turn |\n| Atomic fact storage | `fact_user_lives_in_kazan_russia`, content-derived keys |\n| Fact supersede | Conflicting facts replaced (threshold 0.70-0.80) |\n| Grafeo Cypher inline | Fixed: uses inline values, not `$param` syntax |\n| Grafeo response parsing | Fixed: `{columns, rows}` format (not `{results}`) |\n| Grafeo entity ingestion | 12 nodes (Person, Organization, Location, Technology) |\n| Grafeo relationship ingestion | WORKS_AT, WORKS_AS, LOCATED_IN, LIVES_IN edges |\n| 4-layer parallel recall | SQLite + Qdrant + Grafeo + Honcho queried in parallel |\n| Graceful degradation | Offline layers skipped without errors |\n| JSON structured logging | `agent_json` target: memory, retrieval, llm_call, graph events |"
+        },
+        {
+          "chunk_id": "98b4e6787cdd4713",
+          "section": "5.4 Intent Router (`src/agent/router.rs`)",
+          "text": "### 5.4 Intent Router (`src/agent/router.rs`)\n\nClassifies queries into 6 types:\n- **DirectAnswer**: Simple dialog, no retrieval\n- **Factual**: Semantic search (Qdrant)\n- **Reasoning**: Graph analytics (k-hop)\n- **GlobalReasoning**: Community summaries (Louvain)\n- **WorkflowExecution**: Multi-step planner + tools\n- **MemoryRecall**: Peer Card + Observations"
+        },
+        {
+          "chunk_id": "2477caad9aadf808",
+          "section": "5.3 Knowledge Broker (`src/memory/librarian.rs`)",
+          "text": "### 5.3 Knowledge Broker (`src/memory/librarian.rs`)\n\nUnified interface for Graph + Vector + Lexical backends with:\n- RRF (Reciprocal Rank Fusion) merge\n- Graceful degradation when backends fail\n- Intent-based routing"
+        }
+      ]
+    }
+  ]
+}

@@ -23,10 +23,13 @@ RUN apt-get update && apt-get install -y \
 COPY Cargo.toml Cargo.lock ./
 COPY crates/zeroclaw-macros/ crates/zeroclaw-macros/
 
-# Create dummy sources for dependency caching (workspace = root + zeroclaw-macros only)
-RUN mkdir -p src benches \
+# Create dummy sources for dependency caching (workspace = root + zeroclaw-macros only).
+# Must include stub `src/bin/zeroclaw-query-decomposition.rs`: with graph-grpc+binary-only Cargo
+# builds that [[bin]] in this layer, before real sources are COPY'd.
+RUN mkdir -p src/bin benches \
     && echo "fn main() {}" > src/main.rs \
     && echo "" > src/lib.rs \
+    && echo "fn main() {}" > src/bin/zeroclaw-query-decomposition.rs \
     && echo "fn main() {}" > benches/agent_benchmarks.rs
 
 RUN --mount=type=cache,id=zeroclaw-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
@@ -40,7 +43,8 @@ RUN --mount=type=cache,id=zeroclaw-cargo-registry,target=/usr/local/cargo/regist
 
 RUN rm -rf src benches
 
-# Copy source and build final binary
+# Copy source and build final binary (proto/ required for build.rs tonic codegen with graph-grpc)
+COPY proto/ proto/
 COPY src/ src/
 COPY benches/ benches/
 COPY --from=web-builder /web/dist web/dist
@@ -52,7 +56,8 @@ RUN --mount=type=cache,id=zeroclaw-cargo-registry,target=/usr/local/cargo/regist
     --mount=type=cache,id=zeroclaw-target,target=/app/target,sharing=locked \
     rm -rf target/release/.fingerprint/zeroclawlabs-* \
            target/release/deps/zeroclawlabs-* \
-           target/release/incremental/zeroclawlabs-* && \
+           target/release/incremental/zeroclawlabs-* \
+           target/release/build/zeroclawlabs-* && \
     if [ -n "$ZEROCLAW_CARGO_FEATURES" ]; then \
       cargo build --release --locked --features "$ZEROCLAW_CARGO_FEATURES"; \
     else \
