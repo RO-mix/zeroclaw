@@ -64,3 +64,85 @@ Use `./dev/ci.sh all` for full pre-PR validation when the scope warrants it. Doc
 ## Task References
 
 The architecture map routes task-specific documentation. Consult `docs/book/src/contributing/agent-guidelines.md` only for detailed agent examples, risk and stability policy, skill discovery, and protected operational documents. Do not skip a required contract because it is no longer embedded in this bootstrap file.
+
+
+## Local Windows Service Deployment (this machine)
+
+ZeroClaw on this host is **installed and running as a Windows Service**.
+Do not treat it as a pure source-only repository when touching runtime config, agents, channels, or the gateway.
+
+| Item | Location |
+|---|---|
+| Windows Service | `zeroclaw` |
+| Binary | `C:\Users\Homework\.zeroclaw\zeroclaw.exe` |
+| Config (source of truth) | `C:\Users\Homework\.zeroclaw\config.toml` |
+| Agent workspaces / personalities | `C:\Users\Homework\.zeroclaw\agents\<alias>\workspace\` |
+| Runtime trace / structured logs | `C:\Users\Homework\.zeroclaw\data\state\runtime-trace.jsonl` |
+| Service stdout/stderr logs | `C:\Users\Homework\.zeroclaw\logs\zeroclaw-service.{N}.{out,err}.log` |
+| Web dashboard / gateway | `http://127.0.0.1:42619` (42618 is held by an orphaned socket until reboot) |
+
+Common operations:
+
+```powershell
+# Restart the service after config changes
+Restart-Service -Name 'zeroclaw'
+
+# Stop / start
+Stop-Service -Name 'zeroclaw' -Force
+Start-Service -Name 'zeroclaw'
+
+# Check status
+Get-Service -Name 'zeroclaw'
+```
+
+Build and install from this repository:
+
+```powershell
+cd D:\PROG\zeroclaw
+
+# Backend
+cargo build --release --bin zeroclaw --features gateway
+
+# Frontend
+cd web
+npm install
+npm run build
+
+# Install
+copy D:\PROG\zeroclaw\target\release\zeroclaw.exe C:\Users\Homework\.zeroclaw\zeroclaw.exe
+Restart-Service -Name 'zeroclaw'
+
+# Clear the slash-command menu of the firstcontact bot (zeroclaw re-registers it on every start)
+bash C:\Users\Homework\.zeroclaw\scripts\clear-firstcontact-commands.sh
+```
+
+Personalities live in `C:\Users\Homework\.zeroclaw\agents\<alias>\workspace\`. Current agent/channel bindings, bot tokens, and `mention_only` flags are **not duplicated here** — the canonical source of truth is `C:\Users\Homework\.zeroclaw\config.toml`.
+
+## Local Patches (maintained outside `main`)
+
+This repository tracks one local source patch that is **not** part of upstream `main`. It must be reapplied after every `git pull`.
+
+| Patch | File | Purpose |
+|---|---|---|
+| `patches/telegram-reply-mention.patch` | `crates/zeroclaw-channels/src/telegram.rs` | Allows replies/quotes addressed to the bot to pass through `mention_only = true` without an explicit `@`-mention; fixes `extract_reply_context` to include media `caption`; treats voice/audio messages as document attachments so agents can call `transcriber__transcribe_audio`; downloads replied-to voice/audio files on demand so reply context can expose `[Document: ...] /path` even when the original message was gated out; and automatically transcribes incoming voice notes (bypassing `mention_only`) when `[transcription]` is enabled. |
+
+Apply after updating from `main`:
+
+```bash
+bash apply-patches.sh
+```
+
+Then rebuild and install the service binary:
+
+```powershell
+cd D:\PROG\zeroclaw
+cargo build --release
+copy D:\PROG\zeroclaw\target\release\zeroclaw.exe C:\Users\Homework\.zeroclaw\zeroclaw.exe
+Restart-Service -Name 'zeroclaw'
+```
+
+### Why the patch exists
+
+Telegram groups with `join_to_send_messages: true` (currently the default for new groups/forums) block `@bot` mentions at the client level. The workaround used here is `mention_only = true` plus the patch, so the bot still responds when a user replies to or quotes one of its messages, even though the client does not allow typing `@bot` directly.
+
+If the patch fails to apply cleanly after a pull, regenerate it from the current working diff before rebuilding.
