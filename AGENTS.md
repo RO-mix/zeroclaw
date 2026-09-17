@@ -79,7 +79,7 @@ Do not treat it as a pure source-only repository when touching runtime config, a
 | Agent workspaces / personalities | `C:\Users\Homework\.zeroclaw\agents\<alias>\workspace\` |
 | Runtime trace / structured logs | `C:\Users\Homework\.zeroclaw\data\state\runtime-trace.jsonl` |
 | Service stdout/stderr logs | `C:\Users\Homework\.zeroclaw\logs\zeroclaw-service.{N}.{out,err}.log` |
-| Web dashboard / gateway | `http://127.0.0.1:42619` (42618 is held by an orphaned socket until reboot) |
+| Web dashboard / gateway | `http://127.0.0.1:42621` (42618 and 42619 are held by orphaned sockets until reboot) |
 
 Common operations:
 
