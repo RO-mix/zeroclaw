@@ -1,8 +1,8 @@
 diff --git a/crates/zeroclaw-channels/src/telegram.rs b/crates/zeroclaw-channels/src/telegram.rs
-index be432eb1c..50c4d9c64 100644
+index d5271f839..b41a3a512 100644
 --- a/crates/zeroclaw-channels/src/telegram.rs
 +++ b/crates/zeroclaw-channels/src/telegram.rs
-@@ -637,6 +637,10 @@ pub struct TelegramChannel {
+@@ -963,6 +963,10 @@ pub struct TelegramChannel {
      transcription: Option<zeroclaw_config::schema::TranscriptionConfig>,
      transcription_manager: Option<std::sync::Arc<super::transcription::TranscriptionManager>>,
      voice_transcriptions: Mutex<std::collections::HashMap<String, String>>,
@@ -13,7 +13,7 @@ index be432eb1c..50c4d9c64 100644
      workspace_dir: Option<std::path::PathBuf>,
      ack_reactions: bool,
      tts_manager: Option<Arc<super::tts::TtsManager>>,
-@@ -913,6 +917,7 @@ impl TelegramChannel {
+@@ -2575,6 +2579,7 @@ impl TelegramChannel {
              transcription: None,
              transcription_manager: None,
              voice_transcriptions: Mutex::new(std::collections::HashMap::new()),
@@ -21,7 +21,7 @@ index be432eb1c..50c4d9c64 100644
              workspace_dir: None,
              ack_reactions: true,
              tts_manager: None,
-@@ -2275,9 +2280,15 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -4747,9 +4752,15 @@ Allowlist Telegram username (without '@') or numeric user ID.",
          Some((file_id, duration))
      }
  
@@ -39,7 +39,7 @@ index be432eb1c..50c4d9c64 100644
          // Try document first
          if let Some(doc) = message.get("document") {
              let file_id = doc.get("file_id")?.as_str()?.to_string();
-@@ -2290,16 +2301,44 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -4762,16 +4773,44 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                  .get("mime_type")
                  .and_then(serde_json::Value::as_str)
                  .map(String::from);
@@ -87,7 +87,7 @@ index be432eb1c..50c4d9c64 100644
                  kind: IncomingAttachmentKind::Document,
              });
          }
-@@ -2309,10 +2348,6 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -4781,10 +4820,6 @@ Allowlist Telegram username (without '@') or numeric user ID.",
              let best = photos.last()?;
              let file_id = best.get("file_id")?.as_str()?.to_string();
              let file_size = best.get("file_size").and_then(serde_json::Value::as_u64);
@@ -98,14 +98,14 @@ index be432eb1c..50c4d9c64 100644
              return Some(IncomingAttachment {
                  file_id,
                  file_name: None,
-@@ -2472,9 +2507,18 @@ Allowlist Telegram username (without '@') or numeric user ID.",
-         let local_filename = match &attachment.file_name {
-             Some(name) => name.clone(),
+@@ -4905,9 +4940,18 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+                 (local_filename, display_filename)
+             }
              None => {
 -                // For photos, derive extension from Telegram file path
 -                let ext = tg_file_path.rsplit('.').next().unwrap_or("jpg");
--                format!("photo_{chat_id}_{message_id}.{ext}")
-+                if message.get("voice").is_some() {
+-                let filename = format!("photo_{chat_id}_{message_id}.{ext}");
++                let filename = if message.get("voice").is_some() {
 +                    // Telegram voice notes usually come as .oga (Opus-in-Ogg).
 +                    let ext = tg_file_path.rsplit('.').next().unwrap_or("ogg");
 +                    format!("voice_{chat_id}_{message_id}.{ext}")
@@ -116,11 +116,11 @@ index be432eb1c..50c4d9c64 100644
 +                    // For photos, derive extension from Telegram file path
 +                    let ext = tg_file_path.rsplit('.').next().unwrap_or("jpg");
 +                    format!("photo_{chat_id}_{message_id}.{ext}")
-+                }
++                };
+                 (filename.clone(), filename)
              }
          };
- 
-@@ -2610,13 +2654,10 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -5284,13 +5328,10 @@ Allowlist Telegram username (without '@') or numeric user ID.",
              return UpdateDisposition::SkipPermanent;
          }
  
@@ -138,7 +138,7 @@ index be432eb1c..50c4d9c64 100644
  
          let Some(chat_id) = message
              .get("chat")
-@@ -2683,7 +2724,37 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -5385,7 +5426,37 @@ Allowlist Telegram username (without '@') or numeric user ID.",
              }
          };
  
@@ -177,7 +177,7 @@ index be432eb1c..50c4d9c64 100644
              Ok(t) => t,
              Err(e) => {
                  ::zeroclaw_log::record!(
-@@ -2885,6 +2956,12 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -5614,6 +5685,12 @@ Allowlist Telegram username (without '@') or numeric user ID.",
              })
              .unwrap_or("unknown");
  
@@ -190,7 +190,7 @@ index be432eb1c..50c4d9c64 100644
          let reply_text = if let Some(text) = reply.get("text").and_then(serde_json::Value::as_str) {
              text.to_string()
          } else if reply.get("voice").is_some() || reply.get("audio").is_some() {
-@@ -2893,21 +2970,45 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -5622,21 +5699,45 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                  .get("chat")
                  .and_then(|c| c.get("id"))
                  .and_then(serde_json::Value::as_i64);
@@ -245,7 +245,7 @@ index be432eb1c..50c4d9c64 100644
          } else if reply.get("sticker").is_some() {
              "[Sticker]".to_string()
          } else {
-@@ -2924,6 +3025,122 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -5653,6 +5754,122 @@ Allowlist Telegram username (without '@') or numeric user ID.",
          Some(format!("> @{reply_sender}:\n{quoted_lines}"))
      }
  
@@ -368,7 +368,7 @@ index be432eb1c..50c4d9c64 100644
      /// Forum-topic thread id for history keying and reply routing, if this
      /// message belongs to a genuine forum topic. Telegram also sets
      /// `message_thread_id` for ordinary reply-threads in supergroups, which are
-@@ -4128,6 +4345,11 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -6966,6 +7183,11 @@ Allowlist Telegram username (without '@') or numeric user ID.",
          // transient failure must abort this update's processing entirely
          // (not fall through to the next parser) so the offset stays put and
          // the next poll retries it.
@@ -380,7 +380,7 @@ index be432eb1c..50c4d9c64 100644
          let disposition = if let Some(m) = self.parse_update_message(update) {
              UpdateDisposition::Parsed(Box::new(m))
          } else {
-@@ -10342,14 +10564,17 @@ mod tests {
+@@ -19776,14 +19998,17 @@ mod tests {
      }
  
      #[test]
@@ -401,7 +401,7 @@ index be432eb1c..50c4d9c64 100644
  
      #[test]
 diff --git a/crates/zeroclaw-channels/src/transcription.rs b/crates/zeroclaw-channels/src/transcription.rs
-index e9d4d421b..0fd625212 100644
+index b770036df..8debb205d 100644
 --- a/crates/zeroclaw-channels/src/transcription.rs
 +++ b/crates/zeroclaw-channels/src/transcription.rs
 @@ -14,7 +14,9 @@ use zeroclaw_config::schema::{Config, TranscriptionConfig};
