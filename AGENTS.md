@@ -120,11 +120,12 @@ Personalities live in `C:\Users\Homework\.zeroclaw\agents\<alias>\workspace\`. C
 
 ## Local Patches (maintained outside `main`)
 
-The local tree is the branch `local/pr10640-base` = upstream PR #10640
-(`passive_group_context` for Telegram, issue #10715) + the remaining local
-Telegram patch below. Base snapshots: `archive/local-patch-0.8.4` (old patch
-on the v0.8.4 base). When PR #10640 merges into `master`, rebase:
-`git rebase master local/pr10640-base` and regenerate the patch file if the
+The local tree is the branch `local/master-upgrade` = upstream `master`
+(with PR #10640 merged natively since 2026-09-20) + the remaining local
+Telegram patch below. Previous base: `local/pr10640-base` (PR branch as
+base); base snapshots: `archive/local-patch-0.8.4` (old patch on the
+v0.8.4 base). After pulling new `master`, rebase:
+`git rebase master local/master-upgrade` and regenerate the patch file if the
 rebase touched `telegram.rs`/`transcription.rs`.
 
 This repository tracks one local source patch that is **not** part of upstream `main`. It must be reapplied after every `git pull`.
