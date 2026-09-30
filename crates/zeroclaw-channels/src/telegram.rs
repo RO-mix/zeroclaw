@@ -9750,8 +9750,25 @@ mod tests {
                 "audio": { "file_id": "audio-file", "duration": 5 }
             }
         });
+        // Local patch: voice/audio are supported attachments (documents), so a
+        // grouped audio member defers to the album pipeline instead of falling
+        // through to the standalone voice parser.
         assert!(
-            !TelegramChannel::should_defer_media_group_update(&unsupported_only, &grouped_audio),
+            TelegramChannel::should_defer_media_group_update(&unsupported_only, &grouped_audio),
+            "audio is a supported attachment and joins the album pipeline"
+        );
+        let grouped_video = serde_json::json!({
+            "update_id": 4,
+            "message": {
+                "message_id": 13,
+                "media_group_id": "video-album",
+                "from": { "id": 7, "username": "alice" },
+                "chat": { "id": 100, "type": "private" },
+                "video": { "file_id": "video-file", "duration": 5 }
+            }
+        });
+        assert!(
+            !TelegramChannel::should_defer_media_group_update(&unsupported_only, &grouped_video),
             "an unsupported-only group must keep its existing parser behavior"
         );
     }
