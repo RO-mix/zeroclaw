@@ -4940,12 +4940,11 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                 (local_filename, display_filename)
             }
             None => {
-                let filename = if message.get("voice").is_some() {
-                    // Telegram voice notes usually come as .oga (Opus-in-Ogg).
+                let filename = if attachment.kind == IncomingAttachmentKind::Document {
+                    // Voice notes and audio files arrive as documents without
+                    // a file name; Telegram's file path carries the real
+                    // extension (.oga/.ogg for voice, .mp3 etc. for audio).
                     let ext = tg_file_path.rsplit('.').next().unwrap_or("ogg");
-                    format!("voice_{chat_id}_{message_id}.{ext}")
-                } else if message.get("audio").is_some() {
-                    let ext = tg_file_path.rsplit('.').next().unwrap_or("mp3");
                     format!("audio_{chat_id}_{message_id}.{ext}")
                 } else {
                     // For photos, derive extension from Telegram file path
