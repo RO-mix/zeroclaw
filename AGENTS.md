@@ -95,6 +95,27 @@ Start-Service -Name 'zeroclaw'
 Get-Service -Name 'zeroclaw'
 ```
 
+### VPS gateway tunnel (`zeroclaw-vps-tunnel`)
+
+A second Windows service (WinSW) keeps a permanent SSH tunnel to the zeroclaw
+replica on the VPS — it starts with Windows (delayed auto-start) and restarts
+on failure.
+
+- Local endpoint `http://127.0.0.1:42718` → `127.0.0.1:42618` on the VPS (SSH alias `notabene`).
+- Wrapper config: `C:\Users\Homework\.zeroclaw\service\vps-tunnel-service.xml`; logs: `C:\Users\Homework\.zeroclaw\logs\vps-tunnel-service.*`.
+- Uses a **copy** of the SSH key at `C:\Users\Homework\.zeroclaw\service\vps-tunnel-key`, not the user's original in `~/.ssh`. The copy is required because Windows OpenSSH under LocalSystem rejects keys readable by regular users. To recreate it:
+
+```powershell
+copy C:\Users\Homework\.ssh\ramrambaba_key C:\Users\Homework\.zeroclaw\service\vps-tunnel-key
+icacls C:\Users\Homework\.zeroclaw\service\vps-tunnel-key /inheritance:r /grant:r "*S-1-5-18:(R)" "*S-1-5-32-544:(R)"
+takeown /F C:\Users\Homework\.zeroclaw\service\vps-tunnel-key /A   # owner must be SYSTEM/Administrators, else ssh: "bad permissions"
+```
+
+```powershell
+Restart-Service -Name 'zeroclaw-vps-tunnel'
+curl http://127.0.0.1:42718/api/status   # 200 when the VPS replica is up
+```
+
 Build and install from this repository:
 
 ```powershell
@@ -103,10 +124,11 @@ cd D:\PROG\zeroclaw
 # Backend
 cargo build --release --bin zeroclaw --features gateway
 
-# Frontend
-cd web
-npm install
-npm run build
+# Frontend — build ONLY via `cargo web build` from the repo root (regenerates
+# TS types from OpenAPI; a bare `npm run build` in web/ fails on stale
+# api-generated.ts). The local gateway serves web_dist_dir = D:/PROG/zeroclaw/web/dist
+# (see config.toml), so building in the repo is sufficient.
+cargo web build
 
 # Install
 copy D:\PROG\zeroclaw\target\release\zeroclaw.exe C:\Users\Homework\.zeroclaw\zeroclaw.exe
