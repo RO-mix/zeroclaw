@@ -19365,9 +19365,27 @@ mod tests {
         let handle = zeroclaw_spawn::spawn!(async move { listen_ch.listen(tx).await });
 
         // The update behind the terminally rejected voice note must arrive.
+        //
+        // LOCAL PATCH DIVERGENCE (telegram-reply-mention.patch): on this
+        // branch voice/audio messages double as document attachments, so the
+        // rejected voice note itself is delivered first as a
+        // `[Document: ...]` message — the agent still receives the file and
+        // can react instead of going silent. Upstream, which drops the note
+        // entirely, sees the text update as the first delivery. The #10863
+        // invariant is unchanged: the rejected update does not block the one
+        // behind it.
         let msg = tokio::time::timeout(LISTEN_HANG_GUARD, rx.recv())
             .await
             .expect("timed out: a terminally rejected transcription head-of-line blocked the batch")
+            .expect("channel closed before delivering the rejected voice as a document");
+        assert!(
+            msg.content.starts_with("[Document: audio_333_70.ogg]"),
+            "expected the rejected voice delivered as a document attachment, got: {}",
+            msg.content
+        );
+        let msg = tokio::time::timeout(LISTEN_HANG_GUARD, rx.recv())
+            .await
+            .expect("timed out: the update behind the rejected voice was not delivered")
             .expect("channel closed before delivering the update behind the rejected one");
         assert_eq!(msg.content, "i am behind the bad voice");
 
