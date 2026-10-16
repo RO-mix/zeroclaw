@@ -68,3 +68,30 @@ blob-offload медиа (sha256, порог 4k, LRU 50MB); конфликт-пл
 
 **Чек-лист «10 механик не-теряющего контекста»** — в отчёте agent-25 (top-10 с file:line);
 используется как приёмочный список порта.
+
+## P0-предусловие: origin-разметка сообщений (дизайн для zeroclaw)
+
+Из карты: PromptOrigin (human/agent/origin.ts) — kind: user | injection | compaction_summary
+| system_trigger | task | retry | skill_activation. Компакция, undo, дедуп нотификаций
+и recovery-pointer опираются на origin, а не на эвристики по содержимому.
+
+Маппинг на концепты zeroclaw (файлы — по карте agent-23):
+
+| Origin (kimi) | Zeroclaw-эквивалент | Точка установки |
+|---|---|---|
+| user | сообщение пользователя из канала | orchestrator history append |
+| injection | memory-recall преамбула, steering-инъекции, [turn-context] | turn/mod.rs:1479, steering :1625 |
+| compaction_summary | сообщение-саммари P0 | turn/compaction.rs (новое) |
+| task | нотификации фоновых delegate, cron-доставка | delegate notify (P1) |
+| retry | повторная materialизация после malformed-protocol | turn/mod.rs:2546 |
+| skill_activation | (нет прямого; оставить задел) | — |
+
+Дизайн: поле `origin: Option<MessageOrigin>` в ChatMessage (сериализуемо, default None =
+наследование поведения). Правила: (1) преамбулы/orchestrator-обёртки ставят origin при
+сборке, не при парсинге; (2) volatile-преамбулы (memory recall, turn-context) уже срезаются
+при persist — origin фиксирует это семантически; (3) P0-компакция выбирает спан только
+среди origin=None|injection|task, user — head+tail правило (D3); (4) trace-эвенты получают
+origin для наблюдаемости.
+
+Порядок: land origin-поле отдельным коммитом до compaction (обратная совместимость —
+Option), затем compaction использует; P1-дедуп нотификаций опирается на task-origin.
