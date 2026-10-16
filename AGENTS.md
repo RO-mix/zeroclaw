@@ -184,3 +184,5 @@ If the patch fails to apply cleanly after a pull, regenerate it from the current
 Тело наблюдателя: `C:\Users\Homework\.zeroclaw\agents\demiurge\workspace\` (SOUL/IDENTITY/TOOLS + BODY/: SHADOW.md, LIGHT.md, INTERVENTIONS.md, REPORTS/).
 Агент `demiurge` зарегистрирован в `config.toml` (risk/runtime-профили demiurge, модель moonshot.k3_reserve, бюджет 200 cents/day); канал привязан: Telegram-бот @demiurg_rrr_bot (peer group telegram_demiurge, admin — Ram).
 Инженерный слой роли — сессии Kimi Code в этом репо: непрерывность обеспечивает BODY/, а не чат.
+Кураторство наблюдателя (постоянная задача инженера): его логика/регламенты доводятся до
+эталона AGENT_LOOP.md, правки его workspace — через коммиты в его git-репо (workspace — отдельный репо).
