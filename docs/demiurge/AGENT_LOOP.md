@@ -173,3 +173,15 @@ submit/steer/cancel: несколько промптов встают в оче�
 в активный тёрн (аналог zeroclaw steering-инъекций); turn-scoped notify. Портировать
 как поведенческую спецификацию, не как код: у zeroclaw частично есть (steering),
 нет очереди нотификаций с drop-семантикой.
+
+**D8. Двухъярусный тримминг результатов + spill (toolResultTruncationService.ts, toolContract.ts).**
+Константы источника: MAX_CHARS 50_000 в контексте; MAX_RETAINED 10_000_000 в spill-файле;
+построчное формирование (≤2_000 симв./строка, маркер `[...truncated]`); spill-указатель
+{outputPath, preservedChars} вместо вырезанного текста. Zeroclaw: есть только
+max_tool_result_chars + identical-output abort — нет яруса spill-на-диск и построчной
+подрезки. Добавить в P2 (инфраструктура «мусор наружу»).
+
+**D9. Дедуп по сигнатуре вызова (toolDedupeService.ts).**
+Сигнатура вызова на тёрн + счётчик повторов + lastStep — обнаружение долбёжка через шаги.
+Семантика совпадает с zeroclaw LoopDetector/identical-output abort — паритет достаточен,
+порт не требуется.
