@@ -186,3 +186,8 @@ If the patch fails to apply cleanly after a pull, regenerate it from the current
 Инженерный слой роли — сессии Kimi Code в этом репо: непрерывность обеспечивает BODY/, а не чат.
 Кураторство наблюдателя (постоянная задача инженера): его логика/регламенты доводятся до
 эталона AGENT_LOOP.md, правки его workspace — через коммиты в его git-репо (workspace — отдельный репо).
+
+Перенос лупа Kimi Code в рантайм: локальный клон источников (MIT) — `D:\PROG\kimi-code-src`
+(MoonshotAI/kimi-code, TypeScript-монорепо; ядро лупа — packages/agent-core-v2). Карта, дельты
+D1–D9, origin-дизайн и приёмка P0 — docs/demiurge/PORTING.md + AGENT_LOOP.md; ветка
+`feature/context-compaction` (не пересекать с postoyannymi правками master).
