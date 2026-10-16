@@ -1,0 +1,5 @@
+2026-10-17 02:09:04 REQUEST from father-test: stagehand smoke test: same binary redeploy
+2026-10-17 02:09:06 ERROR: Элемент C:\Users\Homework\.zeroclaw\zeroclaw.exe не может перезаписать сам себя.
+2026-10-17 02:09:08 RESULT failed: Элемент C:\Users\Homework\.zeroclaw\zeroclaw.exe не может перезаписать сам себя.
+2026-10-17 02:11:06 REQUEST from father-test: stagehand full-path test: identical bytes, real restart
+2026-10-17 02:11:22 RESULT deployed: ok, hash 4c8346b5d4ed
