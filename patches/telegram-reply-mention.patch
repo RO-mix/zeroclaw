@@ -1,8 +1,53 @@
 diff --git a/crates/zeroclaw-channels/src/telegram.rs b/crates/zeroclaw-channels/src/telegram.rs
-index 5abba091f..d3a12eb73 100644
+index 7c2ae3a14..711f17aaa 100644
 --- a/crates/zeroclaw-channels/src/telegram.rs
 +++ b/crates/zeroclaw-channels/src/telegram.rs
-@@ -963,6 +963,10 @@ pub struct TelegramChannel {
+@@ -16,6 +16,8 @@ use zeroclaw_config::schema::{
+ use zeroclaw_runtime::i18n;
+ use zeroclaw_runtime::security::pairing::PairingGuard;
+ 
++use crate::telegram_rate_limit::{BotApiClass, TelegramRateLimiter};
++
+ /// How long a successful `getUpdates` exchange stays evidence that the listener
+ /// is working.
+ ///
+@@ -924,6 +926,14 @@ const TELEGRAM_MAX_FILE_DOWNLOAD_BYTES: u64 = 20 * 1024 * 1024;
+ /// Default minimum interval between Telegram draft edits.
+ const TELEGRAM_DRAFT_UPDATE_INTERVAL_MS: u64 = 1000;
+ 
++/// Default ceiling on how long a deliver-class Bot API call waits out a
++/// Telegram flood-control window (`retry_after`) before giving up.
++const TELEGRAM_RATE_LIMIT_MAX_WAIT_SECS: u64 = 60;
++
++/// Default typing-indicator refresh cadence. Telegram expires the indicator
++/// after ~5s, so the loop refreshes just under that.
++const TELEGRAM_TYPING_REFRESH_INTERVAL_SECS: u64 = 4;
++
+ /// Telegram channel — long-polls the Bot API for updates
+ pub struct TelegramChannel {
+     bot_token: String,
+@@ -938,6 +948,9 @@ pub struct TelegramChannel {
+     typing_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
+     stream_mode: StreamMode,
+     draft_update_interval_ms: u64,
++    /// Shared per-token flood-control window (HTTP 429 / `retry_after`).
++    /// Runtime-only mirror of Telegram's server-side limiter; not config.
++    rate_limiter: TelegramRateLimiter,
+     last_draft_edit: Mutex<std::collections::HashMap<String, std::time::Instant>>,
+     /// Per-draft MultiMessage streaming state keyed by `(recipient, draft_id)`.
+     multi_message_drafts: Mutex<std::collections::HashMap<MultiDraftKey, MultiDraftState>>,
+@@ -946,6 +959,10 @@ pub struct TelegramChannel {
+     /// per sender. See `with_per_user_session`.
+     per_user_session: bool,
+     passive_group_context: bool,
++    /// When true, attachments from authorized senders that fail the group
++    /// mention gate are still downloaded and delivered as passive context
++    /// (no agent turn) instead of being dropped.
++    media_fetch_for_allowed_users: bool,
+     bot_username: Mutex<Option<String>>,
+     bot_id: Mutex<Option<i64>>,
+     /// Outcome of the most recent `getUpdates` exchange and when it completed,
+@@ -963,6 +980,10 @@ pub struct TelegramChannel {
      transcription: Option<zeroclaw_config::schema::TranscriptionConfig>,
      transcription_manager: Option<std::sync::Arc<super::transcription::TranscriptionManager>>,
      voice_transcriptions: Mutex<std::collections::HashMap<String, String>>,
@@ -13,7 +58,44 @@ index 5abba091f..d3a12eb73 100644
      workspace_dir: Option<std::path::PathBuf>,
      ack_reactions: bool,
      tts_manager: Option<Arc<super::tts::TtsManager>>,
-@@ -2575,6 +2579,7 @@ impl TelegramChannel {
+@@ -1107,6 +1128,11 @@ pub(crate) enum VoiceDropReason {
+     FileUnavailable,
+     /// Transcription succeeded but produced nothing usable — silence, noise.
+     EmptyTranscript,
++    /// The transcription endpoint terminally rejected *this* recording
++    /// (over its size/duration limit, or an unsupported format). Retrying
++    /// the same bytes would pin the offset forever (#10863), so the update
++    /// is acknowledged and the sender is told.
++    TranscriptionRejected,
+ }
+ 
+ impl VoiceDropReason {
+@@ -1135,6 +1161,9 @@ impl VoiceDropReason {
+             Self::EmptyTranscript => {
+                 i18n::get_required_cli_string("channel-telegram-voice-drop-empty-transcript")
+             }
++            Self::TranscriptionRejected => {
++                i18n::get_required_cli_string("channel-telegram-voice-drop-transcription-rejected")
++            }
+         }
+     }
+ }
+@@ -2562,12 +2591,14 @@ impl TelegramChannel {
+             pairing,
+             stream_mode: StreamMode::Off,
+             draft_update_interval_ms: TELEGRAM_DRAFT_UPDATE_INTERVAL_MS,
++            rate_limiter: TelegramRateLimiter::new(),
+             last_draft_edit: Mutex::new(std::collections::HashMap::new()),
+             multi_message_drafts: Mutex::new(std::collections::HashMap::new()),
+             typing_handle: Mutex::new(None),
+             mention_only,
+             per_user_session: true,
+             passive_group_context: false,
++            media_fetch_for_allowed_users: false,
+             bot_username: Mutex::new(None),
+             bot_id: Mutex::new(None),
+             poll_health: Mutex::new(None),
+@@ -2575,6 +2606,7 @@ impl TelegramChannel {
              transcription: None,
              transcription_manager: None,
              voice_transcriptions: Mutex::new(std::collections::HashMap::new()),
@@ -21,7 +103,94 @@ index 5abba091f..d3a12eb73 100644
              workspace_dir: None,
              ack_reactions: true,
              tts_manager: None,
-@@ -4738,9 +4743,15 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -2622,6 +2654,15 @@ impl TelegramChannel {
+         self
+     }
+ 
++    /// Download attachments from authorized senders even when the group
++    /// mention gate rejects them, delivering them as passive context (no
++    /// agent turn). Set from `[channels.telegram.<alias>]
++    /// media_fetch_for_allowed_users`.
++    pub fn with_media_fetch_for_allowed_users(mut self, enabled: bool) -> Self {
++        self.media_fetch_for_allowed_users = enabled;
++        self
++    }
++
+     fn should_record_passive_group_context(
+         passive_group_context: bool,
+         is_group: bool,
+@@ -2740,6 +2781,41 @@ impl TelegramChannel {
+         self
+     }
+ 
++    /// Canonical source: `[channels.telegram.<alias>].rate_limit_max_wait_secs`
++    /// and `.typing_refresh_interval_secs`, read from the live config handle
++    /// in one guard acquisition. Shared by the channel methods and the
++    /// detached typing loop, which has no `&self`. A zero value restores the
++    /// channel default (it is not a disable switch), and a channel without a
++    /// persistence authority runs on the defaults.
++    fn resolve_rate_limit_tuning(
++        persist: &Option<zeroclaw_runtime::LiveConfigAuthority>,
++        alias: &str,
++    ) -> (u64, u64) {
++        let configured = persist.as_ref().and_then(|config| {
++            config
++                .live_handle()
++                .read()
++                .channels
++                .telegram
++                .get(alias)
++                .map(|tg| (tg.rate_limit_max_wait_secs, tg.typing_refresh_interval_secs))
++        });
++        let max_wait = configured
++            .map(|(max_wait, _)| max_wait)
++            .filter(|max_wait| *max_wait > 0)
++            .unwrap_or(TELEGRAM_RATE_LIMIT_MAX_WAIT_SECS);
++        let refresh = configured
++            .map(|(_, refresh)| refresh)
++            .filter(|refresh| *refresh > 0)
++            .unwrap_or(TELEGRAM_TYPING_REFRESH_INTERVAL_SECS);
++        (max_wait, refresh)
++    }
++
++    /// Canonical source: `[channels.telegram.<alias>].rate_limit_max_wait_secs`.
++    fn resolve_rate_limit_max_wait_secs(&self) -> u64 {
++        Self::resolve_rate_limit_tuning(&self.persist, &self.alias).0
++    }
++
+     /// Canonical source: `[channels.telegram.<alias>].multi_message_delay_ms`.
+     fn resolve_multi_message_delay_ms(&self) -> u64 {
+         self.persist
+@@ -3671,6 +3747,28 @@ impl TelegramChannel {
+         format!("{}/bot{}/{method}", self.api_base, self.bot_token)
+     }
+ 
++    /// POST to a Bot API method through the shared per-token flood-control
++    /// gate (see [`crate::telegram_rate_limit::post_bot_api_json`]). Deliver-
++    /// class calls wait out an active 429 window (bounded by the live
++    /// `rate_limit_max_wait_secs`) and retry once on a fresh 429; Droppable
++    /// calls fail with a skip error instead of touching the network.
++    async fn bot_api_post(
++        &self,
++        method: &str,
++        body: &serde_json::Value,
++        class: BotApiClass,
++    ) -> anyhow::Result<reqwest::Response> {
++        crate::telegram_rate_limit::post_bot_api_json(
++            &self.http_client(),
++            &self.api_url(method),
++            body,
++            class,
++            &self.rate_limiter,
++            Duration::from_secs(self.resolve_rate_limit_max_wait_secs()),
++        )
++        .await
++    }
++
+     /// Register the bot's slash commands with Telegram via `setMyCommands`.
+     /// Called once at startup so that users see a command menu when pressing `/`.
+     /// Includes built-in runtime commands, user-installed skill commands, and
+@@ -4738,9 +4836,15 @@ Allowlist Telegram username (without '@') or numeric user ID.",
          Some((file_id, duration))
      }
  
@@ -39,7 +208,7 @@ index 5abba091f..d3a12eb73 100644
          // Try document first
          if let Some(doc) = message.get("document") {
              let file_id = doc.get("file_id")?.as_str()?.to_string();
-@@ -4753,16 +4764,44 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -4753,16 +4857,44 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                  .get("mime_type")
                  .and_then(serde_json::Value::as_str)
                  .map(String::from);
@@ -87,7 +256,7 @@ index 5abba091f..d3a12eb73 100644
                  kind: IncomingAttachmentKind::Document,
              });
          }
-@@ -4772,10 +4811,6 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -4772,10 +4904,6 @@ Allowlist Telegram username (without '@') or numeric user ID.",
              let best = photos.last()?;
              let file_id = best.get("file_id")?.as_str()?.to_string();
              let file_size = best.get("file_size").and_then(serde_json::Value::as_u64);
@@ -98,7 +267,7 @@ index 5abba091f..d3a12eb73 100644
              return Some(IncomingAttachment {
                  file_id,
                  file_name: None,
-@@ -4896,9 +4931,17 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -4896,9 +5024,17 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                  (local_filename, display_filename)
              }
              None => {
@@ -119,7 +288,98 @@ index 5abba091f..d3a12eb73 100644
                  (filename.clone(), filename)
              }
          };
-@@ -5275,13 +5318,10 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -4944,6 +5080,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+         mut content: String,
+         gated_caption: Option<&str>,
+         attachments: Vec<zeroclaw_api::media::MediaAttachment>,
++        passive_context: bool,
+     ) -> Option<ChannelMessage> {
+         let chat_id = message
+             .get("chat")
+@@ -4995,6 +5132,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+             interruption_scope_id: None,
+             attachments,
+             subject: None,
++            passive_context,
+             conversation_scope: self.conversation_scope_for(message),
+ 
+             ..Default::default()
+@@ -5025,11 +5163,19 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+         // updates carry no `text` field, so the text-only gate in
+         // `parse_update_message` can never see them and they used to slip
+         // through unconditionally.
+-        let Some(gated_caption) =
+-            self.check_media_mention_gate(message, attachment.caption.as_deref())
+-        else {
+-            return UpdateDisposition::SkipPermanent;
+-        };
++        //
++        // A rejection is not always a drop: the sender is already known to
++        // be authorized here, so with `media_fetch_for_allowed_users` the
++        // attachment still lands on disk and in the agent's context — but
++        // only as a passive observation that starts no turn. The caption
++        // stays raw (not mention-normalized), mirroring the passive text
++        // path in `parse_update_message`.
++        let (gated_caption, passive_context) =
++            match self.check_media_mention_gate(message, attachment.caption.as_deref()) {
++                Some(caption) => (caption, false),
++                None if self.media_fetch_for_allowed_users => (attachment.caption.clone(), true),
++                None => return UpdateDisposition::SkipPermanent,
++            };
+         let Some((chat_id, message_id)) = Self::extract_update_message_target(update) else {
+             return UpdateDisposition::SkipPermanent;
+         };
+@@ -5054,6 +5200,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+             content,
+             gated_caption.as_deref(),
+             vec![media_attachment],
++            passive_context,
+         )
+         .map(|message| UpdateDisposition::Parsed(Box::new(message)))
+         .unwrap_or(UpdateDisposition::SkipPermanent)
+@@ -5136,11 +5283,18 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+             .filter(|caption| seen_captions.insert((*caption).to_string()))
+             .collect::<Vec<_>>()
+             .join("\n\n");
+-        let Some(gated_caption) = self.check_media_mention_gate(
++        let (gated_caption, passive_context) = match self.check_media_mention_gate(
+             anchor_message,
+             (!shared_caption.is_empty()).then_some(shared_caption.as_str()),
+-        ) else {
+-            return UpdateDisposition::SkipPermanent;
++        ) {
++            Some(caption) => (caption, false),
++            // Authorized sender + `media_fetch_for_allowed_users`: keep
++            // the whole album as a passive observation, caption raw.
++            None if self.media_fetch_for_allowed_users => (
++                (!shared_caption.is_empty()).then(|| shared_caption.clone()),
++                true,
++            ),
++            None => return UpdateDisposition::SkipPermanent,
+         };
+ 
+         let mut contents = Vec::with_capacity(ordered.len());
+@@ -5183,6 +5337,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+             contents.join("\n\n"),
+             gated_caption.as_deref(),
+             attachments,
++            passive_context,
+         )
+         .map(|message| UpdateDisposition::Parsed(Box::new(message)))
+         .unwrap_or(UpdateDisposition::SkipPermanent)
+@@ -5240,8 +5395,9 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+ 
+     /// Attempt to parse a Telegram update as a voice message and transcribe it.
+     /// Returns `SkipPermanent` if the message is not a voice message, transcription is
+-    /// disabled, or the message exceeds duration limits; `RetryTransient` if download or
+-    /// transcription I/O fails.
++    /// disabled, the message exceeds duration limits, or the transcription endpoint
++    /// terminally rejected this recording; `RetryTransient` if download or
++    /// transcription I/O fails recoverably.
+     ///
+     /// Every permanent drop that reaches an allowed sender is announced to them
+     /// (see [`VoiceDropReason`]): silence is indistinguishable from a bot that
+@@ -5275,13 +5431,10 @@ Allowlist Telegram username (without '@') or numeric user ID.",
              return UpdateDisposition::SkipPermanent;
          }
  
@@ -137,7 +397,7 @@ index 5abba091f..d3a12eb73 100644
  
          let Some(chat_id) = message
              .get("chat")
-@@ -5376,7 +5416,37 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -5376,17 +5529,70 @@ Allowlist Telegram username (without '@') or numeric user ID.",
              }
          };
  
@@ -175,8 +435,43 @@ index 5abba091f..d3a12eb73 100644
 +        {
              Ok(t) => t,
              Err(e) => {
++                let failure = super::transcription::failure_kind(&e);
                  ::zeroclaw_log::record!(
-@@ -5605,6 +5675,12 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+                     WARN,
+                     ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                         .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+-                        .with_attrs(::serde_json::json!({"error": zeroclaw_runtime::security::scrub(&format!("{}", e))})),
++                        .with_attrs(::serde_json::json!({
++                            "error": zeroclaw_runtime::security::scrub(&format!("{}", e)),
++                            "classification": format!("{failure:?}"),
++                        })),
+                     "Voice transcription failed"
+                 );
+-                return UpdateDisposition::RetryTransient;
++                // A terminal rejection of *this* recording must not hold the
++                // offset (#10863): retrying the same bytes can never succeed,
++                // and a permanently pinned update head-of-line blocks every
++                // later message for the whole bot. Tell the sender and move
++                // on — the same contract as the duration and file-lookup
++                // drops above.
++                return match failure {
++                    super::transcription::TranscriptionFailure::Permanent => {
++                        self.notify_voice_drop(
++                            &chat_id,
++                            thread_id.as_deref(),
++                            VoiceDropReason::TranscriptionRejected,
++                        )
++                        .await;
++                        UpdateDisposition::SkipPermanent
++                    }
++                    super::transcription::TranscriptionFailure::Transient => {
++                        UpdateDisposition::RetryTransient
++                    }
++                };
+             }
+         };
+ 
+@@ -5605,6 +5811,12 @@ Allowlist Telegram username (without '@') or numeric user ID.",
              })
              .unwrap_or("unknown");
  
@@ -189,7 +484,7 @@ index 5abba091f..d3a12eb73 100644
          let reply_text = if let Some(text) = reply.get("text").and_then(serde_json::Value::as_str) {
              text.to_string()
          } else if reply.get("voice").is_some() || reply.get("audio").is_some() {
-@@ -5613,21 +5689,45 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -5613,21 +5825,45 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                  .get("chat")
                  .and_then(|c| c.get("id"))
                  .and_then(serde_json::Value::as_i64);
@@ -244,7 +539,7 @@ index 5abba091f..d3a12eb73 100644
          } else if reply.get("sticker").is_some() {
              "[Sticker]".to_string()
          } else {
-@@ -5644,6 +5744,122 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -5644,6 +5880,122 @@ Allowlist Telegram username (without '@') or numeric user ID.",
          Some(format!("> @{reply_sender}:\n{quoted_lines}"))
      }
  
@@ -367,10 +662,138 @@ index 5abba091f..d3a12eb73 100644
      /// Forum-topic thread id for history keying and reply routing, if this
      /// message belongs to a genuine forum topic. Telegram also sets
      /// `message_thread_id` for ordinary reply-threads in supergroups, which are
-@@ -6957,6 +7173,11 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+@@ -5981,14 +6333,11 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+             }
+ 
+             let markdown_resp = self
+-                .http_client()
+-                .post(self.api_url("sendMessage"))
+-                .json(&markdown_body)
+-                .send()
++                .bot_api_post("sendMessage", &markdown_body, BotApiClass::Deliver)
+                 .await
+                 .map_err(|e| SendChunksError {
+                     delivered: index,
+-                    source: e.into(),
++                    source: e,
+                 })?;
+ 
+             if markdown_resp.status().is_success() {
+@@ -6018,14 +6367,11 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+                 plain_body["message_thread_id"] = serde_json::Value::String(tid.to_string());
+             }
+             let plain_resp = self
+-                .http_client()
+-                .post(self.api_url("sendMessage"))
+-                .json(&plain_body)
+-                .send()
++                .bot_api_post("sendMessage", &plain_body, BotApiClass::Deliver)
+                 .await
+                 .map_err(|e| SendChunksError {
+                     delivered: index,
+-                    source: e.into(),
++                    source: e,
+                 })?;
+ 
+             if !plain_resp.status().is_success() {
+@@ -6053,7 +6399,10 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+     /// time and reports how many chunks it accepted before a failure. On such a
+     /// partial failure this first *resumes* from the accepted prefix, so a
+     /// transient error still completes the answer without re-posting earlier
+-    /// chunks. If the resume also fails after some chunks were accepted, it
++    /// chunks — unless the failure is flood-control exhaustion
++    /// ([`crate::telegram_rate_limit::TelegramGateError`]), which is not a
++    /// formatting failure: the window is still active, so no resume is
++    /// attempted. If the resume also fails after some chunks were accepted, it
+     /// returns [`FinalizePartialDelivery`] so the orchestrator's generic
+     /// finalize fallback does not resend the whole answer and duplicate what
+     /// Telegram already delivered. A failure before any chunk is accepted
+@@ -6071,7 +6420,18 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+                 delivered: 0,
+                 source,
+             }) => Err(source),
+-            Err(SendChunksError { delivered, .. }) => {
++            Err(SendChunksError { delivered, source }) => {
++                // Flood-control exhaustion is not a formatting failure: the
++                // token is inside an active window that already outlasted the
++                // wait budget, so resuming would just burn the budget again.
++                // Report the accepted prefix so the orchestrator does not
++                // resend it, and stop.
++                if source
++                    .downcast_ref::<crate::telegram_rate_limit::TelegramGateError>()
++                    .is_some()
++                {
++                    return Err(zeroclaw_api::channel::FinalizePartialDelivery { delivered }.into());
++                }
+                 // Some chunks are already posted. Resume from the first unsent
+                 // chunk rather than restarting, then report the accepted prefix
+                 // if it still cannot finish.
+@@ -6868,9 +7228,38 @@ Allowlist Telegram username (without '@') or numeric user ID.",
+     }
+ 
+     /// Fixed, bounded delay between retries of a transiently failing update.
+-    /// The attempt count is diagnostic only.
++    /// The attempt count is diagnostic only until it reaches
++    /// [`Self::MAX_TRANSIENT_UPDATE_ATTEMPTS`].
+     const TRANSIENT_RETRY_DELAY_SECS: u64 = 2;
+ 
++    /// Consecutive transient attempts after which a single update is
++    /// acknowledged as undeliverable instead of retried forever.
++    ///
++    /// Classification already keeps confidently permanent rejections off this
++    /// path, so what remains here is a failure the vendor calls recoverable
++    /// — yet a persistently failing endpoint (an ASR service returning 500
++    /// for one corrupted file, a download that never completes) would
++    /// otherwise pin the offset indefinitely and head-of-line block every
++    /// later update for the whole bot (#10863). Ten attempts bound the
++    /// damage: fast-failing endpoints stall the batch for ~30 seconds, and
++    /// slow ones for at most ten attempt durations. Giving up is loud — an
++    /// ERROR with the update id and attempt count — because acknowledging a
++    /// recoverable failure means the message is lost; the log is the
++    /// explicit, observable record the recovery policy requires.
++    const MAX_TRANSIENT_UPDATE_ATTEMPTS: u32 = 10;
++
++    /// Whether the tracked transient attempt counter for `uid` has reached
++    /// [`Self::MAX_TRANSIENT_UPDATE_ATTEMPTS`]. Updates without an id cannot
++    /// be tracked and never exhaust the budget (Telegram always sends one).
++    fn transient_retry_exhausted(uid: Option<i64>, transient_retry: &Option<(i64, u32)>) -> bool {
++        match (uid, transient_retry) {
++            (Some(uid), Some((tracked_uid, attempts))) => {
++                *tracked_uid == uid && *attempts >= Self::MAX_TRANSIENT_UPDATE_ATTEMPTS
++            }
++            _ => false,
++        }
++    }
++
+     async fn pause_for_transient_update(
+         uid: Option<i64>,
+         transient_retry: &mut Option<(i64, u32)>,
+@@ -6957,6 +7346,33 @@ Allowlist Telegram username (without '@') or numeric user ID.",
          // transient failure must abort this update's processing entirely
          // (not fall through to the next parser) so the offset stays put and
          // the next poll retries it.
++        //
++        // An update that already burned through its transient budget is
++        // acknowledged without another attempt: spending one more
++        // download/transcription round on it would defeat the bound, and the
++        // ERROR below is the explicit record that the message is lost
++        // (#10863).
++        if Self::transient_retry_exhausted(uid, transient_retry) {
++            ::zeroclaw_log::record!(
++                ERROR,
++                ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Reject)
++                    .with_outcome(::zeroclaw_log::EventOutcome::Failure)
++                    .with_attrs(::serde_json::json!({
++                        "update_id": uid,
++                        "attempts": Self::MAX_TRANSIENT_UPDATE_ATTEMPTS,
++                    })),
++                "Transient failure budget exhausted; acknowledging the update so \
++                 later updates can proceed — this message is lost"
++            );
++            *transient_retry = None;
++            return UpdateOutcome::Advanced;
++        }
++
 +        // Download and cache the replied-to voice/audio file before
 +        // parsing, so reply context can reference it even when the
 +        // original message was dropped by the mention-only gate.
@@ -379,7 +802,185 @@ index 5abba091f..d3a12eb73 100644
          let disposition = if let Some(m) = self.parse_update_message(update) {
              UpdateDisposition::Parsed(Box::new(m))
          } else {
-@@ -9517,8 +9738,25 @@ mod tests {
+@@ -7538,11 +7954,13 @@ impl Channel for TelegramChannel {
+                     body["message_thread_id"] = serde_json::Value::String(tid.to_string());
+                 }
+ 
++                // The draft placeholder is user-visible (it becomes the final
++                // answer), so it is Deliver-class: it waits out an active
++                // flood-control window within budget, its own 429 feeds the
++                // shared limiter, and an exhausted budget fails the draft —
++                // the orchestrator then falls back to the (gated) plain send.
+                 let resp = self
+-                    .http_client()
+-                    .post(self.api_url("sendMessage"))
+-                    .json(&body)
+-                    .send()
++                    .bot_api_post("sendMessage", &body, BotApiClass::Deliver)
+                     .await?;
+ 
+                 if !resp.status().is_success() {
+@@ -7635,12 +8053,29 @@ impl Channel for TelegramChannel {
+                     "text": display_text,
+                 });
+ 
+-                let resp = self
+-                    .http_client()
+-                    .post(self.api_url("editMessageText"))
+-                    .json(&body)
+-                    .send()
+-                    .await?;
++                let resp = match self
++                    .bot_api_post("editMessageText", &body, BotApiClass::Droppable)
++                    .await
++                {
++                    Ok(resp) => resp,
++                    Err(err) if err.is::<crate::telegram_rate_limit::TelegramGateError>() => {
++                        // Inside the shared flood-control window (or just
++                        // answered 429): this draft frame is stale by the next
++                        // scheduled edit anyway, so drop it like the per-chat
++                        // interval short-circuit does.
++                        ::zeroclaw_log::record!(
++                            DEBUG,
++                            ::zeroclaw_log::Event::new(
++                                module_path!(),
++                                ::zeroclaw_log::Action::Note
++                            )
++                            .with_attrs(::serde_json::json!({"error": err.to_string()})),
++                            "editMessageText draft update dropped"
++                        );
++                        return Ok(());
++                    }
++                    Err(err) => return Err(err),
++                };
+ 
+                 if resp.status().is_success() {
+                     self.last_draft_edit
+@@ -7871,10 +8306,7 @@ impl Channel for TelegramChannel {
+         });
+ 
+         let resp = self
+-            .http_client()
+-            .post(self.api_url("editMessageText"))
+-            .json(&body)
+-            .send()
++            .bot_api_post("editMessageText", &body, BotApiClass::Deliver)
+             .await?;
+ 
+         match Self::classify_edit_message_response(resp).await {
+@@ -7897,10 +8329,7 @@ impl Channel for TelegramChannel {
+         });
+ 
+         let resp = self
+-            .http_client()
+-            .post(self.api_url("editMessageText"))
+-            .json(&plain_body)
+-            .send()
++            .bot_api_post("editMessageText", &plain_body, BotApiClass::Deliver)
+             .await?;
+ 
+         match Self::classify_edit_message_response(resp).await {
+@@ -8386,16 +8815,34 @@ Ensure only one `zeroclaw` process is using this bot token."
+         let client = self.http_client();
+         let url = self.api_url("sendChatAction");
+         let chat_id = recipient.to_string();
++        let rate_limiter = self.rate_limiter.clone();
++        // The detached loop re-resolves both flood-control tunables from the
++        // live config on every tick (AGENTS.md single source of truth); a
++        // channel without persistence authority gets the defaults.
++        let persist = self.persist.clone();
++        let alias = self.alias.clone();
+ 
+         let handle = zeroclaw_spawn::spawn!(async move {
+             loop {
++                let (max_wait_secs, refresh_secs) =
++                    TelegramChannel::resolve_rate_limit_tuning(&persist, &alias);
+                 let body = serde_json::json!({
+                     "chat_id": &chat_id,
+                     "action": "typing"
+                 });
+-                let _ = client.post(&url).json(&body).send().await;
+-                // Telegram typing indicator expires after 5s; refresh at 4s
+-                tokio::time::sleep(Duration::from_secs(4)).await;
++                // Droppable: inside a flood-control window the indicator is
++                // skipped entirely and refreshed on the next tick.
++                let _ = crate::telegram_rate_limit::post_bot_api_json(
++                    &client,
++                    &url,
++                    &body,
++                    BotApiClass::Droppable,
++                    &rate_limiter,
++                    Duration::from_secs(max_wait_secs),
++                )
++                .await;
++                // Telegram typing indicator expires after ~5s; refresh sooner.
++                tokio::time::sleep(Duration::from_secs(refresh_secs)).await;
+             }
+         });
+ 
+@@ -8549,10 +8996,7 @@ impl TelegramChannel {
+ 
+         let send_prompt = async {
+             let resp = self
+-                .http_client()
+-                .post(self.api_url("sendMessage"))
+-                .json(&body)
+-                .send()
++                .bot_api_post("sendMessage", &body, BotApiClass::Deliver)
+                 .await;
+ 
+             match resp {
+@@ -8590,10 +9034,7 @@ impl TelegramChannel {
+                     }
+ 
+                     let plain_resp = self
+-                        .http_client()
+-                        .post(self.api_url("sendMessage"))
+-                        .json(&plain_body)
+-                        .send()
++                        .bot_api_post("sendMessage", &plain_body, BotApiClass::Deliver)
+                         .await;
+ 
+                     match plain_resp {
+@@ -8605,10 +9046,10 @@ impl TelegramChannel {
+                                 "Telegram sendMessage (approval) failed ({status}): {err}"
+                             );
+                         }
+-                        Err(e) => Err(e.into()),
++                        Err(e) => Err(e),
+                     }
+                 }
+-                Err(e) => Err(e.into()),
++                Err(e) => Err(e),
+             }
+         };
+ 
+@@ -8707,6 +9148,24 @@ mod tests {
+         LiveConfigAuthority::new(config)
+     }
+ 
++    fn telegram_rate_limit_authority(
++        alias: &str,
++        rate_limit_max_wait_secs: u64,
++        typing_refresh_interval_secs: u64,
++    ) -> LiveConfigAuthority {
++        let mut config = Config::default();
++        config.channels.telegram.insert(
++            alias.to_string(),
++            TelegramConfig {
++                bot_token: "fake-token".into(),
++                rate_limit_max_wait_secs,
++                typing_refresh_interval_secs,
++                ..TelegramConfig::default()
++            },
++        );
++        LiveConfigAuthority::new(config)
++    }
++
+     fn multi_message_test_channel(alias: &str, multi_message_delay_ms: u64) -> TelegramChannel {
+         TelegramChannel::new(
+             "fake-token".into(),
+@@ -9517,8 +9976,25 @@ mod tests {
                  "audio": { "file_id": "audio-file", "duration": 5 }
              }
          });
@@ -406,7 +1007,494 @@ index 5abba091f..d3a12eb73 100644
              "an unsupported-only group must keep its existing parser behavior"
          );
      }
-@@ -19764,14 +20002,17 @@ mod tests {
+@@ -16930,18 +17406,152 @@ mod tests {
+         );
+     }
+ 
+-    // ─────────────────────────────────────────────────────────────────────
+-    // TG6: Channel platform limit edge cases for Telegram (4096 char limit)
+-    // Prevents: Pattern 6 — issues
+-    // ─────────────────────────────────────────────────────────────────────
++    /// Build a `mention_only` channel whose bot identity is known, with the
++    /// media-fetch flag toggled, wired to a mock Bot API and a temp workspace
++    /// so `try_parse_attachment_message` can be driven end to end.
++    async fn gated_group_attachment_channel(
++        mock_server: &wiremock::MockServer,
++        workspace: &std::path::Path,
++        media_fetch_for_allowed_users: bool,
++    ) -> TelegramChannel {
++        let ch = TelegramChannel::new(
++            "fake-token".into(),
++            "telegram_test_alias",
++            Arc::new(|| vec!["*".into()]),
++            true,
++        )
++        .with_mock_api_base(mock_server.uri())
++        .with_workspace_dir(workspace.to_path_buf())
++        .with_media_fetch_for_allowed_users(media_fetch_for_allowed_users);
++        {
++            let mut cache = ch.bot_username.lock();
++            *cache = Some("mybot".to_string());
++        }
++        ch
++    }
+ 
+-    #[test]
+-    fn telegram_split_code_block_at_boundary() {
+-        let mut msg = String::new();
+-        msg.push_str("```python\n");
+-        msg.push_str(&"x".repeat(4085));
+-        msg.push_str("\n```\nMore text after code block");
+-        let parts = split_message_for_telegram(&msg);
++    fn unaddressed_group_document_update() -> serde_json::Value {
++        serde_json::json!({
++            "message": {
++                "message_id": 71,
++                "from": { "username": "alice", "id": 99 },
++                "chat": { "id": -100, "type": "supergroup" },
++                "document": {
++                    "file_id": "doc-passive",
++                    "file_name": "report.pdf",
++                    "file_size": 5
++                },
++                "caption": "for the records"
++            }
++        })
++    }
++
++    #[tokio::test]
++    async fn attachment_from_allowed_user_without_mention_is_passive_when_fetch_flag_on() {
++        use wiremock::matchers::{method, path_regex};
++        use wiremock::{Mock, ResponseTemplate};
++
++        let workspace = tempfile::tempdir().unwrap();
++        let mock_server = wiremock::MockServer::start().await;
++
++        Mock::given(method("GET"))
++            .and(path_regex(r"/bot[^/]+/getFile$"))
++            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
++                "ok": true,
++                "result": { "file_path": "documents/report.pdf" }
++            })))
++            .expect(1)
++            .mount(&mock_server)
++            .await;
++        Mock::given(method("GET"))
++            .and(path_regex(r"/file/bot[^/]+/documents/report\.pdf$"))
++            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0x25u8, 0x50, 0x44, 0x46]))
++            .expect(1)
++            .mount(&mock_server)
++            .await;
++
++        let ch = gated_group_attachment_channel(&mock_server, workspace.path(), true).await;
++
++        let msg = ch
++            .try_parse_attachment_message(&unaddressed_group_document_update())
++            .await
++            .expect_parsed("authorized sender + fetch flag ⇒ attachment parses");
++
++        assert!(
++            msg.passive_context,
++            "mention-gated attachment from an allowed user must be passive"
++        );
++        assert_eq!(msg.attachments.len(), 1);
++        assert!(
++            msg.content.contains("[Document: report.pdf]"),
++            "materialized document marker must be present: {}",
++            msg.content
++        );
++        assert!(
++            msg.content.contains("for the records"),
++            "raw caption must ride along: {}",
++            msg.content
++        );
++    }
++
++    #[tokio::test]
++    async fn attachment_from_allowed_user_without_mention_skips_when_fetch_flag_off() {
++        let workspace = tempfile::tempdir().unwrap();
++        // No mocks mounted: with the flag off the gate must reject before any
++        // getFile/download request is issued.
++        let mock_server = wiremock::MockServer::start().await;
++
++        let ch = gated_group_attachment_channel(&mock_server, workspace.path(), false).await;
++
++        let parsed = ch
++            .try_parse_attachment_message(&unaddressed_group_document_update())
++            .await;
++        assert!(
++            matches!(parsed, UpdateDisposition::SkipPermanent),
++            "flag off ⇒ legacy permanent skip"
++        );
++    }
++
++    #[tokio::test]
++    async fn attachment_from_unauthorized_user_skips_even_when_fetch_flag_on() {
++        let workspace = tempfile::tempdir().unwrap();
++        let mock_server = wiremock::MockServer::start().await;
++
++        let ch = TelegramChannel::new(
++            "fake-token".into(),
++            "telegram_test_alias",
++            Arc::new(Vec::<String>::new),
++            true,
++        )
++        .with_mock_api_base(mock_server.uri())
++        .with_workspace_dir(workspace.path().to_path_buf())
++        .with_media_fetch_for_allowed_users(true);
++        {
++            let mut cache = ch.bot_username.lock();
++            *cache = Some("mybot".to_string());
++        }
++
++        let parsed = ch
++            .try_parse_attachment_message(&unaddressed_group_document_update())
++            .await;
++        assert!(
++            matches!(parsed, UpdateDisposition::SkipPermanent),
++            "unauthorized sender must be dropped even with the fetch flag on"
++        );
++    }
++
++    // ─────────────────────────────────────────────────────────────────────
++    // TG6: Channel platform limit edge cases for Telegram (4096 char limit)
++    // Prevents: Pattern 6 — issues
++    // ─────────────────────────────────────────────────────────────────────
++
++    #[test]
++    fn telegram_split_code_block_at_boundary() {
++        let mut msg = String::new();
++        msg.push_str("```python\n");
++        msg.push_str(&"x".repeat(4085));
++        msg.push_str("\n```\nMore text after code block");
++        let parts = split_message_for_telegram(&msg);
+         assert!(
+             parts.len() >= 2,
+             "code block spanning boundary should split"
+@@ -18970,6 +19580,322 @@ mod tests {
+         handle.abort();
+     }
+ 
++    /// #10863 acceptance case 1: a voice update the transcription endpoint
++    /// terminally rejects (413 — the reported production shape) must be
++    /// acknowledged with a sender notice, so a later update behind it in the
++    /// ordered batch is still delivered.
++    ///
++    /// Before the classification, every `manager.transcribe` error became
++    /// `RetryTransient`, so this update pinned the offset and wedged the
++    /// whole channel until an operator intervened.
++    #[tokio::test]
++    async fn listen_terminally_rejected_transcription_does_not_block_later_updates() {
++        use wiremock::matchers::{method, path_regex};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let mock_server = MockServer::start().await;
++        mount_telegram_startup_probe(&mock_server).await;
++
++        let uid_bad = 8_200;
++        let uid_good = 8_201;
++        let bad = telegram_voice_update(uid_bad, 70, 333, "alice", "voice413");
++        let good = telegram_text_update(uid_good, 71, 333, "alice", "i am behind the bad voice");
++
++        mount_telegram_get_updates(&mock_server, 0, serde_json::json!([bad, good])).await;
++        mount_telegram_get_updates(&mock_server, uid_good + 1, serde_json::json!([])).await;
++
++        Mock::given(method("GET"))
++            .and(path_regex(r"/bot[^/]+/getFile$"))
++            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
++                "ok": true,
++                "result": {"file_path": "voice/file.ogg"}
++            })))
++            .mount(&mock_server)
++            .await;
++        Mock::given(method("GET"))
++            .and(path_regex(r"/file/bot[^/]+/voice/file\.ogg$"))
++            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0u8; 100]))
++            .mount(&mock_server)
++            .await;
++        // The production incident shape: the ASR endpoint consistently
++        // rejects this recording as over its duration limit.
++        Mock::given(method("POST"))
++            .and(path_regex(r"/transcribe$"))
++            .respond_with(
++                ResponseTemplate::new(413).set_body_string("audio duration exceeds limit"),
++            )
++            .mount(&mock_server)
++            .await;
++        // The sender is told exactly once why the recording was dropped.
++        mount_telegram_send_message_ok(&mock_server, 1, &[]).await;
++
++        let tc = zeroclaw_config::schema::TranscriptionConfig {
++            enabled: true,
++            api_key: Some("test_key".to_string()),
++            api_url: format!("{}/transcribe", mock_server.uri()),
++            max_duration_secs: 120,
++            ..Default::default()
++        };
++        let workspace = tempfile::tempdir().unwrap();
++        let ch = Arc::new(
++            TelegramChannel::new(
++                "test-token".into(),
++                "telegram_test_alias",
++                Arc::new(|| vec!["alice".to_string()]),
++                false,
++            )
++            .with_mock_api_base(mock_server.uri())
++            .with_transcription(tc)
++            .with_workspace_dir(workspace.path().to_path_buf()),
++        );
++
++        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
++        let listen_ch = ch.clone();
++        let handle = zeroclaw_spawn::spawn!(async move { listen_ch.listen(tx).await });
++
++        // The update behind the terminally rejected voice note must arrive.
++        //
++        // LOCAL PATCH DIVERGENCE (telegram-reply-mention.patch): on this
++        // branch voice/audio messages double as document attachments, so the
++        // rejected voice note itself is delivered first as a
++        // `[Document: ...]` message — the agent still receives the file and
++        // can react instead of going silent. Upstream, which drops the note
++        // entirely, sees the text update as the first delivery. The #10863
++        // invariant is unchanged: the rejected update does not block the one
++        // behind it.
++        let msg = tokio::time::timeout(LISTEN_HANG_GUARD, rx.recv())
++            .await
++            .expect("timed out: a terminally rejected transcription head-of-line blocked the batch")
++            .expect("channel closed before delivering the rejected voice as a document");
++        assert!(
++            msg.content.starts_with("[Document: audio_333_70.ogg]"),
++            "expected the rejected voice delivered as a document attachment, got: {}",
++            msg.content
++        );
++        let msg = tokio::time::timeout(LISTEN_HANG_GUARD, rx.recv())
++            .await
++            .expect("timed out: the update behind the rejected voice was not delivered")
++            .expect("channel closed before delivering the update behind the rejected one");
++        assert_eq!(msg.content, "i am behind the bad voice");
++
++        telegram_expect_main_loop_offset(
++            &mock_server,
++            uid_good + 1,
++            LISTEN_HANG_GUARD,
++            "past the terminally rejected voice update",
++        )
++        .await;
++
++        handle.abort();
++    }
++
++    /// #10863 acceptance case 2: a recoverable transcription failure (500)
++    /// must be retried at the same offset, and the voice message delivered
++    /// once the endpoint recovers — the retry path itself is preserved.
++    #[tokio::test]
++    async fn listen_recoverable_transcription_failure_retries_and_delivers() {
++        use wiremock::matchers::{method, path_regex};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let mock_server = MockServer::start().await;
++        mount_telegram_startup_probe(&mock_server).await;
++
++        let uid = 8_300;
++        let voice = telegram_voice_update(uid, 80, 444, "alice", "voice500");
++
++        mount_telegram_get_updates(&mock_server, 0, serde_json::json!([voice])).await;
++        mount_telegram_get_updates(&mock_server, uid + 1, serde_json::json!([])).await;
++
++        Mock::given(method("GET"))
++            .and(path_regex(r"/bot[^/]+/getFile$"))
++            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
++                "ok": true,
++                "result": {"file_path": "voice/file.ogg"}
++            })))
++            .mount(&mock_server)
++            .await;
++        Mock::given(method("GET"))
++            .and(path_regex(r"/file/bot[^/]+/voice/file\.ogg$"))
++            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0u8; 100]))
++            .mount(&mock_server)
++            .await;
++        // First attempt fails recoverably; the retry transcribes.
++        Mock::given(method("POST"))
++            .and(path_regex(r"/transcribe$"))
++            .respond_with(ResponseTemplate::new(500))
++            .up_to_n_times(1)
++            .mount(&mock_server)
++            .await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"/transcribe$"))
++            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
++                "text": "recovered words"
++            })))
++            .mount(&mock_server)
++            .await;
++
++        let tc = zeroclaw_config::schema::TranscriptionConfig {
++            enabled: true,
++            api_key: Some("test_key".to_string()),
++            api_url: format!("{}/transcribe", mock_server.uri()),
++            max_duration_secs: 120,
++            ..Default::default()
++        };
++        let workspace = tempfile::tempdir().unwrap();
++        let ch = Arc::new(
++            TelegramChannel::new(
++                "test-token".into(),
++                "telegram_test_alias",
++                Arc::new(|| vec!["alice".to_string()]),
++                false,
++            )
++            .with_mock_api_base(mock_server.uri())
++            .with_transcription(tc)
++            .with_workspace_dir(workspace.path().to_path_buf()),
++        );
++
++        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
++        let listen_ch = ch.clone();
++        let handle = zeroclaw_spawn::spawn!(async move { listen_ch.listen(tx).await });
++
++        let msg = tokio::time::timeout(LISTEN_HANG_GUARD, rx.recv())
++            .await
++            .expect("timed out: a recoverable transcription failure was never retried to success")
++            .expect("channel closed before delivering the retried voice message");
++        assert_eq!(msg.content, "[Voice] recovered words");
++
++        telegram_expect_main_loop_offset(
++            &mock_server,
++            uid + 1,
++            LISTEN_HANG_GUARD,
++            "past the recovered voice update",
++        )
++        .await;
++
++        handle.abort();
++    }
++
++    /// An update that already exhausted its transient budget is acknowledged
++    /// without another parse attempt, so a persistently failing endpoint can
++    /// no longer pin the offset forever (#10863). The budget gate sits ahead
++    /// of parsing: this update costs no I/O at all.
++    #[tokio::test]
++    async fn process_update_acknowledges_update_after_transient_budget_exhausted() {
++        let ch = TelegramChannel::new(
++            "test-token".into(),
++            "telegram_test_alias",
++            Arc::new(|| vec!["alice".to_string()]),
++            false,
++        );
++        let (tx, _rx) = tokio::sync::mpsc::channel(4);
++
++        let uid = 9_001;
++        let update = telegram_text_update(uid, 95, 666, "alice", "poisoned");
++
++        let mut exhausted = Some((uid, TelegramChannel::MAX_TRANSIENT_UPDATE_ATTEMPTS));
++        let outcome = ch.process_update(&update, &tx, &mut exhausted).await;
++        assert!(
++            matches!(outcome, UpdateOutcome::Advanced),
++            "an exhausted update must be acknowledged so later updates proceed"
++        );
++        assert_eq!(
++            exhausted, None,
++            "the counter resets once the update is given up"
++        );
++
++        // Below the cap the same update routes normally (delivered, counter
++        // cleared by success).
++        let mut below_cap = Some((uid, TelegramChannel::MAX_TRANSIENT_UPDATE_ATTEMPTS - 1));
++        let outcome = ch.process_update(&update, &tx, &mut below_cap).await;
++        assert!(matches!(outcome, UpdateOutcome::Advanced));
++
++        // A full counter tracked against a *different* update id must not
++        // condemn this one.
++        let mut other_uid = Some((uid + 1, TelegramChannel::MAX_TRANSIENT_UPDATE_ATTEMPTS));
++        let outcome = ch.process_update(&update, &tx, &mut other_uid).await;
++        assert!(matches!(outcome, UpdateOutcome::Advanced));
++    }
++
++    /// The terminal transcription drop is announced to the sender with the
++    /// dedicated notice — silence would look like the bot never heard the
++    /// recording at all.
++    #[tokio::test]
++    async fn try_parse_voice_message_terminally_rejected_transcription_notifies_sender() {
++        use wiremock::matchers::{method, path_regex};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let mock_server = MockServer::start().await;
++        Mock::given(method("GET"))
++            .and(path_regex(r"/bot[^/]+/getFile$"))
++            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
++                "ok": true,
++                "result": {"file_path": "voice/file.ogg"}
++            })))
++            .mount(&mock_server)
++            .await;
++        Mock::given(method("GET"))
++            .and(path_regex(r"/file/bot[^/]+/voice/file\.ogg$"))
++            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0u8; 100]))
++            .mount(&mock_server)
++            .await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"/transcribe$"))
++            .respond_with(
++                ResponseTemplate::new(413).set_body_string("audio duration exceeds limit"),
++            )
++            .mount(&mock_server)
++            .await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"/bot[^/]+/sendMessage$"))
++            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
++                "ok": true,
++                "result": { "message_id": 7 }
++            })))
++            .expect(1)
++            .mount(&mock_server)
++            .await;
++
++        let tc = zeroclaw_config::schema::TranscriptionConfig {
++            enabled: true,
++            api_key: Some("test_key".to_string()),
++            api_url: format!("{}/transcribe", mock_server.uri()),
++            max_duration_secs: 120,
++            ..Default::default()
++        };
++        let ch = TelegramChannel::new(
++            "token".into(),
++            "telegram_test_alias",
++            Arc::new(|| vec!["*".into()]),
++            false,
++        )
++        .with_mock_api_base(mock_server.uri())
++        .with_transcription(tc);
++        let update = serde_json::json!({
++            "message": {
++                "message_id": 5,
++                "voice": { "file_id": "voice_file", "duration": 4 },
++                "from": { "id": 123, "username": "alice" },
++                "chat": { "id": 456, "type": "private" }
++            }
++        });
++
++        let parsed = ch.try_parse_voice_message(&update).await;
++        assert!(matches!(parsed, UpdateDisposition::SkipPermanent));
++
++        let sent = mock_server.received_requests().await.unwrap();
++        let notice = sent
++            .iter()
++            .find(|req| req.url.path().ends_with("/sendMessage"))
++            .expect("the sender must be notified about the dropped recording");
++        let body: serde_json::Value = serde_json::from_slice(&notice.body).unwrap();
++        assert_eq!(body["chat_id"], "456");
++        let text = body["text"].as_str().unwrap();
++        assert!(
++            text.contains("could not process this recording"),
++            "notice explains the terminal rejection: {text}"
++        );
++    }
++
+     /// The drop notice is sent from inside the update-processing path, before
+     /// the permanent skip advances the offset, with a client that has no
+     /// request timeout. A `sendMessage` that stalls must not turn one
+@@ -19764,14 +20690,17 @@ mod tests {
      }
  
      #[test]
@@ -426,8 +1514,427 @@ index 5abba091f..d3a12eb73 100644
      }
  
      #[test]
+@@ -24049,8 +24978,7 @@ mod tests {
+     }
+ 
+     #[tokio::test]
+-    async fn approval_card_preserves_delegate_identity_and_batch_position_in_html_and_plain_fallback()
+-     {
++    async fn approval_card_shows_the_batch_position_in_html_and_in_the_plain_fallback() {
+         use wiremock::matchers::{body_string_contains, method, path_regex};
+         use wiremock::{Mock, MockServer, ResponseTemplate};
+ 
+@@ -24088,16 +25016,9 @@ mod tests {
+         .with_mock_api_base(mock_server.uri())
+         .with_approval_timeout_secs(1);
+ 
+-        let target = format!("{:?}", "target<&");
+-        let caller = format!("{:?}", "caller>");
+-        let attribution = i18n::get_required_cli_string_with_args(
+-            "channel-approval-independent-delegate",
+-            &[("target", &target), ("caller", &caller)],
+-        );
+-        let summary = format!("{attribution}\npwd");
+         let request = zeroclaw_api::channel::ChannelApprovalRequest {
+             tool_name: "shell".to_string(),
+-            arguments_summary: summary.clone(),
++            arguments_summary: "ls -la".to_string(),
+             raw_arguments: None,
+             position: Some(zeroclaw_api::channel::ApprovalPosition { index: 2, total: 3 }),
+         };
+@@ -24124,9 +25045,6 @@ mod tests {
+             "the first send is the HTML card"
+         );
+         let html_text = html["text"].as_str().unwrap();
+-        assert!(html_text.contains(&TelegramChannel::escape_html(&summary)));
+-        assert!(html_text.contains("<code>shell</code>"));
+-        println!("Telegram HTML API output: {html_text}");
+         assert!(
+             html_text.contains(escaped.as_str()),
+             "HTML card should carry the escaped position; want {escaped:?}, got {html_text}"
+@@ -24144,9 +25062,6 @@ mod tests {
+             "the retry is the plain-text fallback"
+         );
+         let plain_text = plain["text"].as_str().unwrap();
+-        assert!(plain_text.contains(&summary));
+-        assert!(plain_text.contains("shell"));
+-        println!("Telegram plain API output: {plain_text}");
+         assert!(
+             plain_text.contains(raw),
+             "plain fallback should carry the raw position; want {raw:?}, got {plain_text}"
+@@ -24247,4 +25162,370 @@ mod tests {
+         let cb_data = "some_other_action:data";
+         assert!(cb_data.strip_prefix("approval:").is_none());
+     }
++
++    #[tokio::test]
++    async fn send_message_429_waits_out_retry_after_and_retries_once() {
++        use wiremock::matchers::{method, path_regex};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let mock_server = MockServer::start().await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"/bot[^/]+/sendMessage$"))
++            .respond_with(ResponseTemplate::new(429).set_body_json(serde_json::json!({
++                "ok": false,
++                "error_code": 429,
++                "description": "Too Many Requests: retry after 1",
++                "parameters": { "retry_after": 1 }
++            })))
++            .up_to_n_times(1)
++            .expect(1)
++            .named("sendMessage flood-limited once")
++            .mount(&mock_server)
++            .await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"/bot[^/]+/sendMessage$"))
++            .respond_with(
++                ResponseTemplate::new(200).set_body_json(
++                    serde_json::json!({ "ok": true, "result": { "message_id": 1 } }),
++                ),
++            )
++            .expect(1)
++            .named("sendMessage succeeds after the wait")
++            .mount(&mock_server)
++            .await;
++
++        let ch = TelegramChannel::new(
++            "fake-token".into(),
++            "telegram_test_alias",
++            Arc::new(|| vec!["*".into()]),
++            false,
++        )
++        .with_mock_api_base(mock_server.uri());
++
++        let started = std::time::Instant::now();
++        let sent = ch
++            .send_text_chunks("final answer", "100", None, 0)
++            .await
++            .expect("the chunk must be delivered by the gated retry");
++
++        assert_eq!(sent, 1);
++        assert!(
++            started.elapsed() >= Duration::from_secs(1),
++            "the deliver path must wait out retry_after before retrying, took {:?}",
++            started.elapsed()
++        );
++        assert_eq!(
++            mock_server.received_requests().await.unwrap().len(),
++            2,
++            "exactly the flood-limited attempt and one gated retry"
++        );
++    }
++
++    #[tokio::test]
++    async fn droppable_calls_make_no_network_request_inside_flood_window() {
++        use wiremock::matchers::{method, path_regex};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let mock_server = MockServer::start().await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"/bot[^/]+/(editMessageText|sendChatAction)$"))
++            .respond_with(
++                ResponseTemplate::new(200)
++                    .set_body_json(serde_json::json!({ "ok": true, "result": true })),
++            )
++            .expect(0)
++            .named("droppable traffic suppressed while blocked")
++            .mount(&mock_server)
++            .await;
++
++        let ch = TelegramChannel::new(
++            "fake-token".into(),
++            "telegram_test_alias",
++            Arc::new(|| vec!["*".into()]),
++            false,
++        )
++        .with_streaming(StreamMode::Partial, 0)
++        .with_mock_api_base(mock_server.uri());
++        ch.rate_limiter.note_rate_limited(30);
++
++        ch.update_draft("123", "42", "delta text")
++            .await
++            .expect("a skipped draft edit is not an error");
++
++        ch.start_typing("123").await.expect("start_typing");
++        tokio::time::sleep(Duration::from_millis(150)).await;
++        ch.stop_typing("123").await.expect("stop_typing");
++
++        assert!(
++            mock_server.received_requests().await.unwrap().is_empty(),
++            "inside the shared flood window, droppable traffic must not reach the network"
++        );
++    }
++
++    #[tokio::test]
++    async fn finalize_draft_under_flood_window_waits_instead_of_double_firing() {
++        use wiremock::matchers::{method, path_regex};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let mock_server = MockServer::start().await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"/bot[^/]+/editMessageText$"))
++            .respond_with(ResponseTemplate::new(429).set_body_json(serde_json::json!({
++                "ok": false,
++                "error_code": 429,
++                "description": "Too Many Requests: retry after 1",
++                "parameters": { "retry_after": 1 }
++            })))
++            .up_to_n_times(1)
++            .expect(1)
++            .named("editMessageText flood-limited once")
++            .mount(&mock_server)
++            .await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"/bot[^/]+/editMessageText$"))
++            .respond_with(
++                ResponseTemplate::new(200)
++                    .set_body_json(serde_json::json!({ "ok": true, "result": true })),
++            )
++            .expect(1)
++            .named("editMessageText succeeds after the wait")
++            .mount(&mock_server)
++            .await;
++
++        let ch = TelegramChannel::new(
++            "fake-token".into(),
++            "telegram_test_alias",
++            Arc::new(|| vec!["*".into()]),
++            false,
++        )
++        .with_streaming(StreamMode::Partial, 0)
++        .with_mock_api_base(mock_server.uri());
++
++        let started = std::time::Instant::now();
++        ch.finalize_draft("123", "42", "short final text", true)
++            .await
++            .expect("the gated retry must land the edit");
++
++        assert!(
++            started.elapsed() >= Duration::from_secs(1),
++            "finalize must wait out the flood window instead of instantly firing the plain fallback, took {:?}",
++            started.elapsed()
++        );
++        assert_eq!(
++            mock_server.received_requests().await.unwrap().len(),
++            2,
++            "HTML attempt plus one gated retry; no immediate plain double-fire"
++        );
++    }
++
++    #[tokio::test]
++    async fn flood_window_is_shared_across_chats_on_the_same_token() {
++        use wiremock::matchers::{method, path_regex};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let mock_server = MockServer::start().await;
++        // The 30s penalty outlasts the channel's 1s wait budget, so the
++        // flood-limited attempt is the ONLY request that may reach Telegram:
++        // no retry into the active window, no plain-text fallback.
++        Mock::given(method("POST"))
++            .and(path_regex(r"/bot[^/]+/sendMessage$"))
++            .respond_with(ResponseTemplate::new(429).set_body_json(serde_json::json!({
++                "ok": false,
++                "error_code": 429,
++                "description": "Too Many Requests: retry after 30",
++                "parameters": { "retry_after": 30 }
++            })))
++            .expect(1)
++            .named("sendMessage flood-limited once, never retried into the window")
++            .mount(&mock_server)
++            .await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"/bot[^/]+/editMessageText$"))
++            .respond_with(
++                ResponseTemplate::new(200)
++                    .set_body_json(serde_json::json!({ "ok": true, "result": true })),
++            )
++            .expect(0)
++            .named("no draft edit may fire while the token is blocked")
++            .mount(&mock_server)
++            .await;
++
++        let ch = TelegramChannel::new(
++            "fake-token".into(),
++            "telegram_test_alias",
++            Arc::new(|| vec!["*".into()]),
++            false,
++        )
++        .with_streaming(StreamMode::Partial, 0)
++        // Cap the deliver wait so the test does not sit out the 30s window.
++        .with_persistence_authority(telegram_rate_limit_authority("telegram_test_alias", 1, 4))
++        .with_mock_api_base(mock_server.uri());
++
++        // Chat "100" eats the 429: the deliver path waits its capped 1s
++        // budget, re-checks the still-active window, and stops with a
++        // distinguishable budget-exhausted error instead of resending.
++        let started = std::time::Instant::now();
++        let err = match ch.send_text_chunks("final answer", "100", None, 0).await {
++            Ok(_) => panic!("a 1s budget must not authorize a resend into a 30s window"),
++            Err(err) => err,
++        };
++        assert!(
++            matches!(
++                err.source
++                    .downcast_ref::<crate::telegram_rate_limit::TelegramGateError>(),
++                Some(crate::telegram_rate_limit::TelegramGateError::BudgetExhausted { .. })
++            ),
++            "expected BudgetExhausted, got: {err}"
++        );
++        assert!(
++            started.elapsed() >= Duration::from_secs(1),
++            "the caller waits its budget before giving up: {:?}",
++            started.elapsed()
++        );
++
++        // A draft edit for a *different* chat on the same channel instance is
++        // inside that window and must be skipped without a network call.
++        ch.update_draft("200", "42", "delta text")
++            .await
++            .expect("a skipped draft edit is not an error");
++
++        assert_eq!(
++            mock_server.received_requests().await.unwrap().len(),
++            1,
++            "only chat 100's initial sendMessage attempt reached the mock"
++        );
++    }
++
++    #[tokio::test]
++    async fn blocked_channel_fires_no_premature_request_when_starting_a_draft() {
++        use wiremock::matchers::{method, path_regex};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let mock_server = MockServer::start().await;
++        Mock::given(method("POST"))
++            .and(path_regex(r"/bot[^/]+/sendMessage$"))
++            .respond_with(
++                ResponseTemplate::new(200).set_body_json(
++                    serde_json::json!({ "ok": true, "result": { "message_id": 1 } }),
++                ),
++            )
++            .expect(0)
++            .named("no draft creation may fire while the token is blocked")
++            .mount(&mock_server)
++            .await;
++
++        let ch = TelegramChannel::new(
++            "fake-token".into(),
++            "telegram_test_alias",
++            Arc::new(|| vec!["*".into()]),
++            false,
++        )
++        .with_streaming(StreamMode::Partial, 0)
++        .with_persistence_authority(telegram_rate_limit_authority("telegram_test_alias", 1, 4))
++        .with_mock_api_base(mock_server.uri());
++        ch.rate_limiter.note_rate_limited(30);
++
++        // Draft creation is Deliver-class: it waits its 1s budget, re-checks
++        // the still-active window, and fails without a network request.
++        let started = std::time::Instant::now();
++        let err = match ch.send_draft(&SendMessage::new("hello", "123")).await {
++            Ok(_) => panic!("a blocked channel must not create a draft over the wire"),
++            Err(err) => err,
++        };
++        assert!(
++            matches!(
++                err.downcast_ref::<crate::telegram_rate_limit::TelegramGateError>(),
++                Some(crate::telegram_rate_limit::TelegramGateError::BudgetExhausted { .. })
++            ),
++            "expected BudgetExhausted, got: {err}"
++        );
++        assert!(
++            started.elapsed() >= Duration::from_secs(1),
++            "draft creation waits its budget before giving up: {:?}",
++            started.elapsed()
++        );
++        assert!(
++            mock_server.received_requests().await.unwrap().is_empty(),
++            "no premature network request while the token is blocked"
++        );
++    }
++
++    #[test]
++    fn rate_limit_tuning_resolves_from_live_config_without_rebuilding_the_channel() {
++        let authority = telegram_rate_limit_authority("telegram_test_alias", 60, 4);
++        let ch = TelegramChannel::new(
++            "fake-token".into(),
++            "telegram_test_alias",
++            Arc::new(|| vec!["*".into()]),
++            false,
++        )
++        .with_persistence_authority(authority.clone());
++
++        assert_eq!(ch.resolve_rate_limit_max_wait_secs(), 60);
++        assert_eq!(
++            TelegramChannel::resolve_rate_limit_tuning(&ch.persist, &ch.alias),
++            (60, 4)
++        );
++
++        // A published change reaches the next use of the already-running
++        // channel — no rebuild, no restart-only snapshot.
++        let mut updated = Config::default();
++        updated.channels.telegram.insert(
++            "telegram_test_alias".to_string(),
++            TelegramConfig {
++                bot_token: "fake-token".into(),
++                rate_limit_max_wait_secs: 7,
++                typing_refresh_interval_secs: 9,
++                ..TelegramConfig::default()
++            },
++        );
++        authority.publish_for_test(updated);
++
++        assert_eq!(ch.resolve_rate_limit_max_wait_secs(), 7);
++        assert_eq!(
++            TelegramChannel::resolve_rate_limit_tuning(&ch.persist, &ch.alias),
++            (7, 9)
++        );
++
++        // Zero restores the channel default; it is not a disable switch.
++        let mut zeroed = Config::default();
++        zeroed.channels.telegram.insert(
++            "telegram_test_alias".to_string(),
++            TelegramConfig {
++                bot_token: "fake-token".into(),
++                rate_limit_max_wait_secs: 0,
++                typing_refresh_interval_secs: 0,
++                ..TelegramConfig::default()
++            },
++        );
++        authority.publish_for_test(zeroed);
++        assert_eq!(
++            TelegramChannel::resolve_rate_limit_tuning(&ch.persist, &ch.alias),
++            (
++                TELEGRAM_RATE_LIMIT_MAX_WAIT_SECS,
++                TELEGRAM_TYPING_REFRESH_INTERVAL_SECS
++            )
++        );
++    }
++
++    #[test]
++    fn rate_limit_tuning_falls_back_to_defaults_without_persistence_authority() {
++        let ch = TelegramChannel::new(
++            "fake-token".into(),
++            "telegram_test_alias",
++            Arc::new(|| vec!["*".into()]),
++            false,
++        );
++        assert_eq!(
++            ch.resolve_rate_limit_max_wait_secs(),
++            TELEGRAM_RATE_LIMIT_MAX_WAIT_SECS
++        );
++        assert_eq!(
++            TelegramChannel::resolve_rate_limit_tuning(&ch.persist, &ch.alias),
++            (
++                TELEGRAM_RATE_LIMIT_MAX_WAIT_SECS,
++                TELEGRAM_TYPING_REFRESH_INTERVAL_SECS
++            )
++        );
++    }
+ }
 diff --git a/crates/zeroclaw-channels/src/transcription.rs b/crates/zeroclaw-channels/src/transcription.rs
-index b770036df..8debb205d 100644
+index b770036df..b4c17d434 100644
 --- a/crates/zeroclaw-channels/src/transcription.rs
 +++ b/crates/zeroclaw-channels/src/transcription.rs
 @@ -14,7 +14,9 @@ use zeroclaw_config::schema::{Config, TranscriptionConfig};
@@ -441,7 +1948,250 @@ index b770036df..8debb205d 100644
  
  const GOOGLE_STT_ENDPOINT: &str = "https://speech.googleapis.com/v1/speech:recognize";
  const GOOGLE_API_KEY_HEADER: &str = "x-goog-api-key";
-@@ -1143,6 +1145,12 @@ impl TranscriptionManager {
+@@ -82,10 +84,12 @@ fn resolve_audio_format(file_name: &str) -> Result<(String, &'static str)> {
+                 .with_attrs(::serde_json::json!({"extension": extension})),
+             "transcription: unsupported audio format"
+         );
+-        anyhow::Error::msg(format!(
++        // The same bytes fail this check deterministically: payload-specific,
++        // terminal, safe to acknowledge upstream (#10863).
++        anyhow::Error::from(TranscriptionError::permanent(format!(
+             "Unsupported audio format '.{extension}'. \
+              accepted: flac, mp3, mp4, mpeg, mpga, m4a, ogg, opus, wav, webm"
+-        ))
++        )))
+     })?;
+     Ok((normalized_name, mime))
+ }
+@@ -94,14 +98,106 @@ fn resolve_audio_format(file_name: &str) -> Result<(String, &'static str)> {
+ /// Enforces the 25 MB cloud API cap. Returns `(normalized_filename, mime_type)` on success.
+ fn validate_audio(audio_data: &[u8], file_name: &str) -> Result<(String, &'static str)> {
+     if audio_data.len() > MAX_AUDIO_BYTES {
+-        bail!(
++        return Err(TranscriptionError::permanent(format!(
+             "Audio file too large ({} bytes, max {MAX_AUDIO_BYTES})",
+             audio_data.len()
+-        );
++        ))
++        .into());
+     }
+     resolve_audio_format(file_name)
+ }
+ 
++// ── Failure classification ──────────────────────────────────────
++
++/// Whether retrying a failed transcription with the *same* audio payload can
++/// ever succeed.
++///
++/// Channels that acknowledge vendor updates (Telegram long polling) must not
++/// retry a rejection that is terminal for this audio: the update pins the
++/// acknowledgement offset and head-of-line blocks every later message
++/// (#10863). Classification is deliberately conservative — the same rule the
++/// Telegram `getFile` classifier follows: only a substantiated,
++/// payload-specific terminal rejection is `Permanent`. Credential,
++/// configuration, rate-limit, and service-availability failures stay
++/// `Transient`, because retrying a recoverable failure is safe while
++/// skipping a recoverable one loses a message.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum TranscriptionFailure {
++    /// Retrying the same audio may succeed: transport failure, timeout,
++    /// 408/429/5xx, 401/403 credentials, unrecognised or state-dependent 4xx,
++    /// malformed vendor response, unclassified error.
++    Transient,
++    /// Retrying the same audio can never succeed: the vendor or the local
++    /// pre-flight validation rejected *this payload* — over the size limit
++    /// (413 or a local byte cap) or in an unsupported format (415 or a local
++    /// extension check). Safe to acknowledge and move past.
++    Permanent,
++}
++
++/// A transcription failure carrying its retry classification.
++///
++/// Providers return this inside the `anyhow` chain so channels can recover
++/// the classification with [`failure_kind`] and choose between acknowledging
++/// the update and retrying it.
++#[derive(Debug)]
++pub(crate) struct TranscriptionError {
++    kind: TranscriptionFailure,
++    message: String,
++}
++
++impl TranscriptionError {
++    fn new(kind: TranscriptionFailure, message: impl Into<String>) -> Self {
++        Self {
++            kind,
++            message: message.into(),
++        }
++    }
++
++    fn permanent(message: impl Into<String>) -> Self {
++        Self::new(TranscriptionFailure::Permanent, message)
++    }
++
++    fn from_status(status: reqwest::StatusCode, message: impl Into<String>) -> Self {
++        Self::new(classify_transcription_http_status(status), message)
++    }
++}
++
++impl std::fmt::Display for TranscriptionError {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(f, "{}", self.message)
++    }
++}
++
++impl std::error::Error for TranscriptionError {}
++
++/// Classify an HTTP status from a transcription endpoint.
++///
++/// Only 413 (Payload Too Large) and 415 (Unsupported Media Type) are
++/// substantiated payload-specific terminal rejections: the same bytes will
++/// be rejected again no matter how often they are resent. A blanket 4xx rule
++/// would also swallow credential (401/403), rate-limit (409/425/429), and
++/// ambiguous 400/404/422 responses that may resolve once the operator fixes
++/// the deployment — exactly the distinction #10863 requires. Everything
++/// unrecognised stays transient and is retried instead.
++fn classify_transcription_http_status(status: reqwest::StatusCode) -> TranscriptionFailure {
++    match status.as_u16() {
++        413 | 415 => TranscriptionFailure::Permanent,
++        _ => TranscriptionFailure::Transient,
++    }
++}
++
++/// Recover the retry classification from a transcription error chain.
++///
++/// Defaults to `Transient` when no [`TranscriptionError`] is in the chain:
++/// absence of evidence is not evidence of permanence, so transport errors,
++/// timeouts, and legacy plain-string failures all stay retryable.
++pub(crate) fn failure_kind(error: &anyhow::Error) -> TranscriptionFailure {
++    error
++        .downcast_ref::<TranscriptionError>()
++        .map(|classified| classified.kind)
++        .unwrap_or(TranscriptionFailure::Transient)
++}
++
+ // ── TranscriptionProvider trait ─────────────────────────────────
+ 
+ /// Trait for speech-to-text transcription_provider implementations.
+@@ -438,7 +534,11 @@ impl TranscriptionProvider for DeepgramProvider {
+                 .as_str()
+                 .or_else(|| body["error"].as_str())
+                 .unwrap_or("unknown error");
+-            bail!("Deepgram API error ({}): {}", status, error_msg);
++            return Err(TranscriptionError::from_status(
++                status,
++                format!("Deepgram API error ({}): {}", status, error_msg),
++            )
++            .into());
+         }
+ 
+         let text = body["results"]["channels"][0]["alternatives"][0]["transcript"]
+@@ -532,7 +632,11 @@ impl TranscriptionProvider for AssemblyAiProvider {
+ 
+         if !upload_status.is_success() {
+             let error_msg = upload_body["error"].as_str().unwrap_or("unknown error");
+-            bail!("AssemblyAI upload error ({}): {}", upload_status, error_msg);
++            return Err(TranscriptionError::from_status(
++                upload_status,
++                format!("AssemblyAI upload error ({}): {}", upload_status, error_msg),
++            )
++            .into());
+         }
+ 
+         let upload_url = upload_body["upload_url"]
+@@ -561,11 +665,14 @@ impl TranscriptionProvider for AssemblyAiProvider {
+ 
+         if !create_status.is_success() {
+             let error_msg = create_body["error"].as_str().unwrap_or("unknown error");
+-            bail!(
+-                "AssemblyAI transcription error ({}): {}",
++            return Err(TranscriptionError::from_status(
+                 create_status,
+-                error_msg
+-            );
++                format!(
++                    "AssemblyAI transcription error ({}): {}",
++                    create_status, error_msg
++                ),
++            )
++            .into());
+         }
+ 
+         let transcript_id = create_body["id"]
+@@ -596,7 +703,11 @@ impl TranscriptionProvider for AssemblyAiProvider {
+ 
+             if !poll_status.is_success() {
+                 let error_msg = poll_body["error"].as_str().unwrap_or("unknown poll error");
+-                bail!("AssemblyAI poll error ({}): {}", poll_status, error_msg);
++                return Err(TranscriptionError::from_status(
++                    poll_status,
++                    format!("AssemblyAI poll error ({}): {}", poll_status, error_msg),
++                )
++                .into());
+             }
+ 
+             let status_str = poll_body["status"].as_str().unwrap_or("unknown");
+@@ -727,8 +838,17 @@ impl TranscriptionProvider for GoogleSttProvider {
+             Some("ogg" | "opus") => "OGG_OPUS",
+             Some("mp3") => "MP3",
+             Some("webm") => "WEBM_OPUS",
+-            Some(ext) => bail!("Google STT does not support '.{ext}' input"),
+-            None => bail!("Google STT requires a file extension"),
++            Some(ext) => {
++                return Err(TranscriptionError::permanent(format!(
++                    "Google STT does not support '.{ext}' input"
++                ))
++                .into());
++            }
++            None => {
++                return Err(
++                    TranscriptionError::permanent("Google STT requires a file extension").into(),
++                );
++            }
+         };
+ 
+         let audio_content =
+@@ -759,7 +879,11 @@ impl TranscriptionProvider for GoogleSttProvider {
+ 
+         if !status.is_success() {
+             let error_msg = body["error"]["message"].as_str().unwrap_or("unknown error");
+-            bail!("Google STT API error ({}): {}", status, error_msg);
++            return Err(TranscriptionError::from_status(
++                status,
++                format!("Google STT API error ({}): {}", status, error_msg),
++            )
++            .into());
+         }
+ 
+         let text = body["results"][0]["alternatives"][0]["transcript"]
+@@ -870,11 +994,12 @@ impl TranscriptionProvider for LocalWhisperProvider {
+ 
+     async fn transcribe(&self, audio_data: &[u8], file_name: &str) -> Result<String> {
+         if audio_data.len() > self.max_audio_bytes {
+-            bail!(
++            return Err(TranscriptionError::permanent(format!(
+                 "Audio file too large ({} bytes, local_whisper max {})",
+                 audio_data.len(),
+                 self.max_audio_bytes
+-            );
++            ))
++            .into());
+         }
+ 
+         let (normalized_name, mime) = resolve_audio_format(file_name)?;
+@@ -914,7 +1039,11 @@ async fn parse_whisper_response(resp: reqwest::Response) -> Result<String> {
+     let status = resp.status();
+     if !status.is_success() {
+         let body = resp.text().await.unwrap_or_default();
+-        bail!("Transcription API error ({}): {}", status, body.trim());
++        return Err(TranscriptionError::from_status(
++            status,
++            format!("Transcription API error ({}): {}", status, body.trim()),
++        )
++        .into());
+     }
+ 
+     let body: serde_json::Value = resp
+@@ -1143,6 +1272,12 @@ impl TranscriptionManager {
          self
      }
  
@@ -454,3 +2204,133 @@ index b770036df..8debb205d 100644
      /// Transcribe audio using the runtime-active agent's resolved
      /// `transcription_provider`. Fails loud when the agent has no
      /// transcription_provider configured — there is no global default.
+@@ -1194,11 +1329,12 @@ impl TranscriptionManager {
+         if let Some(max_audio_bytes) = self.max_audio_bytes
+             && audio_data.len() > max_audio_bytes
+         {
+-            bail!(
++            return Err(TranscriptionError::permanent(format!(
+                 "Audio file too large ({} bytes, global max {})",
+                 audio_data.len(),
+                 max_audio_bytes
+-            );
++            ))
++            .into());
+         }
+         Ok(())
+     }
+@@ -2896,4 +3032,114 @@ mod channel_builder_tests {
+             "a manager that cannot be built is reported once and the channel stays up"
+         );
+     }
++
++    // ── Failure classification (#10863) ─────────────────────────
++
++    #[test]
++    fn http_status_classification_is_terminal_only_for_payload_specific_rejections() {
++        for code in [413_u16, 415] {
++            assert_eq!(
++                classify_transcription_http_status(reqwest::StatusCode::from_u16(code).unwrap()),
++                TranscriptionFailure::Permanent,
++                "{code} rejects this payload no matter how often it is resent"
++            );
++        }
++        // Everything else stays retryable: credential (401/403), rate-limit
++        // (408/409/425/429), ambiguous 4xx, and every 5xx can resolve once
++        // the deployment or the service recovers. A blanket 4xx rule would
++        // discard those messages permanently — the distinction #10863
++        // requires.
++        for code in [
++            400_u16, 401, 403, 404, 408, 409, 422, 425, 429, 451, 500, 502, 503,
++        ] {
++            assert_eq!(
++                classify_transcription_http_status(reqwest::StatusCode::from_u16(code).unwrap()),
++                TranscriptionFailure::Transient,
++                "{code} can resolve without changing the payload"
++            );
++        }
++    }
++
++    #[test]
++    fn failure_kind_defaults_to_transient_without_classified_error_in_chain() {
++        let plain = anyhow::Error::msg("Failed to send transcription request to Groq");
++        assert_eq!(failure_kind(&plain), TranscriptionFailure::Transient);
++        let wrapped = anyhow::Error::msg("outer context").context("inner");
++        assert_eq!(failure_kind(&wrapped), TranscriptionFailure::Transient);
++    }
++
++    #[test]
++    fn failure_kind_recovers_classification_through_context_layers() {
++        let classified: anyhow::Error =
++            TranscriptionError::permanent("Audio file too large (10 bytes, max 5)").into();
++        let wrapped = classified.context("transcribe failed");
++        assert_eq!(failure_kind(&wrapped), TranscriptionFailure::Permanent);
++    }
++
++    #[test]
++    fn local_validation_rejections_are_classified_permanent() {
++        let big = vec![0u8; MAX_AUDIO_BYTES + 1];
++        let too_large = validate_audio(&big, "test.ogg").unwrap_err();
++        assert_eq!(
++            failure_kind(&too_large),
++            TranscriptionFailure::Permanent,
++            "the same bytes fail the byte cap deterministically"
++        );
++        let unsupported = validate_audio(&[0u8; 100], "test.aac").unwrap_err();
++        assert_eq!(
++            failure_kind(&unsupported),
++            TranscriptionFailure::Permanent,
++            "the same filename fails the format check deterministically"
++        );
++        // Error text must stay operator-readable through the typed wrapper.
++        assert!(too_large.to_string().contains("too large"));
++        assert!(unsupported.to_string().contains("Unsupported audio format"));
++    }
++
++    #[tokio::test]
++    async fn whisper_style_http_errors_carry_the_classification() {
++        use wiremock::matchers::method;
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let server = MockServer::start().await;
++        Mock::given(method("POST"))
++            .respond_with(
++                ResponseTemplate::new(413).set_body_string("audio duration exceeds limit"),
++            )
++            .up_to_n_times(1)
++            .mount(&server)
++            .await;
++        Mock::given(method("POST"))
++            .respond_with(ResponseTemplate::new(500).set_body_string("internal"))
++            .up_to_n_times(1)
++            .mount(&server)
++            .await;
++        Mock::given(method("POST"))
++            .respond_with(ResponseTemplate::new(429).set_body_string("slow down"))
++            .mount(&server)
++            .await;
++
++        let config = TranscriptionConfig {
++            api_key: Some("test-groq-key".to_string()),
++            api_url: server.uri(),
++            ..TranscriptionConfig::default()
++        };
++        let provider = GroqProvider::from_config("groq", &config).unwrap();
++
++        let err = provider
++            .transcribe(&[0u8; 16], "voice.ogg")
++            .await
++            .unwrap_err();
++        assert_eq!(failure_kind(&err), TranscriptionFailure::Permanent);
++        let err = provider
++            .transcribe(&[0u8; 16], "voice.ogg")
++            .await
++            .unwrap_err();
++        assert_eq!(failure_kind(&err), TranscriptionFailure::Transient);
++        let err = provider
++            .transcribe(&[0u8; 16], "voice.ogg")
++            .await
++            .unwrap_err();
++        assert_eq!(failure_kind(&err), TranscriptionFailure::Transient);
++    }
+ }

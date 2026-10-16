@@ -959,6 +959,10 @@ pub struct TelegramChannel {
     /// per sender. See `with_per_user_session`.
     per_user_session: bool,
     passive_group_context: bool,
+    /// When true, attachments from authorized senders that fail the group
+    /// mention gate are still downloaded and delivered as passive context
+    /// (no agent turn) instead of being dropped.
+    media_fetch_for_allowed_users: bool,
     bot_username: Mutex<Option<String>>,
     bot_id: Mutex<Option<i64>>,
     /// Outcome of the most recent `getUpdates` exchange and when it completed,
@@ -2594,6 +2598,7 @@ impl TelegramChannel {
             mention_only,
             per_user_session: true,
             passive_group_context: false,
+            media_fetch_for_allowed_users: false,
             bot_username: Mutex::new(None),
             bot_id: Mutex::new(None),
             poll_health: Mutex::new(None),
@@ -2646,6 +2651,15 @@ impl TelegramChannel {
     /// Record unaddressed group messages as passive context instead of dropping them.
     pub fn with_passive_group_context(mut self, enabled: bool) -> Self {
         self.passive_group_context = enabled;
+        self
+    }
+
+    /// Download attachments from authorized senders even when the group
+    /// mention gate rejects them, delivering them as passive context (no
+    /// agent turn). Set from `[channels.telegram.<alias>]
+    /// media_fetch_for_allowed_users`.
+    pub fn with_media_fetch_for_allowed_users(mut self, enabled: bool) -> Self {
+        self.media_fetch_for_allowed_users = enabled;
         self
     }
 
@@ -5066,6 +5080,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
         mut content: String,
         gated_caption: Option<&str>,
         attachments: Vec<zeroclaw_api::media::MediaAttachment>,
+        passive_context: bool,
     ) -> Option<ChannelMessage> {
         let chat_id = message
             .get("chat")
@@ -5117,6 +5132,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             interruption_scope_id: None,
             attachments,
             subject: None,
+            passive_context,
             conversation_scope: self.conversation_scope_for(message),
 
             ..Default::default()
@@ -5147,11 +5163,19 @@ Allowlist Telegram username (without '@') or numeric user ID.",
         // updates carry no `text` field, so the text-only gate in
         // `parse_update_message` can never see them and they used to slip
         // through unconditionally.
-        let Some(gated_caption) =
-            self.check_media_mention_gate(message, attachment.caption.as_deref())
-        else {
-            return UpdateDisposition::SkipPermanent;
-        };
+        //
+        // A rejection is not always a drop: the sender is already known to
+        // be authorized here, so with `media_fetch_for_allowed_users` the
+        // attachment still lands on disk and in the agent's context — but
+        // only as a passive observation that starts no turn. The caption
+        // stays raw (not mention-normalized), mirroring the passive text
+        // path in `parse_update_message`.
+        let (gated_caption, passive_context) =
+            match self.check_media_mention_gate(message, attachment.caption.as_deref()) {
+                Some(caption) => (caption, false),
+                None if self.media_fetch_for_allowed_users => (attachment.caption.clone(), true),
+                None => return UpdateDisposition::SkipPermanent,
+            };
         let Some((chat_id, message_id)) = Self::extract_update_message_target(update) else {
             return UpdateDisposition::SkipPermanent;
         };
@@ -5176,6 +5200,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             content,
             gated_caption.as_deref(),
             vec![media_attachment],
+            passive_context,
         )
         .map(|message| UpdateDisposition::Parsed(Box::new(message)))
         .unwrap_or(UpdateDisposition::SkipPermanent)
@@ -5258,11 +5283,18 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .filter(|caption| seen_captions.insert((*caption).to_string()))
             .collect::<Vec<_>>()
             .join("\n\n");
-        let Some(gated_caption) = self.check_media_mention_gate(
+        let (gated_caption, passive_context) = match self.check_media_mention_gate(
             anchor_message,
             (!shared_caption.is_empty()).then_some(shared_caption.as_str()),
-        ) else {
-            return UpdateDisposition::SkipPermanent;
+        ) {
+            Some(caption) => (caption, false),
+            // Authorized sender + `media_fetch_for_allowed_users`: keep
+            // the whole album as a passive observation, caption raw.
+            None if self.media_fetch_for_allowed_users => (
+                (!shared_caption.is_empty()).then(|| shared_caption.clone()),
+                true,
+            ),
+            None => return UpdateDisposition::SkipPermanent,
         };
 
         let mut contents = Vec::with_capacity(ordered.len());
@@ -5305,6 +5337,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             contents.join("\n\n"),
             gated_caption.as_deref(),
             attachments,
+            passive_context,
         )
         .map(|message| UpdateDisposition::Parsed(Box::new(message)))
         .unwrap_or(UpdateDisposition::SkipPermanent)
@@ -17370,6 +17403,140 @@ mod tests {
             ch.check_media_mention_gate(&group, Some("@somebody hi"))
                 .is_none(),
             "missing bot_username in group must fail closed"
+        );
+    }
+
+    /// Build a `mention_only` channel whose bot identity is known, with the
+    /// media-fetch flag toggled, wired to a mock Bot API and a temp workspace
+    /// so `try_parse_attachment_message` can be driven end to end.
+    async fn gated_group_attachment_channel(
+        mock_server: &wiremock::MockServer,
+        workspace: &std::path::Path,
+        media_fetch_for_allowed_users: bool,
+    ) -> TelegramChannel {
+        let ch = TelegramChannel::new(
+            "fake-token".into(),
+            "telegram_test_alias",
+            Arc::new(|| vec!["*".into()]),
+            true,
+        )
+        .with_mock_api_base(mock_server.uri())
+        .with_workspace_dir(workspace.to_path_buf())
+        .with_media_fetch_for_allowed_users(media_fetch_for_allowed_users);
+        {
+            let mut cache = ch.bot_username.lock();
+            *cache = Some("mybot".to_string());
+        }
+        ch
+    }
+
+    fn unaddressed_group_document_update() -> serde_json::Value {
+        serde_json::json!({
+            "message": {
+                "message_id": 71,
+                "from": { "username": "alice", "id": 99 },
+                "chat": { "id": -100, "type": "supergroup" },
+                "document": {
+                    "file_id": "doc-passive",
+                    "file_name": "report.pdf",
+                    "file_size": 5
+                },
+                "caption": "for the records"
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn attachment_from_allowed_user_without_mention_is_passive_when_fetch_flag_on() {
+        use wiremock::matchers::{method, path_regex};
+        use wiremock::{Mock, ResponseTemplate};
+
+        let workspace = tempfile::tempdir().unwrap();
+        let mock_server = wiremock::MockServer::start().await;
+
+        Mock::given(method("GET"))
+            .and(path_regex(r"/bot[^/]+/getFile$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "ok": true,
+                "result": { "file_path": "documents/report.pdf" }
+            })))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/file/bot[^/]+/documents/report\.pdf$"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0x25u8, 0x50, 0x44, 0x46]))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let ch = gated_group_attachment_channel(&mock_server, workspace.path(), true).await;
+
+        let msg = ch
+            .try_parse_attachment_message(&unaddressed_group_document_update())
+            .await
+            .expect_parsed("authorized sender + fetch flag ⇒ attachment parses");
+
+        assert!(
+            msg.passive_context,
+            "mention-gated attachment from an allowed user must be passive"
+        );
+        assert_eq!(msg.attachments.len(), 1);
+        assert!(
+            msg.content.contains("[Document: report.pdf]"),
+            "materialized document marker must be present: {}",
+            msg.content
+        );
+        assert!(
+            msg.content.contains("for the records"),
+            "raw caption must ride along: {}",
+            msg.content
+        );
+    }
+
+    #[tokio::test]
+    async fn attachment_from_allowed_user_without_mention_skips_when_fetch_flag_off() {
+        let workspace = tempfile::tempdir().unwrap();
+        // No mocks mounted: with the flag off the gate must reject before any
+        // getFile/download request is issued.
+        let mock_server = wiremock::MockServer::start().await;
+
+        let ch = gated_group_attachment_channel(&mock_server, workspace.path(), false).await;
+
+        let parsed = ch
+            .try_parse_attachment_message(&unaddressed_group_document_update())
+            .await;
+        assert!(
+            matches!(parsed, UpdateDisposition::SkipPermanent),
+            "flag off ⇒ legacy permanent skip"
+        );
+    }
+
+    #[tokio::test]
+    async fn attachment_from_unauthorized_user_skips_even_when_fetch_flag_on() {
+        let workspace = tempfile::tempdir().unwrap();
+        let mock_server = wiremock::MockServer::start().await;
+
+        let ch = TelegramChannel::new(
+            "fake-token".into(),
+            "telegram_test_alias",
+            Arc::new(Vec::<String>::new),
+            true,
+        )
+        .with_mock_api_base(mock_server.uri())
+        .with_workspace_dir(workspace.path().to_path_buf())
+        .with_media_fetch_for_allowed_users(true);
+        {
+            let mut cache = ch.bot_username.lock();
+            *cache = Some("mybot".to_string());
+        }
+
+        let parsed = ch
+            .try_parse_attachment_message(&unaddressed_group_document_update())
+            .await;
+        assert!(
+            matches!(parsed, UpdateDisposition::SkipPermanent),
+            "unauthorized sender must be dropped even with the fetch flag on"
         );
     }
 

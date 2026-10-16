@@ -4016,6 +4016,7 @@ mod tests {
                 mention_only: false,
                 per_user_session: true,
                 passive_group_context: false,
+                media_fetch_for_allowed_users: false,
                 ack_reactions: None,
                 proxy_url: None,
                 approval_timeout_secs: 120,
@@ -4324,6 +4325,7 @@ mod tests {
                 mention_only: false,
                 per_user_session: true,
                 passive_group_context: false,
+                media_fetch_for_allowed_users: false,
                 ack_reactions: None,
                 proxy_url: None,
                 approval_timeout_secs: 120,
@@ -4358,6 +4360,7 @@ mod tests {
                 mention_only: false,
                 per_user_session: true,
                 passive_group_context: false,
+                media_fetch_for_allowed_users: false,
                 ack_reactions: None,
                 proxy_url: None,
                 approval_timeout_secs: 120,
@@ -4423,6 +4426,7 @@ mod tests {
                 debounce_ms: None,
                 per_user_session: true,
                 passive_group_context: false,
+                media_fetch_for_allowed_users: false,
             },
         );
         config.peer_groups.insert(

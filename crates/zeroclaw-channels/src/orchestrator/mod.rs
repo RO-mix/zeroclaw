@@ -12725,6 +12725,7 @@ fn build_channel_by_id(
                 .with_ack_reactions(ack)
                 .with_streaming(tg.stream_mode, tg.draft_update_interval_ms)
                 .with_passive_group_context(tg.passive_group_context)
+                .with_media_fetch_for_allowed_users(tg.media_fetch_for_allowed_users)
                 .with_transcription_manager(
                     config.transcription.clone(),
                     resolved_transcription_manager(&config, &format!("telegram.{alias}")),
@@ -14303,6 +14304,7 @@ fn collect_configured_channels_with_authority(
                     .with_ack_reactions(ack)
                     .with_streaming(tg.stream_mode, tg.draft_update_interval_ms)
                     .with_passive_group_context(tg.passive_group_context)
+                    .with_media_fetch_for_allowed_users(tg.media_fetch_for_allowed_users)
                     .with_transcription_manager(
                         config.transcription.clone(),
                         resolved_transcription_manager(&config, &format!("telegram.{alias}")),
@@ -50999,6 +51001,7 @@ This is an example JSON object for profile settings."#;
                 mention_only: false,
                 per_user_session: true,
                 passive_group_context: false,
+                media_fetch_for_allowed_users: false,
                 ack_reactions: None,
                 proxy_url: None,
                 approval_timeout_secs: 120,
@@ -51033,6 +51036,7 @@ This is an example JSON object for profile settings."#;
                 mention_only: false,
                 per_user_session: true,
                 passive_group_context: false,
+                media_fetch_for_allowed_users: false,
                 ack_reactions: None,
                 proxy_url: None,
                 approval_timeout_secs: 120,

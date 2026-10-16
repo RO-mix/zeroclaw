@@ -16788,6 +16788,14 @@ pub struct TelegramConfig {
     #[tab(Behavior)]
     #[serde(default)]
     pub passive_group_context: bool,
+    /// When true (and `mention_only = true`), photo/document/video
+    /// attachments from authorized senders that fail the mention gate are
+    /// still downloaded and recorded as passive conversation context — the
+    /// agent sees the file content but no agent turn is started. When false
+    /// (default), unaddressed group attachments are dropped as before.
+    #[tab(Behavior)]
+    #[serde(default)]
+    pub media_fetch_for_allowed_users: bool,
     /// Override for the top-level `ack_reactions` setting. When `None`, the
     /// channel falls back to `[channels].ack_reactions`. When set
     /// explicitly, it takes precedence.
@@ -16838,6 +16846,7 @@ impl Default for TelegramConfig {
             mention_only: false,
             per_user_session: true,
             passive_group_context: false,
+            media_fetch_for_allowed_users: false,
             ack_reactions: None,
             proxy_url: None,
             approval_timeout_secs: default_telegram_approval_timeout_secs(),
@@ -32967,6 +32976,7 @@ auto_save = true
                         mention_only: false,
                         per_user_session: true,
                         passive_group_context: false,
+                        media_fetch_for_allowed_users: false,
                         ack_reactions: None,
                         proxy_url: None,
                         approval_timeout_secs: default_telegram_approval_timeout_secs(),
@@ -34765,6 +34775,7 @@ default_temperature = 0.7
             mention_only: false,
             per_user_session: true,
             passive_group_context: false,
+            media_fetch_for_allowed_users: false,
             ack_reactions: None,
             proxy_url: None,
             approval_timeout_secs: 120,
@@ -34819,6 +34830,20 @@ stream_mode = "single_message"
         let parsed: TelegramConfig =
             serde_json::from_str(r#"{"bot_token":"t","passive_group_context":true}"#).unwrap();
         assert!(parsed.passive_group_context);
+    }
+
+    #[test]
+    async fn telegram_config_media_fetch_for_allowed_users_defaults_off() {
+        let parsed: TelegramConfig = serde_json::from_str(r#"{"bot_token":"t"}"#).unwrap();
+        assert!(!parsed.media_fetch_for_allowed_users);
+    }
+
+    #[test]
+    async fn telegram_config_media_fetch_for_allowed_users_deserializes_true() {
+        let parsed: TelegramConfig =
+            serde_json::from_str(r#"{"bot_token":"t","media_fetch_for_allowed_users":true}"#)
+                .unwrap();
+        assert!(parsed.media_fetch_for_allowed_users);
     }
 
     #[test]
@@ -41031,6 +41056,7 @@ high_entropy_tokens = false
                 mention_only: false,
                 per_user_session: true,
                 passive_group_context: false,
+                media_fetch_for_allowed_users: false,
                 ack_reactions: None,
                 proxy_url: None,
                 approval_timeout_secs: default_telegram_approval_timeout_secs(),
