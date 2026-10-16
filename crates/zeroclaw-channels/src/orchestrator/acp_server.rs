@@ -4311,6 +4311,7 @@ fn notification_for_turn_event_titled(
             tokens_after_source,
             unsatisfiable_floor,
             retained_context: _,
+            ..
         } => {
             let mut params = serde_json::json!({
                 "sessionId": session_id,
@@ -7057,6 +7058,8 @@ mod tests {
                 tokens_after_source: Some(zeroclaw_api::agent::TokenCountSource::Calibrated),
                 unsatisfiable_floor: None,
                 retained_context: None,
+
+                compaction: None,
             },
         )
         .expect("history trim must produce an ACP notification");
