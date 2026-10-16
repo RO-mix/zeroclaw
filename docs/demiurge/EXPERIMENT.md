@@ -28,11 +28,13 @@ Kimi Code (или для Ram напрямую) продолжить работу
    moonshot.k3_reserve, thinking high/native, контекст 80k, shell_timeout 2400с,
    compact_context=false (иначе bootstrap-файлы обрезаются на 6000 симв. — ловушка,
    найдена 17.10).
-2. **Права инструментов** (аудит 17.10): file_read/write/edit, glob/content search,
-   memory_recall/store, web_search/fetch, shell (auto; high-risk blocked),
-   delegate (bounded), telegram_sender ×2 — все auto_approve; ask_user — по
-   подтверждению. Инструментов cron-управления и skill-управления НЕТ — осознанно:
-   кроны и скилл-каталоги ведёт отец через CLI.
+2. **Права инструментов** (паритет с инженерным слоем, INT-2026-012): level=full;
+   45 shell-команд (сборка/сеть/процессы/ssh/архивы); file tools, поиск, memory,
+   web_search/fetch, delegate, spawn_subagent, telegram_sender ×2 — все auto_approve;
+   ask_user — по подтверждению (аналог approval). Прокси проброшен в shell_env
+   (cargo — только с env -u!). Ресурсы: depth 2, 300 actions/h, 1000 cents/day.
+   Намеренно НЕТ: cron/skill-управления (контур отца), фоновых shell-задач (P1).
+   Границы: allowed_roots (4 корня), forbidden_paths (секреты/системные).
 3. **Тело сына** (C:\Users\Homework\.zeroclaw\agents\demiurge\workspace, git-репо):
    SOUL.md (переписан: принципы как проверяемые правила с причинами), TOOLS.md
    (процедуры: вериф-гейт отчёта, три пути прежде эскалации, чужой контур →
