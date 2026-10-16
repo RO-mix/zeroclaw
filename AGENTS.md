@@ -176,3 +176,11 @@ Restart-Service -Name 'zeroclaw'
 Telegram groups with `join_to_send_messages: true` (currently the default for new groups/forums) block `@bot` mentions at the client level. The bot relies on `mention_only = true` plus reply-to-bot bypass (upstream) for text; the remaining patch keeps voice/audio usable in that setup (transcription without mention, attachments as documents, reply-context file references).
 
 If the patch fails to apply cleanly after a pull, regenerate it from the current working diff before rebuilding.
+
+## Demiurge Contour (local, 2026-10-16)
+
+Мультиагентная схема самоэволюции (подопечные → Демиург → человек): инварианты,
+топология, роадмап — `docs/demiurge/CONCEPT.md` (источник истины).
+Тело наблюдателя: `C:\Users\Homework\.zeroclaw\agents\demiurge\workspace\` (SOUL/IDENTITY/TOOLS + BODY/: SHADOW.md, LIGHT.md, INTERVENTIONS.md, REPORTS/).
+Агент `demiurge` зарегистрирован в `config.toml` (risk/runtime-профили demiurge, модель moonshot.k3_reserve, бюджет 200 cents/day); канал Telegram — по решению Ram.
+Инженерный слой роли — сессии Kimi Code в этом репо: непрерывность обеспечивает BODY/, а не чат.
