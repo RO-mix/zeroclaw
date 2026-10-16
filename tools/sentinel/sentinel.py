@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Sentinel — правиловый watcher контура zeroclaw. Без LLM, без суждения.
+
+Уровень 0 иерархии: детект -> alarm-файл -> будит Демиурга (zeroclaw cron once).
+Исключения с прямым сообщением Ram: мертвая сцена (R2, сервис не Running) и
+эскалация (правило стреляло 3 раза без разбора).
+
+Режимы:
+  normal  — alarms/ + будение + прямые сообщения по исключениям
+  silent  — до SENTINEL_SILENT_UNTIL: детекты только в silent.log
+
+Запуск: задача планировщика каждые 5 мин от SYSTEM.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+
+BASE = Path(r"C:\Users\Homework\.zeroclaw")
+SENTINEL_DIR = BASE / "sentinel"
+ALARMS = SENTINEL_DIR / "alarms"
+STATE = SENTINEL_DIR / "sentinel-state.json"
+LOG = SENTINEL_DIR / "sentinel.log"
+SILENT_LOG = SENTINEL_DIR / "silent.log"
+TRACE = BASE / "data" / "state" / "runtime-trace.jsonl"
+ENV = SENTINEL_DIR / "sentinel.env"
+RAM_CHAT = "5807828470"
+SILENT_UNTIL = datetime(2026, 10, 20)  # silent mode (Ram: 3 дня калибровки)
+
+COOLDOWNS = {"R1": 2, "R3": 6, "R4": 1, "R5": 2, "R6": 6}  # часов
+ESCALATE_AFTER = 3
+
+
+def log(msg):
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a", encoding="utf-8") as f:
+        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}\n")
+
+
+def load_state():
+    if STATE.exists():
+        try:
+            return json.loads(STATE.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def save_state(st):
+    STATE.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def trace_events(since_minutes):
+    cutoff = time.time() - since_minutes * 60
+    events = []
+    if not TRACE.exists():
+        return events
+    with TRACE.open("r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except Exception:
+                continue
+            ts = d.get("@timestamp", "")
+            try:
+                t = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+            except Exception:
+                continue
+            if t >= cutoff:
+                events.append(d)
+    return events
+
+
+def cooldown_ok(st, key, hours):
+    last = st.get(key, {}).get("last_fired")
+    if not last:
+        return True
+    return datetime.now() - datetime.fromisoformat(last) > timedelta(hours=hours)
+
+
+def raise_alarm(st, rule, subject, evidence):
+    key = f"{rule}:{subject}"
+    rec = st.setdefault(key, {"count": 0, "last_fired": None})
+    now = datetime.now()
+    if not cooldown_ok(st, key, COOLDOWNS.get(rule, 2)):
+        return
+    silent = datetime.now() < SILENT_UNTIL
+    rec["count"] += 1
+    rec["last_fired"] = now.isoformat()
+    if silent:
+        with SILENT_LOG.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"rule": rule, "subject": subject, "evidence": evidence[:500],
+                                "count": rec["count"], "at": now.isoformat()}, ensure_ascii=False) + "\n")
+        log(f"silent {rule}/{subject} count={rec['count']}")
+        return
+    alarm = {"rule": rule, "subject": subject, "evidence": evidence[:2000],
+             "fired_at": now.isoformat(), "count": rec["count"]}
+    ALARMS.mkdir(parents=True, exist_ok=True)
+    path = ALARMS / f"alarm-{rule}-{now:%Y%m%dT%H%M%S}.json"
+    path.write_text(json.dumps(alarm, ensure_ascii=False, indent=1), encoding="utf-8")
+    log(f"ALARM {rule}/{subject} -> {path.name}")
+    if rec["count"] >= ESCALATE_AFTER:
+        tg_send(f"ЭСКАЛАЦИЯ СЕНТИНЕЛЯ: {rule} по {subject} стрелял {rec['count']} раз без разбора. Последнее: {evidence[:300]}")
+        rec["count"] = 0
+    wake_demiurge()
+
+
+def wake_demiurge():
+    try:
+        exe = BASE / "zeroclaw.exe"
+        job = os.environ.get("SENTINEL_WAKE_JOB", "")
+        if job:
+            subprocess.run([str(exe), "cron", "once", job], timeout=120,
+                           capture_output=True)
+            log(f"cron once {job} fired")
+    except Exception as e:
+        log(f"cron once failed: {e}")
+
+
+def tg_send(text):
+    try:
+        token = None
+        if ENV.exists():
+            for ln in ENV.read_text(encoding="utf-8").splitlines():
+                if ln.startswith("TELEGRAM_BOT_TOKEN="):
+                    token = ln.split("=", 1)[1].strip()
+        if not token:
+            log("tg: no token")
+            return
+        proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:10808",
+                                             "https": "http://127.0.0.1:10808"})
+        opener = urllib.request.build_opener(proxy)
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            data=json.dumps({"chat_id": RAM_CHAT, "text": text[:4000]}).encode(),
+            headers={"Content-Type": "application/json"})
+        opener.open(req, timeout=20)
+        log("tg: sent")
+    except Exception as e:
+        log(f"tg failed: {e}")
+
+
+def check_r1_r5(st):
+    events = trace_events(15)
+    per_agent = {}
+    rate_limit = 0
+    for e in events:
+        msg = str(e.get("message", "")).lower()
+        sev = e.get("severity_text", "")
+        attrs = e.get("attributes", {}) or {}
+        alias = (e.get("zeroclaw", {}) or {}).get("agent_alias") or attrs.get("tool", "?")
+        failed = (attrs.get("error_reason") or attrs.get("error")
+                  or "failure" in str(e.get("event", {})) or sev in ("ERROR", "WARN") and "fail" in msg)
+        if failed and "tool" in msg or attrs.get("error_reason"):
+            per_agent[alias] = per_agent.get(alias, 0) + 1
+        if "rate" in msg and ("limit" in msg or "429" in msg) or "429" in str(attrs.get("error", "")):
+            rate_limit += 1
+    for alias, n in per_agent.items():
+        if n >= 3:
+            raise_alarm(st, "R1", alias, f"{n} tool-ошибок за 15 мин")
+    if rate_limit >= 10:
+        raise_alarm(st, "R5", "llm", f"{rate_limit} rate-limit ошибок за 15 мин")
+
+
+def check_r2():
+    try:
+        out = subprocess.run(["sc", "query", "zeroclaw"], capture_output=True, text=True, timeout=15)
+        if "RUNNING" not in out.stdout:
+            raise_alarm({}, "R2", "zeroclaw-service", out.stdout.strip()[:500])
+    except Exception as e:
+        log(f"r2 check failed: {e}")
+
+
+def check_r3(st):
+    now = datetime.now()
+    if not (now.hour == 7 and now.minute < 31):
+        return
+    today = now.strftime("%Y-%m-%d")
+    found = False
+    if TRACE.exists():
+        with TRACE.open("r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if today not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                if d.get("message") == "channel_message_outbound":
+                    ch = (d.get("zeroclaw", {}) or {}).get("channel_alias", "")
+                    if ch == "assist":
+                        found = True
+                        break
+    if not found:
+        raise_alarm(st, "R3", "digest", f"к {now:%H:%M} нет исходящих legalplat за {today}")
+
+
+def check_r4(st):
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:7777/health", timeout=5) as r:
+            body = json.loads(r.read().decode())
+            if body.get("status") != "ok":
+                raise_alarm(st, "R4", "hub", f"health status={body.get('status')}")
+    except Exception as e:
+        raise_alarm(st, "R4", "hub", f"unreachable: {e}")
+
+
+def check_r6(st):
+    free = shutil.disk_usage("C:\\").free
+    if free < 5 * 1024 ** 3:
+        raise_alarm(st, "R6", "disk-C", f"свободно {free / 1024**3:.1f} ГБ (< 5)")
+
+
+def main():
+    st = load_state()
+    check_r2()          # мертвая сцена — вне кулдауна, всегда
+    check_r1_r5(st)
+    check_r3(st)
+    check_r4(st)
+    check_r6(st)
+    save_state(st)
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        ALARMS.mkdir(parents=True, exist_ok=True)
+        (ALARMS / "alarm-TEST-selftest.json").write_text(
+            json.dumps({"rule": "TEST", "subject": "selftest", "evidence": "ручной прогон",
+                        "fired_at": datetime.now().isoformat(), "count": 1}, ensure_ascii=False))
+        print("selftest alarm written")
+    else:
+        main()
