@@ -5036,9 +5036,9 @@ impl Config {
     /// Effective context-compression summarizer provider for an agent:
     /// agent-level `summary_provider` override → the runtime profile's
     /// `context_compression.summary_provider` → `None` (the caller then reuses
-    /// the agent's own provider and model). Unlike the inert agent-inline
-    /// tunables below, the agent-level override IS consulted — it's an
-    /// explicit per-agent choice, mirroring `classifier_provider`'s
+    /// the agent's own provider+model for the summary call). Unlike the inert
+    /// agent-inline tunables below, the agent-level override IS consulted —
+    /// it's an explicit per-agent choice, mirroring `classifier_provider`'s
     /// "empty = inherit" semantics.
     #[must_use]
     pub fn effective_summary_provider(
@@ -25326,7 +25326,6 @@ impl Config {
         self.collect_memory_semantic_search_warnings(&mut warnings);
         self.collect_dns_pinned_proxy_warnings(&mut warnings);
         self.collect_peer_groups_warnings(&mut warnings);
-        self.collect_context_compression_ignored_warnings(&mut warnings);
         self.collect_verifiable_intent_warnings(&mut warnings);
         self.collect_cron_claim_warnings(&mut warnings);
         self.collect_compiled_out_tool_warnings(&mut warnings);
@@ -25653,98 +25652,6 @@ impl Config {
                 ),
                 format!("agents.{agent_alias}.a2a.exposed_skills"),
             ));
-        }
-    }
-
-    /// Surface every non-default `context_compression` knob as inert: the
-    /// runtime context compressor was removed and nothing in the
-    /// workspace reads `context_compression` at runtime anymore, so the whole
-    /// struct — `enabled`, thresholds, protected counts, summarizer limits,
-    /// provider selection, tool-result retrimming — has no effect. Mirrors
-    /// `validate_memory_semantics`: one warning per non-default field, so a
-    /// user sees exactly which of their authored knobs are dead. A field
-    /// explicitly written at its default value is indistinguishable from an
-    /// omitted one post-deserialization and stays silent (same limitation as
-    /// `validate_memory_semantics`).
-    ///
-    /// Only `[runtime_profiles.<alias>.context_compression]` is checked —
-    /// `AliasedAgentConfig` (`[agents.<alias>]`) has no `context_compression`
-    /// field of its own, and the legacy pre-V3 `[agent.context_compression]`
-    /// top-level table (folded into `[runtime_profiles.default]` by the V2→V3
-    /// migration, see `schema/v2.rs`) has already collapsed into this same
-    /// surface by the time `Config` exists, so a single pass over
-    /// `runtime_profiles` covers both the historical and current authored
-    /// forms without double-warning.
-    fn collect_context_compression_ignored_warnings(
-        &self,
-        warnings: &mut Vec<crate::validation_warnings::ValidationWarning>,
-    ) {
-        let defaults = crate::scattered_types::ContextCompressionConfig::default();
-        for (alias, profile) in &self.runtime_profiles {
-            let cc = &profile.context_compression;
-
-            // `enabled = true` gets its own message: it is the master switch
-            // users flip expecting compression to happen at all.
-            if cc.enabled {
-                warnings.push(crate::validation_warnings::ValidationWarning::new(
-                    "context_compression_unsupported",
-                    format!(
-                        "runtime_profiles.{alias}.context_compression.enabled is set but context \
-                         compression is not currently implemented in the runtime (the compressor \
-                         was removed in #8196); this setting has no effect."
-                    ),
-                    format!("runtime_profiles.{alias}.context_compression.enabled"),
-                ));
-            }
-
-            // Every other knob: flag any value that differs from the default.
-            let mut inert: Vec<&'static str> = Vec::new();
-            if (cc.threshold_ratio - defaults.threshold_ratio).abs() > f64::EPSILON {
-                inert.push("threshold_ratio");
-            }
-            if cc.protect_first_n != defaults.protect_first_n {
-                inert.push("protect_first_n");
-            }
-            if cc.protect_last_n != defaults.protect_last_n {
-                inert.push("protect_last_n");
-            }
-            if cc.max_passes != defaults.max_passes {
-                inert.push("max_passes");
-            }
-            if cc.summary_max_chars != defaults.summary_max_chars {
-                inert.push("summary_max_chars");
-            }
-            if cc.source_max_chars != defaults.source_max_chars {
-                inert.push("source_max_chars");
-            }
-            if cc.timeout_secs != defaults.timeout_secs {
-                inert.push("timeout_secs");
-            }
-            if cc.summary_provider != defaults.summary_provider {
-                inert.push("summary_provider");
-            }
-            if cc.identifier_policy != defaults.identifier_policy {
-                inert.push("identifier_policy");
-            }
-            if cc.tool_result_retrim_chars != defaults.tool_result_retrim_chars {
-                inert.push("tool_result_retrim_chars");
-            }
-            if cc.tool_result_trim_exempt != defaults.tool_result_trim_exempt {
-                inert.push("tool_result_trim_exempt");
-            }
-
-            for field in inert {
-                warnings.push(crate::validation_warnings::ValidationWarning::new(
-                    "context_compression_unsupported",
-                    format!(
-                        "runtime_profiles.{alias}.context_compression.{field} is set to a \
-                         non-default value but context compression is not currently implemented \
-                         in the runtime (the compressor was removed in #8196); this setting has \
-                         no effect."
-                    ),
-                    format!("runtime_profiles.{alias}.context_compression.{field}"),
-                ));
-            }
         }
     }
 
@@ -27494,10 +27401,22 @@ impl Config {
         let mut profile_aliases: Vec<&String> = self.runtime_profiles.keys().collect();
         profile_aliases.sort();
         for palias in profile_aliases {
-            let value = self.runtime_profiles[palias]
-                .context_compression
-                .summary_provider
-                .trim();
+            // The revived fields are real runtime knobs: a zero summary
+            // budget would make every summary exceed its cap and force the
+            // breadcrumb fallback every time, which is a misconfiguration,
+            // not a feature choice. Checked before the provider-ref guard so
+            // it also applies when the summarizer inherits the turn's model.
+            let cc = &self.runtime_profiles[palias].context_compression;
+            if cc.enabled && cc.summary_max_output_tokens == 0 {
+                validation_bail!(
+                    InvalidNumericRange,
+                    format!(
+                        "runtime_profiles.{palias}.context_compression.summary_max_output_tokens"
+                    ),
+                    "runtime_profiles.{palias}.context_compression.summary_max_output_tokens must be greater than 0 when context_compression.enabled = true",
+                );
+            }
+            let value = cc.summary_provider.trim();
             if value.is_empty() {
                 continue;
             }
@@ -51277,6 +51196,7 @@ auto_approve = ["file_read", "file_write", "file_edit", "memory_recall", "memory
 
         let compression = crate::scattered_types::ContextCompressionConfig::default().prop_fields();
         assert_description(&compression, ".summary_provider", "<type>.<alias>");
+        assert_description(&compression, ".trigger_tokens", "breadcrumb trim");
 
         let email = crate::scattered_types::EmailConfig::default().prop_fields();
         assert_description(&email, ".observer_mode", "never modifies any IMAP flag");
@@ -56111,45 +56031,154 @@ allowed_users = []
         assert_eq!(cfg.effective_summary_provider("c"), None);
     }
 
-    // The runtime context compressor was removed; nothing reads
-    // `context_compression` at runtime anymore, so an explicit
-    // `enabled = true` on a named runtime profile is inert and must be
-    // flagged.
+    // ── context_compression revival ─────────────────────────────────
+    // The compressor-era knobs are gone: every surviving field maps to live
+    // runtime code, so enabling the section is a real switch, not an inert
+    // one. Unknown fields left over from the removed compressor hard-fail at
+    // parse time (deny_unknown_fields on the struct).
+
+    // A fully specified revival block loads, validates, and emits no
+    // "not implemented" warning — the fields are live now.
     #[tokio::test]
-    async fn collect_warnings_flags_context_compression_enabled_on_runtime_profile() {
+    async fn context_compression_revived_profile_validates_without_warnings() {
+        let toml = r#"
+            [providers.models.custom.cheap]
+            api_key = "k"
+            model = "m-cheap"
+            uri = "https://example.com/v1"
+            wire_api = "chat_completions"
+
+            [risk_profiles.default]
+            level = "supervised"
+
+            [runtime_profiles.fast.context_compression]
+            enabled = true
+            trigger_tokens = 2048
+            summary_max_output_tokens = 300
+            summary_provider = "custom.cheap"
+
+            [agents.alpha]
+            enabled = true
+            model_provider = "custom.cheap"
+            risk_profile = "default"
+            runtime_profile = "fast"
+        "#;
+        let cfg: Config = toml::from_str(toml).unwrap();
+        cfg.validate().expect("revived context_compression block must validate");
+        assert!(
+            !cfg.collect_warnings()
+                .iter()
+                .any(|w| w.code == "context_compression_unsupported"),
+            "implemented fields must not draw the inert-config warning: {:?}",
+            cfg.collect_warnings()
+        );
+        let cc = &cfg.runtime_profiles["fast"].context_compression;
+        assert!(cc.enabled);
+        assert_eq!(cc.trigger_tokens, 2048);
+        assert_eq!(cc.summary_max_output_tokens, 300);
+        assert_eq!(cc.summary_provider.as_str(), "custom.cheap");
+    }
+
+    // Fields that belonged to the removed compressor are rejected with a
+    // clear parse error instead of being silently ignored.
+    #[tokio::test]
+    async fn context_compression_unknown_field_is_a_parse_error() {
         let toml = r#"
             [risk_profiles.default]
             level = "supervised"
 
             [runtime_profiles.fast.context_compression]
             enabled = true
+            threshold_ratio = 0.9
+        "#;
+        let err = toml::from_str::<Config>(toml)
+            .expect_err("a compressor-era field must not load silently");
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("threshold_ratio"),
+            "error names the unknown field: {msg}"
+        );
+    }
+
+    // summary_model was a compressor-era compatibility fallback; it must be
+    // rejected too (summary_provider is the only provider-selection knob).
+    #[tokio::test]
+    async fn context_compression_summary_model_is_rejected() {
+        let toml = r#"
+            [risk_profiles.default]
+            level = "supervised"
+
+            [runtime_profiles.fast.context_compression]
+            summary_model = "haiku"
+        "#;
+        let err = toml::from_str::<Config>(toml)
+            .expect_err("deprecated summary_model must not load silently");
+        assert!(
+            format!("{err}").contains("summary_model"),
+            "error names the unknown field: {err}"
+        );
+    }
+
+    // A zero summary budget with the feature enabled would force the
+    // breadcrumb fallback on every trim — fail loud at validation time.
+    #[tokio::test]
+    async fn context_compression_zero_summary_budget_rejected_when_enabled() {
+        let toml = r#"
+            [providers.models.custom.default]
+            api_key = "k"
+            model = "m"
+            uri = "https://example.com/v1"
+            wire_api = "chat_completions"
+
+            [risk_profiles.default]
+            level = "supervised"
+
+            [runtime_profiles.fast.context_compression]
+            enabled = true
+            summary_max_output_tokens = 0
 
             [agents.alpha]
             enabled = true
+            model_provider = "custom.default"
             risk_profile = "default"
             runtime_profile = "fast"
         "#;
         let cfg: Config = toml::from_str(toml).unwrap();
-        let warnings = cfg.collect_warnings();
-        let w = warnings
-            .iter()
-            .find(|w| w.code == "context_compression_unsupported")
-            .expect("expected context_compression_unsupported warning");
-        assert_eq!(w.path, "runtime_profiles.fast.context_compression.enabled");
-        assert!(
-            w.message.contains("not currently implemented"),
-            "message explains the flag is inert: {}",
-            w.message
+        let msg = format!(
+            "{:#}",
+            cfg.validate()
+                .expect_err("enabled context_compression with a zero summary budget must fail")
         );
+        assert!(
+            msg.contains(
+                "runtime_profiles.fast.context_compression.summary_max_output_tokens"
+            ),
+            "error names the field: {msg}"
+        );
+    }
+
+    // The same zero budget is harmless while the feature is off — the field
+    // is inert there and must not block validation.
+    #[tokio::test]
+    async fn context_compression_zero_summary_budget_allowed_when_disabled() {
+        let toml = r#"
+            [risk_profiles.default]
+            level = "supervised"
+
+            [runtime_profiles.fast.context_compression]
+            summary_max_output_tokens = 0
+        "#;
+        let cfg: Config = toml::from_str(toml).unwrap();
+        cfg.validate()
+            .expect("disabled context_compression must not validate the summary budget");
     }
 
     // The legacy pre-V3 `[agent.context_compression]` top-level table is
     // folded into `[runtime_profiles.default]` by the V1/V2→V3 migration
-    // (see `schema/v2.rs`), so it must surface the same diagnostic once
-    // migrated — this is the historical form of the surface commonly
-    // called "agent-level" configuration.
+    // (see `schema/v2.rs`); with the field revived the migrated config is a
+    // live, enabled compaction profile — not a flagged inert knob.
     #[::core::prelude::v1::test]
-    fn collect_warnings_flags_context_compression_enabled_via_legacy_agent_table() {
+    fn context_compression_revival_survives_legacy_agent_table_migration() {
         let raw = r#"
             default_temperature = 0.7
 
@@ -56157,117 +56186,14 @@ allowed_users = []
             enabled = true
         "#;
         let parsed = crate::migration::migrate_to_current(raw).expect("migration succeeds");
-        let warnings = parsed.collect_warnings();
-        let w = warnings
-            .iter()
-            .find(|w| w.code == "context_compression_unsupported")
-            .expect("expected context_compression_unsupported warning after migration");
-        assert_eq!(
-            w.path,
-            "runtime_profiles.default.context_compression.enabled"
-        );
-    }
-
-    // A default config (no explicit `context_compression.enabled`) must stay
-    // silent — the flag now defaults to `false`, matching the runtime, which
-    // does not consult it at all.
-    #[tokio::test]
-    async fn collect_warnings_silent_for_context_compression_default() {
-        let toml = r#"
-            [risk_profiles.default]
-            level = "supervised"
-
-            [agents.alpha]
-            enabled = true
-            risk_profile = "default"
-        "#;
-        let cfg: Config = toml::from_str(toml).unwrap();
-        let warnings = cfg.collect_warnings();
+        let cc = &parsed.runtime_profiles["default"].context_compression;
+        assert!(cc.enabled, "migrated legacy table must enable compaction");
         assert!(
-            !warnings
+            !parsed
+                .collect_warnings()
                 .iter()
                 .any(|w| w.code == "context_compression_unsupported"),
-            "default config must not flag context_compression_unsupported: {warnings:?}"
-        );
-    }
-
-    // Every `context_compression` knob is inert, not just `enabled` — tuning
-    // fields set to non-default values must each surface their own warning
-    // with a per-field path, even with `enabled` left off, since the whole
-    // struct is covered.
-    #[tokio::test]
-    async fn collect_warnings_flags_context_compression_tuning_fields() {
-        let toml = r#"
-            [risk_profiles.default]
-            level = "supervised"
-
-            [runtime_profiles.fast.context_compression]
-            threshold_ratio = 0.9
-            protect_first_n = 500
-
-            [agents.alpha]
-            enabled = true
-            risk_profile = "default"
-            runtime_profile = "fast"
-        "#;
-        let cfg: Config = toml::from_str(toml).unwrap();
-        let warnings = cfg.collect_warnings();
-        let paths: Vec<&str> = warnings
-            .iter()
-            .filter(|w| w.code == "context_compression_unsupported")
-            .map(|w| w.path.as_str())
-            .collect();
-        assert!(
-            paths.contains(&"runtime_profiles.fast.context_compression.threshold_ratio"),
-            "threshold_ratio must be flagged: {paths:?}"
-        );
-        assert!(
-            paths.contains(&"runtime_profiles.fast.context_compression.protect_first_n"),
-            "protect_first_n must be flagged: {paths:?}"
-        );
-        // `enabled` was not set (defaults to false) — no warning for it.
-        assert!(
-            !paths.contains(&"runtime_profiles.fast.context_compression.enabled"),
-            "unset enabled must not be flagged: {paths:?}"
-        );
-        let w = warnings
-            .iter()
-            .find(|w| w.path == "runtime_profiles.fast.context_compression.threshold_ratio")
-            .expect("threshold_ratio warning present");
-        assert!(
-            w.message.contains("non-default value"),
-            "message says the value is non-default: {}",
-            w.message
-        );
-    }
-
-    // A knob explicitly written at its default value is indistinguishable
-    // from an omitted one post-deserialization and must stay silent — the
-    // same accepted limitation as `validate_memory_semantics`.
-    #[tokio::test]
-    async fn collect_warnings_silent_for_context_compression_default_values_written_explicitly() {
-        let toml = r#"
-            [risk_profiles.default]
-            level = "supervised"
-
-            [runtime_profiles.fast.context_compression]
-            enabled = false
-            threshold_ratio = 0.50
-            protect_first_n = 3
-            tool_result_retrim_chars = 2000
-
-            [agents.alpha]
-            enabled = true
-            risk_profile = "default"
-            runtime_profile = "fast"
-        "#;
-        let cfg: Config = toml::from_str(toml).unwrap();
-        let warnings = cfg.collect_warnings();
-        assert!(
-            !warnings
-                .iter()
-                .any(|w| w.code == "context_compression_unsupported"),
-            "explicit default values must not flag context_compression_unsupported: {warnings:?}"
+            "revived fields must not draw the inert-config warning"
         );
     }
 
