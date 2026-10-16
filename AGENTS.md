@@ -182,5 +182,5 @@ If the patch fails to apply cleanly after a pull, regenerate it from the current
 Мультиагентная схема самоэволюции (подопечные → Демиург → человек): инварианты,
 топология, роадмап — `docs/demiurge/CONCEPT.md` (источник истины).
 Тело наблюдателя: `C:\Users\Homework\.zeroclaw\agents\demiurge\workspace\` (SOUL/IDENTITY/TOOLS + BODY/: SHADOW.md, LIGHT.md, INTERVENTIONS.md, REPORTS/).
-Агент `demiurge` зарегистрирован в `config.toml` (risk/runtime-профили demiurge, модель moonshot.k3_reserve, бюджет 200 cents/day); канал Telegram — по решению Ram.
+Агент `demiurge` зарегистрирован в `config.toml` (risk/runtime-профили demiurge, модель moonshot.k3_reserve, бюджет 200 cents/day); канал привязан: Telegram-бот @demiurg_rrr_bot (peer group telegram_demiurge, admin — Ram).
 Инженерный слой роли — сессии Kimi Code в этом репо: непрерывность обеспечивает BODY/, а не чат.
