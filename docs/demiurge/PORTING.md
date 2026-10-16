@@ -39,7 +39,32 @@ drop при переполнении с событием в трейс.
 - Approval/risk-профили (семантика своя, достаточна).
 - Субагенты/делегирование, todo, бюджеты — есть с нюансами (карта agent-23).
 
-## Открыто до полной карты (agent-25)
+## Полная карта (agent-25, 2026-10-16) — дополнения и уточнения
 
-Точная оркестрация шага (loopService), провайдерный слой (kosong), transcript-пакет,
-media/blob handling — пункты по приходу карты.
+**Поправка к D3:** user-сообщения — голова (2k) + хвост (≤20k), середина — elision
+(compactionHandoff.ts:172-299). Критический перенос: **origin-разметка сообщений**
+(PromptOrigin: user|injection|compaction_summary|task|retry|skill_activation,
+human/agent/origin.ts) — предусловие корректной компакции/undo/дедупа нотификаций.
+В zeroclaw: добавить origin в ChatMessage ДО реализации P0.
+
+**Оркестрация шага (P0-контекст):** двухуровневые state-machine (agent machine
+human/agent/machine.ts:303 + turn machine turn.ts:365): gating → thinking → acting
+(все вызовы параллельно, ждутся ВСЕ outcomes, turn.ts:748) → draining (notify, maxSteps).
+Ретрай LLM с backoff и recovery-предложениями; сброс ретрай-счётчика на новый user-ввод.
+
+**Recovery pointer (уточнение D1):** футер содержит точные ДИАПАЗОНЫ СТРОК wire-журнала
+(fullCompactionService.ts:852-872), не просто путь.
+
+**P1-уточнение:** дедуп доставки нотификаций персистится (task.notificationDelivery,
+taskService.ts:97-117) и переживает рестарт; потерянные задачи дают «lost contact»
+reminder. Детач — через событие tool.detached, вызов переезжает в context.background.
+
+**P2-дополнения:** undo как ветвление журнала (wire/tree, новые записи вместо удаления);
+blob-offload медиа (sha256, порог 4k, LRU 50MB); конфликт-планировщик параллельных
+вызовов (toolScheduler.ts, сериализация по conflict-графу путей).
+
+**Todo (worth porting):** durable-актор в wire (tools.update_store), todo-лист
+пере-прикрепляется к саммари из живого источника при компакции (fullCompactionService.ts:844-850).
+
+**Чек-лист «10 механик не-теряющего контекста»** — в отчёте agent-25 (top-10 с file:line);
+используется как приёмочный список порта.

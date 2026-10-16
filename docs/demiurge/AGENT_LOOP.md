@@ -145,10 +145,14 @@ triggerRatio 0.85; reservedContextSize 50k токенов (резерв под �
 maxRecentSizeRatio 0.2 (недавнее окно ≤20% контекста); maxOverflowCompactionAttempts 3 с
 minOverflowReductionRatio 0.05. Наша спека имела только пороги — дополнить.
 
-**D3. Сообщения пользователя: maxRecentUserMessages = Infinity.**
-Исходник по умолчанию хранит ВСЕ пользовательские сообщения дословно (не «старейшие+новейшие
-в бюджете»). Уточнить FR3: пользовательские сообщения не входят в компакцию, исключение —
-форс-мажор превышения окна (окно само режется по размеру, 20%).
+**D3. Сообщения пользователя: голова+хвост, не Infinity (поправлено полной картой).**
+Уточнение из compactionHandoff.ts:172-299: user-сообщения размечены origin.kind='user'
+(keep), прочие origin (injection/hook/task/retry) — drop; из «настоящих» user-сообщений
+дословно хранятся голова (2k токенов) + хвост (≤20k суммарно, COMPACT_USER_MESSAGE_MAX_TOKENS),
+середина заменяется elision-заметкой. Ключевой переносимый концепт — origin-разметка сообщений
+(PromptOrigin: user|injection|compaction_summary|task|retry|skill_activation): без неё
+невозможны корректные undo/компакция/дедуп нотификаций. Для zeroclaw: добавить origin
+в ChatMessage до реализации P0.
 
 **D4. Компакция — прямой задачей, не частью диалога.**
 Саммари генерируется отдельным direct-task вызовом с инструкцией handoff-summary:
