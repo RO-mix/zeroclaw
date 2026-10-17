@@ -127,6 +127,7 @@ def wake_demiurge():
     try:
         exe = BASE / "zeroclaw.exe"
         subprocess.run([str(exe), "cron", "once", "--agent", "demiurge",
+                        "--channel", "telegram", "--to", "5807828470",
                         "--prompt", "1m", ALARM_PROMPT], timeout=120, capture_output=True)
         log("cron once (alarm) scheduled")
     except Exception as e:
