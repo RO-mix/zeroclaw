@@ -110,14 +110,25 @@ def raise_alarm(st, rule, subject, evidence):
     wake_demiurge()
 
 
+ALARM_PROMPT = (
+    "SENTINEL-WAKE: обработай тревогу сентинеля. "
+    "(1) Прочитай новейший файл в C:/Users/Homework/.zeroclaw/sentinel/alarms/ "
+    "(glob_search, отсортируй по имени); если пусто — заверни ход строкой 'тихо'. "
+    "(2) Верифицируй evidence своими инструментами. "
+    "(3) Подтверждённая тревога: сводка Ram (chat_id=5807828470, channel_alias=demiurge) "
+    "по вериф-гейту с типами [факт]/[вывод]/[гипотеза]. "
+    "(4) Запись: контур → BODY/INTERVENTIONS.md, агент → BODY/SHADOW.md. "
+    "(5) Файл alarm перенеси в C:/Users/Homework/.zeroclaw/sentinel/processed/. "
+    "(6) Ложная тревога: пометка 'ложная' в processed/ + предложение отцу ослабить правило."
+)
+
+
 def wake_demiurge():
     try:
         exe = BASE / "zeroclaw.exe"
-        job = os.environ.get("SENTINEL_WAKE_JOB", "")
-        if job:
-            subprocess.run([str(exe), "cron", "once", job], timeout=120,
-                           capture_output=True)
-            log(f"cron once {job} fired")
+        subprocess.run([str(exe), "cron", "once", "--agent", "demiurge",
+                        "--prompt", "1m", ALARM_PROMPT], timeout=120, capture_output=True)
+        log("cron once (alarm) scheduled")
     except Exception as e:
         log(f"cron once failed: {e}")
 
