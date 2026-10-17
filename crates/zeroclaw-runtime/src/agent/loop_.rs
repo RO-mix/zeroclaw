@@ -20595,6 +20595,8 @@ This is an example, not an invocation."#;
             ChatMessage {
                 role: "tool".to_string(),
                 content: "ok".to_string(),
+
+                origin: None,
             },
         ]
     }
@@ -20891,6 +20893,8 @@ This is an example, not an invocation."#;
             ChatMessage {
                 role: "tool".to_string(),
                 content: "ok".to_string(),
+
+                origin: None,
             },
         ];
 
