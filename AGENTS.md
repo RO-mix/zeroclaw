@@ -79,7 +79,7 @@ Do not treat it as a pure source-only repository when touching runtime config, a
 | Agent workspaces / personalities | `C:\Users\Homework\.zeroclaw\agents\<alias>\workspace\` |
 | Runtime trace / structured logs | `C:\Users\Homework\.zeroclaw\data\state\runtime-trace.jsonl` |
 | Service stdout/stderr logs | `C:\Users\Homework\.zeroclaw\logs\zeroclaw-service.{N}.{out,err}.log` |
-| Web dashboard / gateway | `http://127.0.0.1:42619` (42618 is held by an orphaned socket until reboot) |
+| Web dashboard / gateway | `http://127.0.0.1:42621` (42618/42619 остались мёртвыми сокетами — см. комментарий в config.toml) |
 
 Common operations:
 
@@ -120,36 +120,31 @@ Personalities live in `C:\Users\Homework\.zeroclaw\agents\<alias>\workspace\`. C
 
 ## Local Patches (maintained outside `main`)
 
-The local tree is the branch `local/pr10640-base` = upstream PR #10640
-(`passive_group_context` for Telegram, issue #10715) + the remaining local
-Telegram patch below. Base snapshots: `archive/local-patch-0.8.4` (old patch
-on the v0.8.4 base). When PR #10640 merges into `master`, rebase:
-`git rebase master local/pr10640-base` and regenerate the patch file if the
-rebase touched `telegram.rs`/`transcription.rs`.
+**19.10 update:** the Telegram patch is no longer a floating `.patch` file — it
+is baked into the deployment branch `local/compaction-deploy3` as commits
+(`3b7f26e6e` lineage, merged with v0.8.6; conflict-fix `e38c9d33c`; media-group
+test expectation `ee63150b6`). On that branch `bash apply-patches.sh` is **not
+needed** (and the old `patches/telegram-reply-mention.patch` no longer applies
+to the new tree — kept only as history). The deploy branch additionally
+carries: the context-compaction port, the rebased per-token flood gate
+(PR #11651), the transcription-failure classifier (PR #11601), the media gate
+(`passive_group_context`), and the sentinel/stagehand tools.
 
-This repository tracks one local source patch that is **not** part of upstream `main`. It must be reapplied after every `git pull`.
-
-| Patch | File | Purpose |
-|---|---|---|
-| `patches/telegram-reply-mention.patch` | `crates/zeroclaw-channels/src/telegram.rs`, `crates/zeroclaw-channels/src/transcription.rs` | Fixes `extract_reply_context` to include media `caption`; treats voice/audio messages as document attachments so agents can call `transcriber__transcribe_audio`; downloads replied-to voice/audio files on demand so reply context can expose `[Document: ...] /path` even when the original message was gated out; automatically transcribes incoming voice notes (bypassing `mention_only`) when `[transcription]` is enabled; falls back to the only configured transcription provider when the agent has no `transcription_provider` alias; raises the transcription HTTP timeout (120s → 600s) for local CPU ASR. (The reply-to-bot `mention_only` bypass and forum-topic history keying are upstream since PR #10237/#10640.) |
-
-Apply after updating from `main`:
-
-```bash
-bash apply-patches.sh
-```
-
-Then rebuild and install the service binary:
+Deploy from `local/compaction-deploy3`:
 
 ```powershell
 cd D:\PROG\zeroclaw
-cargo build --release
+git checkout local/compaction-deploy3
+env: no proxies (HTTP_PROXY/HTTPS_PROXY/ALL_PROXY unset) — proxy breaks crates.io
+$env:CARGO_BUILD_JOBS = 2
+cargo build --release --bin zeroclaw --features gateway
+Stop-Service -Name 'zeroclaw' -Force   # exe is locked while service runs
 copy D:\PROG\zeroclaw\target\release\zeroclaw.exe C:\Users\Homework\.zeroclaw\zeroclaw.exe
-Restart-Service -Name 'zeroclaw'
+Start-Service -Name 'zeroclaw'
 ```
 
 ### Why the patch exists
 
-Telegram groups with `join_to_send_messages: true` (currently the default for new groups/forums) block `@bot` mentions at the client level. The bot relies on `mention_only = true` plus reply-to-bot bypass (upstream) for text; the remaining patch keeps voice/audio usable in that setup (transcription without mention, attachments as documents, reply-context file references).
+Telegram groups with `join_to_send_messages: true` (currently the default for new groups/forums) block `@bot` mentions at the client level. The bot relies on `mention_only = true` plus reply-to-bot bypass (upstream) for text; the patch keeps voice/audio usable in that setup (transcription without mention, attachments as documents, reply-context file references, terminal-reject skip with sender notice).
 
-If the patch fails to apply cleanly after a pull, regenerate it from the current working diff before rebuilding.
+If a future master merge breaks the patch, resolve in the branch (patch wins over conflicting upstream behavior; keep merged 429 flood-limit logic from #11650).
