@@ -127,3 +127,11 @@ target/openapi.json
 /v[0-9]*.toml
 .worktrees/
 .zero-to-5/
+
+# Local contour (never upstream): BMad, private tools data, local experiments
+_bmad/
+_bmad-output/
+.agents/
+deploy/
+grafeo/
+zapret-win-bundle-master/
