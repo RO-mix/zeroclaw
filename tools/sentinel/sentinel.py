@@ -109,7 +109,18 @@ def raise_alarm(st, rule, subject, evidence, extra=None):
     path.write_text(json.dumps(alarm, ensure_ascii=False, indent=1), encoding="utf-8")
     log(f"ALARM {rule}/{subject} -> {path.name}")
     if rec["count"] >= ESCALATE_AFTER:
-        tg_send(f"ЭСКАЛАЦИЯ СЕНТИНЕЛЯ: {rule} по {subject} стрелял {rec['count']} раз без разбора. Последнее: {evidence[:300]}")
+        extra = extra or {}
+        alias = extra.get("agent_alias") or subject
+        what = extra.get("first_error") or evidence
+        what = " ".join(str(what).split())[:300]
+        when = f"{now:%Y-%m-%d %H:%M}"
+        tg_send(
+            f"АЛАРМ: {rule} | Агент: {alias} | Когда: {when} | "
+            f"Что случилось: {what} | "
+            f"Почему эскалация: правило сработало {rec['count']} раз, "
+            f"тревогу никто не разобрал; детали и evidence: "
+            f"C:/Users/Homework/.zeroclaw/sentinel/alarms/{path.name}"
+        )
         rec["count"] = 0
     wake_demiurge()
 
@@ -168,21 +179,24 @@ def check_r1_r5(st):
     first_error = ""
     for e in events:
         msg = str(e.get("message", "")).lower()
-        sev = e.get("severity_text", "")
+        ev = e.get("event", {}) or {}
         attrs = e.get("attributes", {}) or {}
+        if "rate" in msg and ("limit" in msg or "429" in msg) or "429" in str(attrs.get("error", "")):
+            rate_limit += 1
+        # R1: tool-ошибка — строго по outcome=failure от рантайма
+        # (event.category="tool", event.outcome="failure" на tool_call_result).
+        # stderr/warnings при успешном exit-коде (outcome=success, error_reason
+        # пустой или заполненный текстом warnings) НЕ считаем ошибкой.
+        if ev.get("category") != "tool" or ev.get("outcome") != "failure":
+            continue
         ev_alias = (e.get("zeroclaw", {}) or {}).get("agent_alias") or ""
         if not agent_alias and ev_alias:
             agent_alias = ev_alias
         alias = ev_alias or attrs.get("tool", "?")
         err_text = str(attrs.get("error_reason") or attrs.get("error") or "")
-        failed = (attrs.get("error_reason") or attrs.get("error")
-                  or "failure" in str(e.get("event", {})) or sev in ("ERROR", "WARN") and "fail" in msg)
-        if failed and "tool" in msg or attrs.get("error_reason"):
-            per_agent[alias] = per_agent.get(alias, 0) + 1
-            if not first_error and err_text:
-                first_error = err_text[:200]
-        if "rate" in msg and ("limit" in msg or "429" in msg) or "429" in str(attrs.get("error", "")):
-            rate_limit += 1
+        per_agent[alias] = per_agent.get(alias, 0) + 1
+        if not first_error and err_text:
+            first_error = err_text[:200]
     for alias, n in per_agent.items():
         if n >= 3:
             subj = agent_alias or alias
