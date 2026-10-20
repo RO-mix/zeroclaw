@@ -34,7 +34,7 @@ ENV = SENTINEL_DIR / "sentinel.env"
 RAM_CHAT = "5807828470"
 SILENT_UNTIL = datetime(2026, 10, 20)  # silent mode (Ram: 3 дня калибровки)
 
-COOLDOWNS = {"R1": 2, "R3": 6, "R4": 1, "R5": 2, "R6": 6}  # часов
+COOLDOWNS = {"R1": 2, "R3": 6, "R4": 1, "R5": 2, "R6": 6, "R7": 1}  # часов
 ESCALATE_AFTER = 3
 
 
@@ -240,6 +240,27 @@ def check_r6(st):
         raise_alarm(st, "R6", "disk-C", f"свободно {free / 1024**3:.1f} ГБ (< 5)")
 
 
+def check_r7(st):
+    # father-bridge: заявка в inbox старше 30 минут без ответа в outbox —
+    # father не исполняет (пейн мёртв, herdr server лёг, квота).
+    bridge = BASE / "agents" / "demiurge" / "workspace" / "BRIDGE"
+    inbox, outbox = bridge / "inbox", bridge / "outbox"
+    if not inbox.is_dir():
+        return
+    now = time.time()
+    for req in inbox.glob("*.json"):
+        if req.name.startswith("."):
+            continue
+        if (outbox / req.name).exists() or (outbox / f"{req.stem}.question.json").exists() \
+                or (outbox / f"{req.stem}.approval.json").exists():
+            continue
+        age_min = (now - req.stat().st_mtime) / 60
+        if age_min > 30:
+            raise_alarm(st, "R7", "father-bridge",
+                        f"{req.name} висит {age_min:.0f} мин без outbox")
+            return
+
+
 def main():
     st = load_state()
     check_r2()          # мертвая сцена — вне кулдауна, всегда
@@ -247,6 +268,7 @@ def main():
     check_r3(st)
     check_r4(st)
     check_r6(st)
+    check_r7(st)
     save_state(st)
 
 
