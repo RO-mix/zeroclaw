@@ -26,25 +26,44 @@ father-outbox/<id>.json (+ <id>.log человекочитаемый)
 ```
 
 - **Father session**: сессия Kimi Code, cwd `D:/PROG/zeroclaw`, доп. каталог
-  `C:/Users/Homework/.zeroclaw`. Создаётся один раз, далее все заявки идут
-  через `--session <id>` — контекст экосистемы накапливается (реестр агентов,
-  конвенции, история решений). Хранить id в `father-inbox/SESSION_ID`.
-- **Watcher**: python-скрипт `tools/father-bridge/father_bridge_watcher.py`:
-  скан inbox → лимиты → вызов → outbox → аудит. Не запускает параллельные
-  заявки (одна за раз).
+  `C:/Users/Homework/.zeroclaw`. Создаётся один раз внутри постоянного сервера
+  `kimi web`; контекст экосистемы накапливается (реестр агентов, конвенции,
+  история решений). Session id хранить в `father-inbox/SESSION_ID`.
+- **Транспорт — `kimi web` (REST + WebSocket)**, не `kimi -p`:
+  `POST /api/v1/sessions/{id}/prompts` — адаптер пушит заявку в живую сессию;
+  `GET .../status` / `.../prompts` — отслеживание исполнения;
+  `GET .../messages` / WS `/api/v1/ws` — события и история.
+  API экспериментальный → адаптер тонкий, сверяться с `/openapi.json` своей
+  версии CLI. Сервер держит bearer-токен (`~/.kimi-code/server.token`),
+  бинд 127.0.0.1, порт по умолчанию 58627.
+- **Watcher-адаптер**: python-скрипт `tools/father-bridge/father_bridge_watcher.py`:
+  скан inbox → лимиты → POST заявки → поллинг статуса → outbox → аудит.
+  Одна заявка за раз. При недоступности сервера — заявка остаётся в очереди
+  (inbox — буфер), refused с reason=bridge_down.
+- **Интерактивный цикл** (уточнения father'а → Демиург): сессия НЕ обязана
+  в yolo. Адаптер поллит `GET .../questions?status=pending` и
+  `GET .../approvals?status=pending`: вопросы/запросы разрешений кладутся в
+  outbox (`type: question|approval`); ответ Демиурга (inbox `type: answer`)
+  адаптер отправляет через `POST .../questions/{id}` / `POST .../approvals/{id}`.
+  Режим исполнения заявки — per-request override у POST /prompts:
+  рутина — auto/yolo, рискованное — режим с вопросами.
+- **Наблюдение (Ram)**: web UI сервера в браузере (живой ход, история,
+  возможность ответить на вопрос вмешательством). Консоль не держать.
 - **SYSTEM→Homework**: заявка пишется сервисом (SYSTEM), исполнение —
-  планировщиком под Homework (как sentinel/mcp-hub). ENV-файл рядом с watcher'ом
-  для путей.
+  планировщиком под Homework (как sentinel/mcp-hub); сервер `kimi web` —
+  тоже задача планировщика под Homework с перезапуском (триггер: вход в
+  систему; машина живёт залогиненной). ENV-файл рядом с watcher'ом.
 
 ## 3. Контракт заявки (inbox JSON)
 
 ```json
 {
   "id": "req-20261020-001",
-  "type": "agent.create | config.edit | service.restart | cron.op | git.op | investigate",
-  "task": "что сделать, конкретно",
+  "type": "agent.create | config.edit | service.restart | cron.op | git.op | investigate | answer",
+  "task": "что сделать / ответ на вопрос father'а (для type=answer: question_id + текст)",
   "justification": "почему это выше моего уровня / зачем",
   "urgency": "routine | soon | urgent",
+  "mode": "auto | interactive (по умолчанию interactive для рискованных типов)",
   "requested_by": "demiurge",
   "created_at": "ISO"
 }
@@ -52,7 +71,9 @@ father-outbox/<id>.json (+ <id>.log человекочитаемый)
 
 Ответ (outbox JSON): `id`, `status` (done | refused | failed | timeout),
 `summary` (≤15 строк), `artifacts` (пути/коммиты/trace_id), `followups`
-(что попросить у Демиурга).
+(что попросить у Демиурга). Для интерактивных ходов дополнительно
+`type: question|approval` с полями `question_id`, `text`, `options`,
+`expires_at` (approvals живут 24ч).
 
 ## 4. Политика типов
 
@@ -161,12 +182,18 @@ father-outbox/<id>.json (+ <id>.log человекочитаемый)
 
 ## 8. План внедрения
 
-1. Написать watcher + SESSION_ID-init + задача планировщика `zeroclaw-father-bridge`.
-2. Создать father session первой живой заявкой (инициализация через
-   investigate: «сверь cron list с ожиданиями»).
-3. Контракт Демиургу в TOOLS.md (п.5 лимиты, формат заявки).
-4. Тест end-to-end: заявка investigate → ответ → лимиты (11-я заявка отказана).
-5. Первый боевой сценарий: agent.create по материалам Рама из Telegram.
+1. Задача планировщика `zeroclaw-kimi-web` под Homework: `kimi web --no-open`,
+   перезапуск при падении; фиксация порта/токена для адаптера.
+2. Написать watcher-адаптер (inbox → POST /prompts → поллинг → outbox,
+   цикл questions/approvals) + задача `zeroclaw-father-bridge`.
+3. Создать father session (REST: создать сессию с cwd репо + add-dir .zeroclaw)
+   и первой живой заявкой investigate: «сверь cron list с ожиданиями»;
+   SESSION_ID в father-inbox/.
+4. Контракт Демиургу в TOOLS.md (п.5 лимиты, формат заявки, type=answer).
+5. Тест end-to-end: investigate → ответ; интерактив: заявка с mode=interactive,
+   вопрос father'а → outbox → ответ Демиурга → завершение; лимиты
+   (11-я заявка отказана).
+6. Первый боевой сценарий: agent.create по материалам Рама из Telegram.
 
 ## 9. Риски
 
