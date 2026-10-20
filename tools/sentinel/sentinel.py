@@ -14,6 +14,7 @@
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -28,6 +29,7 @@ STATE = SENTINEL_DIR / "sentinel-state.json"
 LOG = SENTINEL_DIR / "sentinel.log"
 SILENT_LOG = SENTINEL_DIR / "silent.log"
 TRACE = BASE / "data" / "state" / "runtime-trace.jsonl"
+CRON_DB = BASE / "data" / "cron" / "jobs.db"
 ENV = SENTINEL_DIR / "sentinel.env"
 RAM_CHAT = "5807828470"
 SILENT_UNTIL = datetime(2026, 10, 20)  # silent mode (Ram: 3 дня калибровки)
@@ -83,7 +85,7 @@ def cooldown_ok(st, key, hours):
     return datetime.now() - datetime.fromisoformat(last) > timedelta(hours=hours)
 
 
-def raise_alarm(st, rule, subject, evidence):
+def raise_alarm(st, rule, subject, evidence, extra=None):
     key = f"{rule}:{subject}"
     rec = st.setdefault(key, {"count": 0, "last_fired": None})
     now = datetime.now()
@@ -100,6 +102,8 @@ def raise_alarm(st, rule, subject, evidence):
         return
     alarm = {"rule": rule, "subject": subject, "evidence": evidence[:2000],
              "fired_at": now.isoformat(), "count": rec["count"]}
+    if extra:
+        alarm.update(extra)
     ALARMS.mkdir(parents=True, exist_ok=True)
     path = ALARMS / f"alarm-{rule}-{now:%Y%m%dT%H%M%S}.json"
     path.write_text(json.dumps(alarm, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -160,20 +164,30 @@ def check_r1_r5(st):
     events = trace_events(15)
     per_agent = {}
     rate_limit = 0
+    agent_alias = ""
+    first_error = ""
     for e in events:
         msg = str(e.get("message", "")).lower()
         sev = e.get("severity_text", "")
         attrs = e.get("attributes", {}) or {}
-        alias = (e.get("zeroclaw", {}) or {}).get("agent_alias") or attrs.get("tool", "?")
+        ev_alias = (e.get("zeroclaw", {}) or {}).get("agent_alias") or ""
+        if not agent_alias and ev_alias:
+            agent_alias = ev_alias
+        alias = ev_alias or attrs.get("tool", "?")
+        err_text = str(attrs.get("error_reason") or attrs.get("error") or "")
         failed = (attrs.get("error_reason") or attrs.get("error")
                   or "failure" in str(e.get("event", {})) or sev in ("ERROR", "WARN") and "fail" in msg)
         if failed and "tool" in msg or attrs.get("error_reason"):
             per_agent[alias] = per_agent.get(alias, 0) + 1
+            if not first_error and err_text:
+                first_error = err_text[:200]
         if "rate" in msg and ("limit" in msg or "429" in msg) or "429" in str(attrs.get("error", "")):
             rate_limit += 1
     for alias, n in per_agent.items():
         if n >= 3:
-            raise_alarm(st, "R1", alias, f"{n} tool-ошибок за 15 мин")
+            subj = agent_alias or alias
+            raise_alarm(st, "R1", subj, f"{n} tool-ошибок за 15 мин",
+                        {"agent_alias": agent_alias, "first_error": first_error})
     if rate_limit >= 10:
         raise_alarm(st, "R5", "llm", f"{rate_limit} rate-limit ошибок за 15 мин")
 
@@ -192,23 +206,22 @@ def check_r3(st):
     if not (now.hour == 7 and now.minute < 31):
         return
     today = now.strftime("%Y-%m-%d")
-    found = False
-    if TRACE.exists():
-        with TRACE.open("r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if today not in line:
-                    continue
-                try:
-                    d = json.loads(line)
-                except Exception:
-                    continue
-                if d.get("message") == "channel_message_outbound":
-                    ch = (d.get("zeroclaw", {}) or {}).get("channel_alias", "")
-                    if ch == "assist":
-                        found = True
-                        break
-    if not found:
-        raise_alarm(st, "R3", "digest", f"к {now:%H:%M} нет исходящих legalplat за {today}")
+    try:
+        conn = sqlite3.connect(f"file:{CRON_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM cron_runs r JOIN cron_jobs j ON j.id = r.job_id "
+                "WHERE r.status = 'ok' AND j.prompt LIKE '%rss-digest%' "
+                "AND substr(r.started_at, 1, 10) = ?",
+                (today,),
+            ).fetchone()
+        finally:
+            conn.close()
+    except Exception as e:
+        log(f"r3: cron db недоступна ({e}), правило пропущено")
+        return
+    if not row or row[0] == 0:
+        raise_alarm(st, "R3", "digest", f"к {now:%H:%M} нет успешного прогона дайджеста (cron_runs)")
 
 
 def check_r4(st):
