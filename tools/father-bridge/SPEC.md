@@ -25,37 +25,30 @@ father-outbox/<id>.json (+ <id>.log человекочитаемый)
 Демиург читает следующим ходом / в патруле
 ```
 
-- **Father session**: сессия Kimi Code, cwd `D:/PROG/zeroclaw`, доп. каталог
-  `C:/Users/Homework/.zeroclaw`. Создаётся один раз внутри постоянного сервера
-  `kimi web`; контекст экосистемы накапливается (реестр агентов, конвенции,
-  история решений). Session id хранить в `father-inbox/SESSION_ID`.
-- **Транспорт — `kimi web` (REST + WebSocket)**, не `kimi -p`:
-  `POST /api/v1/sessions/{id}/prompts` — адаптер пушит заявку в живую сессию;
-  `GET .../status` / `.../prompts` — отслеживание исполнения;
-  `GET .../messages` / WS `/api/v1/ws` — события и история.
-  API экспериментальный → адаптер тонкий, сверяться с `/openapi.json` своей
-  версии CLI. Сервер держит bearer-токен (`~/.kimi-code/server.token`),
-  бинд 127.0.0.1, порт по умолчанию 58627.
-- **Watcher-адаптер**: python-скрипт `tools/father-bridge/father_bridge_watcher.py`:
-  скан inbox → лимиты → POST заявки → поллинг статуса → outbox → аудит.
-  Одна заявка за раз. При недоступности сервера — заявка остаётся в очереди
-  (inbox — буфер), refused с reason=bridge_down.
-- **Интерактивный цикл** (уточнения father'а → Демиург): сессия НЕ обязана
-  в yolo. Адаптер поллит `GET .../questions?status=pending` и
-  `GET .../approvals?status=pending`: вопросы/запросы разрешений кладутся в
-  outbox (`type: question|approval`); ответ Демиурга (inbox `type: answer`)
-  адаптер отправляет через `POST .../questions/{id}` / `POST .../approvals/{id}`.
-  Режим исполнения заявки — per-request override у POST /prompts:
-  рутина — auto/yolo, рискованное — режим с вопросами.
-- **Наблюдение (Ram)**: desktop-аппа Kimi Code (основной вариант — тот же
-  store сессий `~/.kimi-code/sessions`, father-сессия с cwd репо видна в ней
-  живьём); fallback — web UI сервера в браузере. Вмешательство из аппы
-  (ответ на вопрос father'а) — проверить на первом интерактивном тесте.
-  Консоль не держать.
+- **Father session**: сессия Kimi Code (TUI), cwd `D:/PROG/zeroclaw`, доп. каталог
+  `C:/Users/Homework/.zeroclaw`, работает в auto-режиме. Живёт в персистентном
+  сервере herdr (пейн/агент с именем `father`); контекст экосистемы копится
+  (реестр агентов, конвенции, история решений). Старт: `herdr`, пейн с
+  `kimi` (auto), имя агента `father`.
+- **Транспорт — herdr agent API** (CLI, не REST):
+  `herdr agent prompt father "<заявка>"` → `herdr agent wait father --until idle`
+  → `herdr agent read father` → разбор результата. Никаких токенов/портов.
+  Herdr server держит сессию персистентно; адаптер и herdr — задачи
+  планировщика под Homework. API herdr — стабильный канал stable,
+  версия фиксируется в спеке при сборке.
+- **Интерактивный цикл — конвенция маркеров** (у herdr нет структурированных
+  questions/approvals): father заканчивает ход блоком `[FATHER_QUESTION]…[/]`
+  или `[FATHER_APPROVAL]…[/]` вместо выполнения рискованного действия;
+  адаптер извлекает из `agent read` → outbox (`type: question|approval`);
+  ответ Демиурга возвращается `agent prompt` с блоком `[DEMIURGE_ANSWER]`.
+  Хрупкость парсинга вывода — проверить на сборке (TUI-артефакты).
+- **Наблюдение (Ram)**: консоль — `herdr` / `herdr session attach` (пейн
+  father живьём); альтернатива — desktop-аппа Kimi Code (тот же store
+  сессий `~/.kimi-code/sessions`). Консольное окно держать не обязательно —
+  herdr сервер живёт без attach.
 - **SYSTEM→Homework**: заявка пишется сервисом (SYSTEM), исполнение —
-  планировщиком под Homework (как sentinel/mcp-hub); сервер `kimi web` —
-  тоже задача планировщика под Homework с перезапуском (триггер: вход в
-  систему; машина живёт залогиненной). ENV-файл рядом с watcher'ом.
+  адаптером и herdr под Homework (как sentinel/mcp-hub). ENV-файл рядом
+  с адаптером.
 
 ## 3. Контракт заявки (inbox JSON)
 
@@ -185,17 +178,15 @@ father-outbox/<id>.json (+ <id>.log человекочитаемый)
 
 ## 8. План внедрения
 
-1. Задача планировщика `zeroclaw-kimi-web` под Homework: `kimi web --no-open`,
-   перезапуск при падении; фиксация порта/токена для адаптера.
-2. Написать watcher-адаптер (inbox → POST /prompts → поллинг → outbox,
-   цикл questions/approvals) + задача `zeroclaw-father-bridge`.
-3. Создать father session (REST: создать сессию с cwd репо + add-dir .zeroclaw)
-   и первой живой заявкой investigate: «сверь cron list с ожиданиями»;
-   SESSION_ID в father-inbox/.
+1. Задача планировщика `zeroclaw-herdr` под Homework: herdr server с
+   перезапуском; в воркспейсе пейн `father` с `kimi` (auto, cwd репо).
+2. Написать watcher-адаптер (inbox → `herdr agent prompt/wait/read` →
+   разбор маркеров [FATHER_QUESTION]/[FATHER_APPROVAL] → outbox, лимиты)
+   + задача `zeroclaw-father-bridge`.
+3. Первый живой ход father'а: investigate «сверь cron list с ожиданиями».
 4. Контракт Демиургу в TOOLS.md (п.5 лимиты, формат заявки, type=answer).
-5. Тест end-to-end: investigate → ответ; интерактив: заявка с mode=interactive,
-   вопрос father'а → outbox → ответ Демиурга → завершение; лимиты
-   (11-я заявка отказана).
+5. Тест end-to-end: investigate → ответ; интерактив: заявка, вопрос father'а
+   → outbox → ответ Демиурга → завершение; лимиты (11-я заявка отказана).
 6. Первый боевой сценарий: agent.create по материалам Рама из Telegram.
 
 ## 9. Риски
