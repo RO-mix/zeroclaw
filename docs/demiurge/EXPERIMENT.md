@@ -301,3 +301,12 @@ workspace. Смоук-тест worker_research: ход завершён за 3 �
    sentinel теперь пишет raw events.
 2. Semantic Scholar rate-limitит наш прокси-IP (429 без ключа); arXiv
    работает. paper_search.py честно репортит оба исхода.
+
+## 21.10 поздно вечером: фикс атрибуции cron-ходов задеплоен и верифицирован
+
+Бинарь 6409e5221 (sha 8ee103a2e591) через stagehand. Верификация смоук-ходом
+worker_sweep: все 52 события крон-хода несут agent_alias + cron_job_id;
+zc_role теперь "agent" (фильтровать крон-ходы по cron_job_id). Даже
+tool fail на первой попытке python теперь атрибутирован — класс безымянных
+R1 закрыт в корне. Ветка под апстрим: fix/cron-run-agent-alias-attribution
+(чери-пик 039287065 на свежий master).
