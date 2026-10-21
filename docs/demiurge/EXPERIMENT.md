@@ -283,3 +283,21 @@ CI-фиксы двух апстрим-PR:
 advisories, не наш дифф, все три PR) и crates.io Package Preflight
 у #11601 (тег v0.8.6 не совпадает с коммитом релиза — состояние
 апстрима). CI Required Gate красный как агрегатор Security.
+
+## 21.10 вечер: слуги Демиурга (Ram) + находки смоук-теста
+
+Созданы worker_research / worker_sweep (worker_tight, k3_reserve, без
+каналов и delegate). Паттерн задокументирован: docs/demiurge/WORKERS.md.
+Регламент Демиургу (TOOLS «Слуги», REGISTRY, web-research v2) — в его
+workspace. Смоук-тест worker_research: ход завершён за 3 мин, ответ
+строго по контракту НАЙДЕНО/НАДЁЖНОСТЬ/ПРОБЕЛЫ, цитаты, честные
+пробелы (S2 отдаёт 429 с нашего IP — live-проверку не прошёл, пометил).
+
+Находки:
+1. Cron-ходы теряют agent_alias на событиях tool/provider/agent complete
+   (остаются risk_profile, zc_role=cron, cron_job_id). Гипотеза класса
+   R1/file_edit+R1/shell утром: это хвост ежедневного digest-крона
+   (shell-блоки + file_edit staging). Следующий аларм подтвердит —
+   sentinel теперь пишет raw events.
+2. Semantic Scholar rate-limitит наш прокси-IP (429 без ключа); arXiv
+   работает. paper_search.py честно репортит оба исхода.
