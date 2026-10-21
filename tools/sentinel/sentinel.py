@@ -177,6 +177,7 @@ def check_r1_r5(st):
     rate_limit = 0
     agent_alias = ""
     first_error = ""
+    samples = []  # сырые события для alarm JSON — evidence не сгорает с ротацией трейса
     for e in events:
         msg = str(e.get("message", "")).lower()
         ev = e.get("event", {}) or {}
@@ -197,11 +198,19 @@ def check_r1_r5(st):
         per_agent[alias] = per_agent.get(alias, 0) + 1
         if not first_error and err_text:
             first_error = err_text[:200]
+        if len(samples) < 3:
+            trimmed = {k: (str(v)[:500]) for k, v in attrs.items()}
+            samples.append({"timestamp": e.get("@timestamp", ""),
+                            "id": e.get("id", ""),
+                            "agent_alias": ev_alias,
+                            "message": str(e.get("message", ""))[:200],
+                            "attributes": trimmed})
     for alias, n in per_agent.items():
         if n >= 3:
             subj = agent_alias or alias
             raise_alarm(st, "R1", subj, f"{n} tool-ошибок за 15 мин",
-                        {"agent_alias": agent_alias, "first_error": first_error})
+                        {"agent_alias": agent_alias, "first_error": first_error,
+                         "events": samples})
     if rate_limit >= 10:
         raise_alarm(st, "R5", "llm", f"{rate_limit} rate-limit ошибок за 15 мин")
 
