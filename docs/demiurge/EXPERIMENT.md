@@ -261,3 +261,25 @@ Ram — корневое вето. Инженерный слой (Kimi Code) н�
 boundaries (#11914): principal = (agent, channel, user, trust_class), теги
 владения на данных, choke-point enforcement (context assembler, capability
 surface, KG), единый resolver. Наши тактические фиксы ложатся в этот каркас.
+
+## 21.10: утренний обход (Ram спал, инженерный слой)
+
+Ночные кроны (06:10 дайджест, 06:43 обход Демиурга) — ok на бинаре
+4d1abad4e. Регрессионные тесты стоп-крана — 4/4 зелёные локально
+(prompt_budget_cap_*).
+
+CI-фиксы двух апстрим-PR:
+- #11910 (be02f94ef): найден и исправлен дефект гейта — он
+  срабатывал и при budget == window модели, вытесняя специфичный
+  отказ ContextWindowExceeded с неверной ремедиацией. Гейт теперь
+  только при budget < window. Фикстуры 4 тестов подняты, чтобы
+  сценарии floor/hook/resync не маскировались гейтом; добавлен
+  позитивный тест ветки гейта. Test/opt-in/Parallel Runtime —
+  зелёные.
+- #11601 (29ba60643): clippy unnecessary_map_or в нашем тесте
+  voice-update гейта → is_none_or. Lint зелёный.
+
+Красное, что оставлено — чужое: Security (свежие cargo-audit
+advisories, не наш дифф, все три PR) и crates.io Package Preflight
+у #11601 (тег v0.8.6 не совпадает с коммитом релиза — состояние
+апстрима). CI Required Gate красный как агрегатор Security.
