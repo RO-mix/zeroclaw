@@ -100,8 +100,9 @@ Build and install from this repository:
 ```powershell
 cd D:\PROG\zeroclaw
 
-# Backend
-cargo build --release --bin zeroclaw --features gateway
+# Backend — FULL feature set (decision Ram 21.10: all standard options always on;
+# excludes only hardware-targeted peripheral-rpi / voice-wake — not this host)
+cargo build --release --bin zeroclaw --features gateway,tools-compat,channels-full,channel-nostr,channel-matrix,channel-wechat,channel-feishu,whatsapp-web,observability-otel,memory-postgres,hardware
 
 # Frontend
 cd web
@@ -137,7 +138,8 @@ cd D:\PROG\zeroclaw
 git checkout local/compaction-deploy3
 env: no proxies (HTTP_PROXY/HTTPS_PROXY/ALL_PROXY unset) — proxy breaks crates.io
 $env:CARGO_BUILD_JOBS = 2
-cargo build --release --bin zeroclaw --features gateway
+# FULL feature set, same as above (all standard options always on)
+cargo build --release --bin zeroclaw --features gateway,tools-compat,channels-full,channel-nostr,channel-matrix,channel-wechat,channel-feishu,whatsapp-web,observability-otel,memory-postgres,hardware
 Stop-Service -Name 'zeroclaw' -Force   # exe is locked while service runs
 copy D:\PROG\zeroclaw\target\release\zeroclaw.exe C:\Users\Homework\.zeroclaw\zeroclaw.exe
 Start-Service -Name 'zeroclaw'
