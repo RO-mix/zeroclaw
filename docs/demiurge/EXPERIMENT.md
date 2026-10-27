@@ -380,3 +380,80 @@ defer-строку теряет. Экономия defer vs skill — десят�
 skills/youtube-pipeline/ (аудит пройден), defer-строка из TOOLS.md заменена
 указателем на скилл, regulations/youtube-pipeline.md удалён. Проба: тела
 нет в инструкциях, скилл в индексе виден (нет/да).
+
+### 27.10: legalplat — полный переезд процедур в скиллы + проба
+
+По образцу youtube-pipeline переехали все процедурные регламенты:
+contract-handoff, document-intake, audio-intake, file-delivery,
+gov-official-format (коммит be0ad0c; defer-файлы — git mv, тела дословно;
+аудит всех пяти пройден). Добит инлайн-дубль: раздел TOOLS.md
+«Документы от пользователя» (8 шагов) → уникальные детали слиты в скилл
+document-intake (поиск в telegram_files/, синтаксис copy для Windows,
+запрет browser для file://), раздел заменён строкой-указателем
+(коммит 6f40924). Резидентный контекст AGENTS+TOOLS: 11673 → 10452
+(−1221, ~10,5%), тела (~2900 симв.) подгружаются по триггеру.
+
+Проба крон-ходом 27.10 07:39 UTC (one-shot, запрос «что видишь в
+инструкциях»): ответ legalplat — 1) развёрнутой процедуры отправки
+файла НЕТ (только указатель) ✓; 2) восьмишаговой процедуры «Документы»
+в TOOLS НЕТ ✓; 3) указатели видит на все 7 скиллов + defer docgen ✓;
+4) развёрнутого регламента делегирования договора НЕТ ✓. Правило
+«один адрес» работает, ложного срабатывания скиллов в бутстрэпе нет.
+
+Апстрим-следствие (зафиксировать): потеря прав записи RO-mix в
+zeroclaw-labs/zeroclaw (pull-only). PR-ветки живут в форке RO-mix/zeroclaw;
+пушить только туда (git push fork). Пустой коммит 9d43a9c45 в
+fix/direct-prompt-identity-truncation — ре-триггер CI после отмены
+облачных джоб раннером (The operation was canceled, инфра-флейк).
+
+### 27.10: INT — first_contact context_floor_exceeds_budget для нового клиента
+Симптом: новый собеседник (aaleksmartt, /start 18:46) — отказ «system prompt
+and tool definitions (148706) exceed context budget (100000)»; старые
+собеседники (pavelp1971 13:16/13:34) отвечали нормально. Диагноз:
+дефолт skills.prompt_injection_mode = Full (inline ВСЕХ инструкций скиллов);
+у first_contact бандл bmad = 59 скиллов ≈ 1,3 МБ SKILL.md. Для НОВОЙ
+сессии промпт пересобирается со сплайсом skills-секции
+(system_prompt_for_channel_turn → refreshed_skills_system_prompt →
+replace_available_skills_section), КОТОРАЯ НЕ ПРОХОДИТ повторно через
+max_system_prompt_chars — кап действует только на стартовую сборку.
+Установившиеся сессии кешируют компактный промпт (52k chars), поэтому
+поломка видна только на свежих собеседниках. Затем честный предохранитель
+бюджета (turn/mod.rs:1093) отказывает в ходе.
+
+Фикс контурный (config-only, без пересборки): first_contact skill_bundles =
+["first_contact-local", "shared-utils"]; новый бандл shared-utils
+(shared/skills, include: llm-wiki, deep-research, obsidian, rss-digest,
+youtube-transcript) — иначе бы потерялся llm-wiki (крон еженедельной
+компиляции вики). Рестарт сервиса, джобы на месте (10/10).
+
+Латентный флот: bmad-бандл висят ещё на ≥4 агентах (демиург, legalplat и др.)
+при Full-режиме — их пол ≈ 148K токенов; проходит только потому, что бюджеты
+200K+. Тратится до 3/4 окна на скиллы. Отдельное решение: compact-режим
+(нужен живой read_skill на канале) или снятие/сужение bmad.
+Апстрим-баг (кандидат в PR): skills-сплайс свежей сессии должен уважать
+max_system_prompt_chars; иначе операторский кап обходится ровно тогда,
+когда промпт максимален. Проверка после фикса: реальный ответ новому
+клиенту в канале (Ram или клиент пишет Дмитрию повторно).
+
+### 27.10 (дописка, решение Ram): bmad — расширение, не груз в голову
+Рам уточнил замысел: bmad нужен first_contact как ВНУТРЕННЯЯ ЛОГИКА,
+подключаемая по ситуации (конструирование проектов, PRD, creative workflows,
+brainstorm), личность не меняется. Реализация: runtime_profiles.first_contact
+prompt_injection_mode = "compact" (в промпте — карточки триггеров, тело —
+через read_skill по запросу); bmad возвращён в skill_bundles. Рестарт, джобы
+10/10. Проверка — живой ответ новому клиенту (сессия aaleksmartt залечится
+сама: cached_mode Full → desired compact триггернёт refresh).
+Открытый риск: read_skill должен резолвить тела из shared/skills вне
+allowed_roots first_contact — смотреть по первому реальному обращению к bmad-скиллу.
+
+### 27.10: стандарт «агент Рама» (Ram, утверждён)
+Модель личности в три слоя: ядро (IDENTITY/SOUL) / методология (BMad+CIS
+или своя, выработанная) / адресный слой (defer + карточки скиллов). Дефолт
+для новых агентов: bmad-repo (каноническая копия из репо, НЕ shared/skills)
+в compact-режиме; предохранители пола с рождения. Дмитрию bmad не нужен —
+своя методология первого контакта (модули 0–6, персоны через read_skill);
+отключён окончательно, compact оставлен как страховка.
+Норматив: C:/Users/Homework/.zeroclaw/deploy/agent-standard.md (источник
+истины; DEFERRED: bmad-конструктор как мета-стратегия, метрика пола в
+ночном обходе, legalplat→compact первым, риск read_skill вне allowed_roots).
+Отец: tools/father-bridge/BOOTSTRAP.md получил указатель на стандарт.
