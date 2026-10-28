@@ -490,3 +490,12 @@ runtime_profiles.legalplat. Было: Full-инлайн 59 bmad-скиллов �
 при бюджете 200K. Рестарт, джобы 10/10. День наблюдения: вечером сверить
 system_chars (ожидается падение с ~52K) и вызовы read_skill, особенно
 обращения к bmad-телам (риск allowed_roots вне workspace).
+
+### 28.10: правило размещения знаний формализовано (Ram)
+Анти-раздутие закрыто документально: (1) deploy/agent-standard.md — таблица
+«вид знания → адрес» (ядро-строка / скилл-указатель / defer / файл+индекс),
+лимит ядра 30K знаков, пример с fabrika-platform (17К → refs + строка);
+(2) .agents/skills/zc-agent-create/SKILL.md — шаг 6а + «Никогда»: compact
+с рождения (prompt_injection_mode + read_skill), запрет инлайна >~2 КБ.
+Внимание: .agents в .gitignore репо — SOP живёт только на диске, бэкапить
+вручную при spring-уборке.
