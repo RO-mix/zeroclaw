@@ -480,3 +480,13 @@ allowed_roots first_contact — смотреть по первому реаль�
 (представление, квалификация, разбор боли «юрист по договорам»), делегации
 секретарю работают. Ядовитая сессия залечилась сама (mode-change refresh).
 Репо: коммит 374852d0c (EXPERIMENT + BOOTSTRAP Отца).
+
+### 28.10: legalplat → compact (Ram, после пробы Дмитрия)
+Дмитрий на compact с 27.10 вечера: 1 свежая сессия (aaleksmartt) отработана
+полностью, read_skill жив (вызов persona-procurement). Провал elena_gerchikova
+оказался от 21.10 — не связан. legalplat переведён: read_skill добавлен в
+risk_profiles.legalplat.allowed_tools, prompt_injection_mode="compact" в
+runtime_profiles.legalplat. Было: Full-инлайн 59 bmad-скиллов ≈ 148K пола
+при бюджете 200K. Рестарт, джобы 10/10. День наблюдения: вечером сверить
+system_chars (ожидается падение с ~52K) и вызовы read_skill, особенно
+обращения к bmad-телам (риск allowed_roots вне workspace).
