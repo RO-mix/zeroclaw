@@ -576,3 +576,10 @@ risk_profiles.first_contact.allowed_tools не было инструмента �
 риска), рестарт, джобы 10/10. В стандарт «агент Рама» добавлен предохранитель
 с рождения: агентам с файловой базой знаний — инструмент discovery.
 Оперативно тестеру сообщён путь refs/fabrika-platform.md.
+
+### 28.10 (вечер): канал с контуром NotaBene — конвенции зафиксированы
+Канал взаимодействия: herdr agent prompt (пейн NOTABENE, cachyos-srv) +
+scp-обмен через D:\PROG\zeroclaw\_notabene-researcher\. Прямой SSH между
+RAM-RAMII (192.168.0.101) и cachyos-srv пока не нужен; если понадобится —
+ключи договариваем отдельным сообщением (pubkey → authorized_keys Homework).
+TLS/pairing не требуется. Коллега: «ответ не требуется».
