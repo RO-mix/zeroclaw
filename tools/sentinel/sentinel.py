@@ -178,6 +178,8 @@ def check_r1_r5(st):
     agent_alias = ""
     first_error = ""
     samples = []  # сырые события для alarm JSON — evidence не сгорает с ротацией трейса
+    results = []   # tool_call_result failure — каноническая запись вызова
+    raw_errors = []  # 'tool error'/'tool failed' — дублируют result либо фиксируют dispatch-отказ
     for e in events:
         msg = str(e.get("message", "")).lower()
         ev = e.get("event", {}) or {}
@@ -190,11 +192,49 @@ def check_r1_r5(st):
         # пустой или заполненный текстом warnings) НЕ считаем ошибкой.
         if ev.get("category") != "tool" or ev.get("outcome") != "failure":
             continue
+        err_text = str(attrs.get("error_reason") or attrs.get("error") or "")
+        out_text = str(attrs.get("output") or "")
+        # (б) калибровка 29.10: опрос фоновой задачи (check_result), вернувший
+        # валидный JSON со status=running/finished и error=null, записывается
+        # событием 'tool failed' с пустым error — опрос работающей задачи не
+        # есть провал, в счётчик не включаем.
+        if not err_text.strip() and out_text.strip():
+            try:
+                parsed = json.loads(out_text)
+                if isinstance(parsed, dict) and parsed.get("status") in ("running", "finished") \
+                        and parsed.get("error") in (None, ""):
+                    continue
+            except (ValueError, TypeError):
+                pass
+        if "tool_call_result" in msg:
+            results.append((e, attrs, err_text))
+        else:
+            raw_errors.append((e, attrs, err_text))
+    # (а) калибровка 29.10 (дедуп предложен 28.10): пара 'tool error' +
+    # 'tool_call_result' с одним error_reason считалась двойно. Result —
+    # каноническая запись; raw error включаем только если dispatch-отказ
+    # не дал пары result (реальный отказ валидации вызова).
+    counted = list(results)
+    for e, attrs, err_text in raw_errors:
+        tool = attrs.get("tool")
+        minute = str(e.get("@timestamp", ""))[:16]
+        twin = False
+        for e2, attrs2, err2 in results:
+            if attrs2.get("tool") != tool:
+                continue
+            if str(e2.get("@timestamp", ""))[:16] != minute:
+                continue
+            hay = err2 + " " + str(attrs2.get("output", ""))
+            if not err_text or err_text in hay or (err2 and err2 in err_text):
+                twin = True
+                break
+        if not twin:
+            counted.append((e, attrs, err_text))
+    for e, attrs, err_text in counted:
         ev_alias = (e.get("zeroclaw", {}) or {}).get("agent_alias") or ""
         if not agent_alias and ev_alias:
             agent_alias = ev_alias
         alias = ev_alias or attrs.get("tool", "?")
-        err_text = str(attrs.get("error_reason") or attrs.get("error") or "")
         per_agent[alias] = per_agent.get(alias, 0) + 1
         if not first_error and err_text:
             first_error = err_text[:200]
