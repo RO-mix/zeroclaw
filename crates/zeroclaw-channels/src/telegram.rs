@@ -6397,9 +6397,55 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                 &bind_command,
                 &self.alias,
             );
-            let _ = self
-                .send_unauthorized_notice(&owner_notice, &owner_chat)
-                .await;
+            let delivery = Self::deliver_owner_notice(
+                self.http_client(),
+                self.api_url("sendMessage"),
+                self.alias.clone(),
+                owner_notice,
+                owner_chat,
+            );
+            #[cfg(test)]
+            {
+                // Tests drive the handler directly and assert against the
+                // mock server; completing inline keeps that deterministic.
+                delivery.await;
+            }
+            #[cfg(not(test))]
+            let _delivery_task = ::zeroclaw_spawn::spawn!(delivery);
+        }
+    }
+
+    /// Deliver the owner heads-up off the serial inbound loop.
+    ///
+    /// Telegram answers a flood-limit `sendMessage` with a `retry_after` of
+    /// up to [`TELEGRAM_MAX_INLINE_RETRY_AFTER`] per retry, and honoring that
+    /// inline would freeze every later update — including authorized messages
+    /// from unrelated chats. The future owns its state (client, URL, copies)
+    /// so the caller can hand it to a bounded background task; the flood-limit
+    /// waits then happen off the inbound loop. Delivery failure is logged as
+    /// a failure event — never silently dropped — and never re-fires the
+    /// public stub, which already reached the sender.
+    async fn deliver_owner_notice(
+        http: reqwest::Client,
+        send_url: String,
+        alias: String,
+        notice: String,
+        owner_chat: String,
+    ) {
+        if let Err(err) =
+            Self::post_html_text_chunks(&http, &send_url, &notice, &owner_chat, None, 0).await
+        {
+            ::zeroclaw_log::record!(
+                WARN,
+                ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                    .with_outcome(::zeroclaw_log::EventOutcome::Failure)
+                    .with_attrs(::serde_json::json!({
+                        "alias": alias,
+                        "owner_chat": owner_chat,
+                        "error": err.to_string(),
+                    })),
+                "Telegram owner notice delivery failed; owner was not notified"
+            );
         }
     }
 
@@ -7730,6 +7776,32 @@ Allowlist Telegram username (without '@') or numeric user ID.",
         thread_id: Option<&str>,
         skip_chunks: usize,
     ) -> Result<usize, SendChunksError> {
+        Self::post_html_text_chunks(
+            &self.http_client(),
+            &self.api_url("sendMessage"),
+            message,
+            chat_id,
+            thread_id,
+            skip_chunks,
+        )
+        .await
+    }
+
+    /// Chunked `sendMessage` posting against an explicit client and URL.
+    ///
+    /// Extracted from [`Self::send_html_text_chunks`] so a caller that cannot
+    /// borrow the channel across an `await` — the background owner-notice
+    /// delivery — can own its state and still reuse the exact chunking,
+    /// formatting, and flood-limit honoring of every other text send.
+    #[allow(clippy::too_many_arguments)]
+    async fn post_html_text_chunks(
+        http: &reqwest::Client,
+        send_url: &str,
+        message: &str,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        skip_chunks: usize,
+    ) -> Result<usize, SendChunksError> {
         let chunks = split_message_for_telegram_keeping_tables(message);
 
         for (index, chunk) in chunks.iter().enumerate() {
@@ -7755,8 +7827,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                 markdown_body["message_thread_id"] = serde_json::Value::String(tid.to_string());
             }
 
-            let (markdown_status, markdown_err) = match self
-                .send_message_honoring_rate_limit(&markdown_body)
+            let (markdown_status, markdown_err) = match Self::send_message_honoring_rate_limit_static(http, send_url, &markdown_body)
                 .await
                 .map_err(|e| SendChunksError::at(index, false, e.into()))?
             {
@@ -7794,8 +7865,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             if let Some(tid) = thread_id {
                 plain_body["message_thread_id"] = serde_json::Value::String(tid.to_string());
             }
-            match self
-                .send_message_honoring_rate_limit(&plain_body)
+            match Self::send_message_honoring_rate_limit_static(http, send_url, &plain_body)
                 .await
                 .map_err(|e| SendChunksError::at(index, false, e.into()))?
             {
@@ -7961,8 +8031,18 @@ Allowlist Telegram username (without '@') or numeric user ID.",
         &self,
         body: &serde_json::Value,
     ) -> Result<SendMessageAttempt, reqwest::Error> {
-        self.post_bot_method_honoring_rate_limit("sendMessage", body)
+        Self::send_message_honoring_rate_limit_static(&self.http_client(), &self.api_url("sendMessage"), body)
             .await
+    }
+
+    /// Static twin of [`Self::send_message_honoring_rate_limit`] for callers
+    /// that own their client and URL (background owner-notice delivery).
+    async fn send_message_honoring_rate_limit_static(
+        http: &reqwest::Client,
+        send_url: &str,
+        body: &serde_json::Value,
+    ) -> Result<SendMessageAttempt, reqwest::Error> {
+        Self::post_bot_method_honoring_rate_limit_static(http, send_url, body).await
     }
 
     async fn post_bot_method_honoring_rate_limit(
@@ -7970,14 +8050,23 @@ Allowlist Telegram username (without '@') or numeric user ID.",
         method: &str,
         body: &serde_json::Value,
     ) -> Result<SendMessageAttempt, reqwest::Error> {
+        Self::post_bot_method_honoring_rate_limit_static(
+            &self.http_client(),
+            &self.api_url(method),
+            body,
+        )
+        .await
+    }
+
+    /// Retry-on-429 posting loop against an explicit client and URL.
+    async fn post_bot_method_honoring_rate_limit_static(
+        http: &reqwest::Client,
+        url: &str,
+        body: &serde_json::Value,
+    ) -> Result<SendMessageAttempt, reqwest::Error> {
         let mut retries = 0;
         loop {
-            let resp = self
-                .http_client()
-                .post(self.api_url(method))
-                .json(body)
-                .send()
-                .await?;
+            let resp = http.post(url).json(body).send().await?;
             let status = resp.status();
             if status.is_success() {
                 return Ok(SendMessageAttempt::Sent);
@@ -7992,7 +8081,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                     ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
                         .with_outcome(::zeroclaw_log::EventOutcome::Failure)
                         .with_attrs(::serde_json::json!({
-                            "method": method,
+                            "method": url,
                             "retry_after_secs": wait.as_secs(),
                             "retries": retries,
                         })),
@@ -8006,7 +8095,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                 ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
                     .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
                     .with_attrs(::serde_json::json!({
-                        "method": method,
+                        "method": url,
                         "retry_after_secs": wait.as_secs(),
                         "attempt": retries,
                     })),
@@ -8141,7 +8230,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
         ::zeroclaw_log::record!(
             INFO,
             ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note).with_attrs(
-                ::serde_json::json!({"method": method, "chat_id": chat_id, "url": url})
+                ::serde_json::json!({"method": url, "chat_id": chat_id, "url": url})
             ),
             "sent to"
         );
