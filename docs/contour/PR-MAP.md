@@ -49,6 +49,8 @@
 | PR | Суть | База / зависимости | Ревью | Следующий шаг |
 |---|---|---|---|---|
 | **#12426** | Matrix edited_messages (FR-9): дроп m.replace по умолчанию, opt-in доставка m.new_content с ChannelMessage.edited | `origin/master`, самодостаточен | **tidux CHANGES_REQUESTED 16.11 — БЛОКЕР ЗАКРЫТ 22.11** (`818693578c`, виза Ram, волна 3): edit-resolution против оригинала (fetch+валидация MSC2676: sender/type/redacted/edit-of-edit), оверлей new_content↔оригинальные relations (thread/in_reply_to из оригинала, m.mentions из new_content), timestamp=origin_server_ts, freshness 600с (как у telegram-политики) → дроп до approval-парсера; Malformed-класс (дроп в обоих режимах); доки сужены (edited=метаданные до оркестраторной edit-политики из #12371); body-совместимость исправлена (поведенческое изменение в обоих режимах); честная коррекция коммента 16.11 про media/caption. Разбор ВСЕХ находок + план конвергенции с #12371/#12439 — в ответе tidux. **МИКРОВОЛНА 23.11** (`f4ab0758b5`, виза Ram «fix them»): мастер влил #12495 (auto-accept инвайтов) — семантический конфликт в matrix.rs разрешён объединением (invite-тесты с invite_ctx + edit-тесты с test_ctx, все разрезанные конфликтом тела закрыты явно), em-dash в matrix.md заменены (Docs Style), hygiene-хвост `#12371` из сташа закоммичен; channels lib 2018/0; пуш + 2 комментария в PR (атрибуция инвайт-кода — #12495, исправлена) | ждём re-review tidux |
+| **#12733** | Matrix наблюдаемость изоляции (F1–F4 по коммюнике NOTABENE 26.11: инцидент sync-stall закрыт, дефекта ядра нет): гейт-дропы на дефолтном уровне (sender→WARN, room/unmentioned→INFO, ❓ undecryptable→INFO), startup-сводка effective gates одной INFO-строкой, WARN на allowed_rooms-записи без joined-матча (`unmatched_allowed_rooms`, общее правило `room_entry_matches`), док-заметка про room id без server-части | `origin/master` (2f3bcab442), самодостаточен; семантически пересекается с #12426/#12442 (matrix.rs), конфликтов нет — точки рядом, не в одних строках | новый, CI пошёл 26.11 | ждём ревью; при мердже соседей — ребейз |
+
 | **#12442** | Matrix owner-нотис (FR-10): owner_user_id, DM владельцу при allowlist-дропе, троттлинг 5 мин, m.direct, без эхо-гарда | `origin/master`, самодостаточен; Related #12346 | **ВНЕДРЁН В PROD NB 15.11** (fd5645f5, nb-base 609bcc0e3a); NB подтвердили приёмку, эпик 77 закрыт у обоих контуров; тесты 263/263 matrix:: | **tidux CHANGES_REQUESTED 16.11**: 🔴 E0063 + 🔴 троттл — **ОБА ЗАКРЫТЫ 22.11** (`373baca40f`, виза Ram, волна 2): 15 литералов дополнены `owner_user_id`, check all-targets чистый; троттл стал двухуровневым (per-пара + агрегат per-alias в той же мапе, несблокируемый ключ); верификация: matrix 264/0 (channel-matrix), config 4/0, fmt+hygiene; ребейз на свежий мастер в том же хэде; ответ tidux в PR. **МИКРОВОЛНА 23.11** (`ab3e7042bc`, виза Ram «fix them»): конфликт с #12495 (invite auto-accept) в matrix.rs разрешён объединением (invite-гейт + owner-notice flow), 3 em-dash в matrix.md заменены (Docs Style); check channels all-targets чист (2 dead_code-warning'а в platform-файлах config — предсуществующие, не наши); пуш + комментарий в PR | ждём re-review tidux |
 
 ## Issue (без PR)
@@ -68,6 +70,45 @@
 `8ce8780ea7` (cron 333/0, root bin compiles). Все пуши `--force-with-lease` с
 комментариями; верификации и fmt/hygiene чистые. CI-трек у демиурга снят
 (джоб a13ad43f удалён), наблюдение — крон сессии.
+
+## Мердж origin/master → feat/memory-strata (25.11)
+
+Мёрдж-коммит `0491f9f516` в главном ворктрии D:/PROG/zeroclaw.
+Резолюция конфликтов: `policy.rs` (grammar-типы мастера + наши hint-константы,
+дубль удалён), `turn/mod.rs` (union: settle receipt-plans 9-3 + элицитация
+мастера), `orchestrator/mod.rs` (наш стек кап-резерва #12070). Интеграционные
+починки: `enabled: true` в флуд-тесте (новый гейт #12502), пин теста перенесён
+на `### Available Tools`. Верификация: cargo check 4 крейта all-targets чист,
+channels lib 2168/0, zeroclaw-memory 625/0, runtime memory 122/0.
+
+**ДЕПЛОЙ В PROD 25.11 (виза Ram «поехали»):** первая релизная сборка зависла
+(cargo без rustc/CPU/диска ~8ч — убита, рестарт чистый, 17м 55с, Finished).
+Бэкапы `*.bak-20261125-090409` (config.toml, zeroclaw.exe, data/memory/brain.db;
+memory.db сам пуст с 13.06). Stop-Service → копия exe (42 151 936 байт,
+09:04:50) → Start-Service. Проверки: gateway 127.0.0.1:42621 → 200; cron list
+= 19 джобов; memory stats healthy, Total 2815, Proposals 80 (pending 80) —
+ожидаемое состояние; watchdog-логи чисты (один benign warning про skill .git).
+
+## Сборка fork-main как единой точки (26.11, виза Ram «1»)
+
+`local/fork-main` пересобран как единая интеграционная ветка контура
+(запушена в форк как `local/fork-main`, head `458f3d9b78`). Состав:
+свежий `origin/master` (2f3bcab442) → `feat/memory-strata` (память 9-x,
+видео 9-13, voice-стек, merge мастера 3052b9b141) → 13 PR-веток:
+matrix-кластер (edited #12426, owner-notice #12442, gate-visibility #12733),
+telegram-кластер (voice 9-12, reply-documents #12404, owner-notice #12346,
+edited #12371, transcription-retry #11601), cron-runs #11935, #12070
+(skills-splice), #12198 (transcription-default-provider), docs-строки #12549/#12550.
+Принципиальные union-решения: (1) prepopulate reply-context — контракт
+#12404 (ReplyPrepOutcome) + мульти-type покрытие и FR4-гейт нашей линии;
+(2) видео в альбомах остаётся материализуемым (9-13), unsupported-подсистема
+#12404 портирована с узким context-only (video-parse-reject);
+(3) `voice_file_paths` переименован в `reply_file_paths` (имя апстрим-линии);
+(4) устаревший send_via channel-prompt тест удалён (механизм убран апстримом).
+Верификация: channels lib 2236/0 (5 фейлов link_enricher — сеть, окружение),
+fmt чист. ВАЖНО: локальный патч `patches/telegram-reply-mention.patch` после
+этой сборки, вероятно, НЕ применяется (его функциональность вошла в ветки) —
+ритуал apply-patches.sh требует пересмотра перед следующим деплоем с fork-main.
 
 ## Политика контура (виза Ram 16.11)
 
