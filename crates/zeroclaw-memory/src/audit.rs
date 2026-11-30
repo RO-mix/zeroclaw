@@ -120,16 +120,24 @@ impl<M: Memory> AuditedMemory<M> {
         // Mirror the audit row onto the log stream as a `memory_audit`
         // event. The observer bridge projects this action onto
         // `ObserverEvent::MemoryAudit` for metrics backends; bounded
-        // attributes only (no keys, no content). Outcome/duration describe
-        // the audit-row insert itself (the trail's own health): the wrapped
-        // memory operation has not run yet at this point, and a failing
-        // audit.db must surface as success=false instead of being silently
-        // swallowed.
-        let outcome = if recorded {
-            ::zeroclaw_log::EventOutcome::Success
-        } else {
+        // attributes only (no keys, no content). Semantics: `outcome` /
+        // `success` describe the audited memory operation, NOT the health
+        // of the audit-row insert — except when the insert itself fails,
+        // which must surface as failure instead of being silently
+        // swallowed. The wrapped operation has not run yet at this point;
+        // backend health is judged from the backend itself: the explicit
+        // no-op backend (name "none") never touches persistent storage,
+        // so its events are marked no_op (success=false, outcome=unknown)
+        // and never read as working memory in aggregations (story 9-18).
+        let backend = self.inner.name();
+        let outcome = if !recorded {
             ::zeroclaw_log::EventOutcome::Failure
+        } else if backend == "none" {
+            ::zeroclaw_log::EventOutcome::Unknown
+        } else {
+            ::zeroclaw_log::EventOutcome::Success
         };
+        let no_op = backend == "none";
         ::zeroclaw_log::record!(
             INFO,
             ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::MemoryAudit)
@@ -138,8 +146,9 @@ impl<M: Memory> AuditedMemory<M> {
                 .with_duration(elapsed_ms)
                 .with_attrs(::serde_json::json!({
                     "memory_action": op_str,
-                    "backend": self.inner.name(),
-                    "success": recorded
+                    "backend": backend,
+                    "success": recorded && !no_op,
+                    "no_op": no_op
                 })),
             "memory.audit"
         );
@@ -934,9 +943,116 @@ mod tests {
             events.iter().any(|e| matches!(
                 e,
                 ObserverEvent::MemoryAudit { action, backend, success, .. }
-                    if action == "store" && backend == "none" && *success
+                    if action == "store" && backend == "none" && !*success
             )),
-            "expected a MemoryAudit store event via the observer bridge"
+            "expected a MemoryAudit store event via the observer bridge, \
+             marked unsuccessful for the no-op backend (story 9-18)"
+        );
+    }
+
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn memory_audit_event_shape_noop_vs_persisted_backend() {
+        // Общий lock наблюдаемости (9-17): «ноль/точно-одно событие»-ассерты
+        // не гоняются с соседними memory.* тестами за broadcast-буфер.
+        let (_obs_guard, _writer_guard, _hook_guard, mut rx) = crate::log_capture::install();
+
+        // no-op backend: success=false, no_op=true, outcome не success.
+        let tmp = TempDir::new().unwrap();
+        let audited = AuditedMemory::new(NoneMemory::new("none"), tmp.path()).unwrap();
+        audited
+            .store("k", "v", MemoryCategory::Core, None)
+            .await
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut noop_event = None;
+        loop {
+            match rx.try_recv() {
+                Ok(value) => {
+                    if value["message"] == "memory.audit"
+                        && value["attributes"]["backend"] == "none"
+                    {
+                        noop_event = Some(value);
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                    if std::time::Instant::now() < deadline {
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                        continue;
+                    }
+                    break;
+                }
+                Err(tokio::sync::broadcast::error::TryRecvError::Closed) => break,
+                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+            }
+        }
+        let noop_event = noop_event.expect("memory.audit event for none backend");
+        assert_eq!(
+            noop_event["attributes"]["success"].as_bool(),
+            Some(false),
+            "no-op backend must not emit success=true: {noop_event}"
+        );
+        assert_eq!(
+            noop_event["attributes"]["no_op"].as_bool(),
+            Some(true),
+            "no_op marker expected for none backend: {noop_event}"
+        );
+        assert_ne!(
+            noop_event["event"]["outcome"].as_str(),
+            Some("success"),
+            "no-op backend outcome must not be success: {noop_event}"
+        );
+
+        // persisted backend (sqlite): success=true, no_op=false, outcome=success.
+        let tmp2 = TempDir::new().unwrap();
+        let audited2 = AuditedMemory::new(
+            crate::sqlite::SqliteMemory::new("test", tmp2.path()).unwrap(),
+            tmp2.path(),
+        )
+        .unwrap();
+        audited2
+            .store("k2", "v2", MemoryCategory::Core, None)
+            .await
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut ok_event = None;
+        loop {
+            match rx.try_recv() {
+                Ok(value) => {
+                    if value["message"] == "memory.audit"
+                        && value["attributes"]["backend"] == "sqlite"
+                    {
+                        ok_event = Some(value);
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                    if std::time::Instant::now() < deadline {
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                        continue;
+                    }
+                    break;
+                }
+                Err(tokio::sync::broadcast::error::TryRecvError::Closed) => break,
+                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+            }
+        }
+        let ok_event = ok_event.expect("memory.audit event for sqlite backend");
+        assert_eq!(
+            ok_event["attributes"]["success"].as_bool(),
+            Some(true),
+            "persisted backend must keep success=true: {ok_event}"
+        );
+        assert_eq!(
+            ok_event["attributes"]["no_op"].as_bool(),
+            Some(false),
+            "no_op marker must be false for persisted backend: {ok_event}"
+        );
+        assert_eq!(
+            ok_event["event"]["outcome"].as_str(),
+            Some("success"),
+            "persisted backend outcome must stay success: {ok_event}"
         );
     }
 }
