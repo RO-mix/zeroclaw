@@ -60,8 +60,14 @@ pub fn parse_signature(text: &str) -> Option<Signature> {
         None => (text, None),
     };
     let mut tokens = head.split_whitespace();
-    let verb = tokens.next()?.to_lowercase();
-    let accept = match verb.trim_end_matches(',') {
+    // Глагол сравнивается без учёта регистра и завершающей пунктуации:
+    // «Утверждаю.» в канале — подпись, а не разговорный turn
+    // (живой кейс 01.12: точка в конце съедала подпись целиком).
+    let verb = tokens
+        .next()?
+        .trim_matches(|c: char| c == ',' || c == '.' || c == ';' || c == '!' || c == '?')
+        .to_lowercase();
+    let accept = match verb.as_str() {
         "утверждаю" => true,
         "отклоняю" => false,
         _ => return None,
@@ -258,6 +264,8 @@ pub fn render_packet(packet: &Packet) -> String {
             ],
         ));
     }
+    out.push('\n');
+    out.push_str(&get_required_cli_string("cli-ratification-packet-legend"));
     if packet.throttled > 0 {
         out.push('\n');
         out.push_str(&get_required_cli_string_with_args(
@@ -559,11 +567,22 @@ fn generate_silent_corrections(conn: &rusqlite::Connection) -> Result<u32> {
             continue;
         }
         let turn = event.turn_id.clone().unwrap_or_default();
+        // Агент — из пути воркспейса (agents/<alias>/...), чтобы оператор
+        // видел, ЧЬЮ работу правит (живой фидбек 01.12: голый путь +
+        // «silent channel» ни о чём не говорили).
+        let agent = event
+            .path
+            .split("agents/")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .unwrap_or("unknown");
         let proposal = RatificationProposal::new(
             RatificationProposal::KIND_CORRECTION,
             format!(
-                "Operator edited {} after agent turn {turn} (silent channel)",
-                event.path
+                "You hand-edited {agent}'s file {path} after its turn {turn} — \
+                 ratifying records your version as correct and the agent's \
+                 version as a mistake it must not repeat.",
+                path = event.path,
             ),
             RatificationProposal::PRIORITY_HIGHEST,
             proposals::source_hash(&["file-event-correction", &event.path, &turn]),
@@ -881,6 +900,24 @@ mod tests {
         let reject_all = parse_signature("отклоняю: весь пакет мимо").unwrap();
         assert!(!reject_all.accept);
         assert_eq!(reject_all.items, None);
+    }
+
+    #[test]
+    fn parse_signature_tolerates_case_and_trailing_punctuation() {
+        // Живой кейс 01.12: «Утверждаю.» с точкой уходило в обычный turn
+        // вместо подписи на активный пакет.
+        let capitalized = parse_signature("Утверждаю.").unwrap();
+        assert!(capitalized.accept);
+        assert_eq!(capitalized.items, None);
+
+        let listed = parse_signature("Утверждаю 1, 3.").unwrap();
+        assert!(listed.accept);
+        assert_eq!(listed.items, Some(vec![1, 3]));
+
+        let rejected = parse_signature("Отклоняю 2: устарело.").unwrap();
+        assert!(!rejected.accept);
+        assert_eq!(rejected.items, Some(vec![2]));
+        assert_eq!(rejected.reason.as_deref(), Some("устарело."));
     }
 
     #[test]
@@ -1334,6 +1371,12 @@ mod tests {
         assert!(text.contains("pkt-render"));
         assert!(text.contains("1. [trend] deploys drift to Mondays"));
         assert!(text.contains("2. [correction] Operator correction: неправильно"));
+        assert!(
+            text.contains("What you are deciding"),
+            "kind legend present"
+        );
+        assert!(text.contains("correction — you overrode an agent's output"));
+        assert!(text.contains("contradiction — two stored facts conflict"));
         assert!(text.contains("утверждаю"), "sign instruction present");
         assert!(
             text.contains("Held back by weekly budget"),

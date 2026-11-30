@@ -701,6 +701,13 @@ cli-memory-denials = {"  "}Denials: {$total} ({$agents})
 cli-memory-dream = {"  "}Dream [{$agent}]: runs {$runs} last {$last_run} (proposed {$proposed}, accepted {$accepted}, revalidations {$revalidations}, drift {$drift})
 cli-memory-graph = {"  "}Graph: {$graph}; {$feeder}
 cli-ratification-packet-intro = Ratification packet {$packet}: {$count} item(s), mirror {$mirror}
+cli-ratification-packet-legend =
+    {"  "}What you are deciding:
+    {"    "}• correction — you overrode an agent's output by hand; ratifying records your version as the lesson the agent must learn.
+    {"    "}• revision — a proposed change to an agent's long-term judgment or canon.
+    {"    "}• contradiction — two stored facts conflict; ratifying decides which one stands.
+    {"    "}• expensive_episode — a very long raw episode flagged for your review.
+    {"    "}• trend — a pattern the agent noticed in its own history.
 cli-ratification-packet-item = {"  "}{$position}. [{$kind}] {$payload}
 cli-ratification-packet-throttled = {"  "}Held back by weekly budget: {$count} proposal(s)
 cli-ratification-packet-outro = Reply «утверждаю [N]» to accept, «отклоняю [N]: причина» to reject.
