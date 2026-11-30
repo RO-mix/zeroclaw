@@ -105,9 +105,16 @@ pub fn parse_signature(text: &str) -> Option<Signature> {
 /// Точка перехвата ответа оператора (orchestrator, перед process_channel_message_body).
 /// Возвращает Some(ответ оператору), когда сообщение consumed как подпись;
 /// None — обычный turn продолжается. Флаг выкл → всегда None.
+///
+/// `platform_sender_id` — вторая идентичность отправителя (у Telegram sender
+/// — display username, а numeric user id живёт здесь; паттерн двойной
+/// идентичности — как в sender_prefers_voice). Principal может быть назван
+/// любой из двух, иначе подпись оператора с username не ловится никогда
+/// (живой кейс 01.12: principal «5807828470», sender «ramrambaba»).
 pub fn intercept_operator_signature(
     config: &Config,
     sender: &str,
+    platform_sender_id: Option<&str>,
     content: &str,
 ) -> Option<String> {
     let ratification = &config.memory.ratification;
@@ -115,7 +122,10 @@ pub fn intercept_operator_signature(
         return None;
     }
     let signature = parse_signature(content)?;
-    if sender != ratification.principal || ratification.principal.is_empty() {
+    let is_principal = !ratification.principal.is_empty()
+        && (sender == ratification.principal
+            || platform_sender_id == Some(ratification.principal.as_str()));
+    if !is_principal {
         // Не principal: подпись не принимается, receipt не пишется — но и
         // чужой «утверждаю» не должен глотать чужой turn.
         return None;
@@ -532,6 +542,36 @@ fn generate_expensive_episodes(conn: &rusqlite::Connection) -> Result<u32> {
     Ok(proposed)
 }
 
+/// Сколько коррекций должно накопиться для НЕМЕДЛЕННОЙ событийной доставки;
+/// меньше — ждут календарной фазы (суточный пакет-сводка). Константа, не
+/// конфиг: эвристика поведения, не настройка оператора (живой фидбек 01.12:
+# микро-пакеты по 1–2 правке — шум, Рам: «зачем мне контролировать нюансы»).
+const EVENT_DELIVERY_MIN_CORRECTIONS: usize = 3;
+
+/// «Характерные» файлы личности агента: правка оператора в них — урок,
+/// подлежащий ратификации. Рабочие артефакты (КП, скрипты, черновики,
+/// deals/) — продукт совместной работы, НЕ урок: детектор их игнорирует
+/// (живые классы шума 01.12: правка рабочего файла; правки по поручению
+/// оператора инструментами контура).
+fn is_character_path(path: &str) -> bool {
+    const FILE_NAMES: [&str; 7] = [
+        "MEMORY.md",
+        "SOUL.md",
+        "IDENTITY.md",
+        "AGENTS.md",
+        "USER.md",
+        "TOOLS.md",
+        "HEARTBEAT.md",
+    ];
+    let normalized = path.replace('\\', "/");
+    if normalized.split('/').any(|segment| segment == "regulations") {
+        return true;
+    }
+    FILE_NAMES
+        .iter()
+        .any(|name| normalized.rsplit('/').next() == Some(*name))
+}
+
 /// Молчаливый канал коррекций: файл изменён ПОЗЖЕ последнего журнального
 /// факта агентской записи по этому пути — правил оператор. Сверка строго с
 /// максимальной меткой по пути: иначе повторная агентская запись (t2 > t1)
@@ -547,6 +587,11 @@ fn generate_silent_corrections(conn: &rusqlite::Connection) -> Result<u32> {
     let skew = chrono::Duration::from_std(OPERATOR_EDIT_SKEW).unwrap_or_default();
     let mut proposed = 0u32;
     for event in latest.values() {
+        // Патевой фильтр: только характерные файлы личности — рабочие
+        // артефакты не «уроки» (см. is_character_path).
+        if !is_character_path(&event.path) {
+            continue;
+        }
         let path = Path::new(&event.path);
         if !path.is_absolute() || !path.exists() {
             continue;
@@ -689,17 +734,23 @@ pub(crate) fn worker_tick_sync(
         // self-review-пакет; ноль LLM. Гейт: knowledge.auto_capture (worker
         // и так живёт под memory.ratification.enabled).
         drain_graph_feeder(config, conn);
-        // Пакет из предложений старше порога.
-        let aged = proposals::aged_pending(conn, ratification.packet_trigger_days)?;
-        if let Some(delivery) = assemble_delivery(config, conn, &aged, ratification.min_packet)? {
+        // Пакет из предложений старше порога + накопившихся коррекций
+        // (агрегация: одиночные/парные коррекции не мигрируют микро-пакетами
+        // по событийному триггеру — они собираются здесь, суточной сводкой).
+        let mut calendar_candidates = proposals::aged_pending(conn, ratification.packet_trigger_days)?;
+        calendar_candidates.extend(proposals::unpacked_corrections(conn)?);
+        calendar_candidates.sort_unstable();
+        calendar_candidates.dedup();
+        if let Some(delivery) = assemble_delivery(config, conn, &calendar_candidates, ratification.min_packet)? {
             pending.push(delivery);
         }
     }
 
-    // Событийная фаза: коррекции без пакета → немедленная сборка.
+    // Событийная фаза: коррекции без пакета → немедленная сборка, только
+    // когда накопился осмысленный объём; иначе ждут календарной сводки.
     let corrections = proposals::unpacked_corrections(conn)?;
-    if !corrections.is_empty()
-        && let Some(delivery) = assemble_delivery(config, conn, &corrections, 1)?
+    if corrections.len() >= EVENT_DELIVERY_MIN_CORRECTIONS
+        && let Some(delivery) = assemble_delivery(config, conn, &corrections, EVENT_DELIVERY_MIN_CORRECTIONS as u32)?
     {
         pending.push(delivery);
     }
@@ -835,10 +886,15 @@ pub async fn event_tick_after_consolidation(config: &Config) {
     let Ok(corrections) = proposals::unpacked_corrections(&conn) else {
         return;
     };
-    if corrections.is_empty() {
+    if corrections.len() < EVENT_DELIVERY_MIN_CORRECTIONS {
         return;
     }
-    let Ok(Some(delivery)) = assemble_delivery(config, &conn, &corrections, 1) else {
+    let Ok(Some(delivery)) = assemble_delivery(
+        config,
+        &conn,
+        &corrections,
+        EVENT_DELIVERY_MIN_CORRECTIONS as u32,
+    ) else {
         return;
     };
     drop(conn);
@@ -933,7 +989,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let config = config_with(&tmp, MemoryRatificationConfig::default());
         assert_eq!(
-            intercept_operator_signature(&config, "operator-1", "утверждаю"),
+            intercept_operator_signature(&config, "operator-1", None, "утверждаю"),
             None
         );
     }
@@ -943,7 +999,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let config = config_with(&tmp, ratification_on());
         assert_eq!(
-            intercept_operator_signature(&config, "someone-else", "утверждаю"),
+            intercept_operator_signature(&config, "someone-else", None, "утверждаю"),
             None
         );
     }
@@ -952,12 +1008,39 @@ mod tests {
     fn intercept_without_active_packet_refuses() {
         let tmp = tempfile::tempdir().unwrap();
         let config = config_with(&tmp, ratification_on());
-        let reply = intercept_operator_signature(&config, "operator-1", "утверждаю");
+        let reply = intercept_operator_signature(&config, "operator-1", None, "утверждаю");
         let reply = reply.unwrap_or_default();
         assert!(
             !reply.is_empty(),
             "principal signature must get a refusal reply"
         );
+    }
+
+    #[test]
+    fn intercept_principal_matches_platform_sender_id() {
+        // Живой кейс 01.12 (telegram.demiurge): sender — display username
+        // «ramrambaba», numeric id «5807828470» живёт в platform_sender_id,
+        // principal назван id — сравнение только по sender ловило подпись
+        // никогда, и она уходила в обычный turn.
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config_with(
+            &tmp,
+            MemoryRatificationConfig {
+                enabled: true,
+                principal: "5807828470".into(),
+                ..MemoryRatificationConfig::default()
+            },
+        );
+        let reply =
+            intercept_operator_signature(&config, "ramrambaba", Some("5807828470"), "утверждаю");
+        let reply = reply.unwrap_or_default();
+        assert!(
+            !reply.is_empty(),
+            "principal named by numeric id must be matched via platform_sender_id"
+        );
+        // username, не совпадающий с principal, всё ещё чужой:
+        let none = intercept_operator_signature(&config, "ramrambaba", Some("999"), "утверждаю");
+        assert!(none.is_none(), "non-principal must not intercept the turn");
     }
 
     #[test]
@@ -988,7 +1071,7 @@ mod tests {
         drop(conn);
 
         // «утверждаю» от principal → всё принято, receipt есть.
-        let reply = intercept_operator_signature(&config, "operator-1", "утверждаю").unwrap();
+        let reply = intercept_operator_signature(&config, "operator-1", None, "утверждаю").unwrap();
         assert!(reply.contains("pkt-1"), "reply names the packet: {reply}");
         let conn = db_conn(&tmp);
         let stats = proposals::counts(&conn).unwrap();
@@ -1017,7 +1100,7 @@ mod tests {
         drop(conn);
 
         let reply =
-            intercept_operator_signature(&config, "operator-1", "отклоняю 2: не подтверждаю")
+            intercept_operator_signature(&config, "operator-1", None, "отклоняю 2: не подтверждаю")
                 .unwrap();
         assert!(!reply.is_empty());
         let conn = db_conn(&tmp);

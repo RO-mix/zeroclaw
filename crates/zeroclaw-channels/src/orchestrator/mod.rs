@@ -8650,6 +8650,7 @@ async fn process_channel_message_with_delivery_id(
     if let Some(reply) = zeroclaw_runtime::agent::ratification::intercept_operator_signature(
         &ctx.prompt_config,
         &sender,
+        msg.platform_sender_id.as_deref(),
         &msg.content,
     ) {
         if let Some(channel) = find_channel_for_message(&ctx.channels_by_name, &msg) {
