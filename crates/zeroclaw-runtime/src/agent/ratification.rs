@@ -545,7 +545,7 @@ fn generate_expensive_episodes(conn: &rusqlite::Connection) -> Result<u32> {
 /// Сколько коррекций должно накопиться для НЕМЕДЛЕННОЙ событийной доставки;
 /// меньше — ждут календарной фазы (суточный пакет-сводка). Константа, не
 /// конфиг: эвристика поведения, не настройка оператора (живой фидбек 01.12:
-# микро-пакеты по 1–2 правке — шум, Рам: «зачем мне контролировать нюансы»).
+/// микро-пакеты по 1-2 правке — шум, Рам: «зачем контролировать нюансы»).
 const EVENT_DELIVERY_MIN_CORRECTIONS: usize = 3;
 
 /// «Характерные» файлы личности агента: правка оператора в них — урок,
@@ -564,7 +564,10 @@ fn is_character_path(path: &str) -> bool {
         "HEARTBEAT.md",
     ];
     let normalized = path.replace('\\', "/");
-    if normalized.split('/').any(|segment| segment == "regulations") {
+    if normalized
+        .split('/')
+        .any(|segment| segment == "regulations")
+    {
         return true;
     }
     FILE_NAMES
@@ -737,11 +740,14 @@ pub(crate) fn worker_tick_sync(
         // Пакет из предложений старше порога + накопившихся коррекций
         // (агрегация: одиночные/парные коррекции не мигрируют микро-пакетами
         // по событийному триггеру — они собираются здесь, суточной сводкой).
-        let mut calendar_candidates = proposals::aged_pending(conn, ratification.packet_trigger_days)?;
+        let mut calendar_candidates =
+            proposals::aged_pending(conn, ratification.packet_trigger_days)?;
         calendar_candidates.extend(proposals::unpacked_corrections(conn)?);
         calendar_candidates.sort_unstable();
         calendar_candidates.dedup();
-        if let Some(delivery) = assemble_delivery(config, conn, &calendar_candidates, ratification.min_packet)? {
+        if let Some(delivery) =
+            assemble_delivery(config, conn, &calendar_candidates, ratification.min_packet)?
+        {
             pending.push(delivery);
         }
     }
@@ -750,7 +756,12 @@ pub(crate) fn worker_tick_sync(
     // когда накопился осмысленный объём; иначе ждут календарной сводки.
     let corrections = proposals::unpacked_corrections(conn)?;
     if corrections.len() >= EVENT_DELIVERY_MIN_CORRECTIONS
-        && let Some(delivery) = assemble_delivery(config, conn, &corrections, EVENT_DELIVERY_MIN_CORRECTIONS as u32)?
+        && let Some(delivery) = assemble_delivery(
+            config,
+            conn,
+            &corrections,
+            EVENT_DELIVERY_MIN_CORRECTIONS as u32,
+        )?
     {
         pending.push(delivery);
     }
@@ -1146,10 +1157,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn worker_tick_assembles_correction_packet_immediately() {
+    async fn worker_tick_aggregates_corrections_below_event_threshold() {
         let tmp = tempfile::tempdir().unwrap();
         let mut config = config_with(&tmp, ratification_on());
         config.memory.ratification.principal_transport = "telegram.work".into();
+        // Календарная фаза уже отработала сегодня: иначе первый тик считается
+        // календарным и честно собирает суточную сводку (на то она и сводка).
+        let state = serde_json::json!({
+            "last_calendar_run": chrono::Local::now().format("%Y-%m-%d").to_string()
+        });
+        std::fs::write(
+            tmp.path().join(WORKER_STATE_FILE),
+            serde_json::to_string(&state).unwrap(),
+        )
+        .unwrap();
         let conn = db_conn(&tmp);
         let corr = RatificationProposal::new(
             "correction",
@@ -1159,16 +1180,52 @@ mod tests {
         );
         proposals::propose(&conn, &corr).unwrap();
 
+        // Агрегация: одиночная коррекция НЕ уходит немедленным микро-пакетом
+        // (живой фидбек 01.12) — ждёт календарной суточной сводки.
         let delivered = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let sink = recording_sink(delivered.clone());
         let pending = worker_tick_sync(&config, &conn).unwrap();
-        assert_eq!(pending.len(), 1, "correction packet assembled immediately");
+        assert!(
+            pending.is_empty(),
+            "single correction below event threshold must not be delivered immediately"
+        );
+        flush_deliveries(&config, pending, &*sink).await;
+        assert!(
+            delivered.lock().unwrap().is_empty(),
+            "no delivery expected for a lone correction"
+        );
+    }
+
+    #[tokio::test]
+    async fn worker_tick_delivers_corrections_at_event_threshold() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = config_with(&tmp, ratification_on());
+        config.memory.ratification.principal_transport = "telegram.work".into();
+        let conn = db_conn(&tmp);
+        for n in 1..=3 {
+            let corr = RatificationProposal::new(
+                "correction",
+                format!("operator correction {n}"),
+                "highest",
+                proposals::source_hash(&["c", "batch", &n.to_string()]),
+            );
+            proposals::propose(&conn, &corr).unwrap();
+        }
+
+        // Три и больше коррекций — немедленный пакет (событийный триггер).
+        let delivered = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink = recording_sink(delivered.clone());
+        let pending = worker_tick_sync(&config, &conn).unwrap();
+        assert_eq!(
+            pending.len(),
+            1,
+            "corrections at event threshold assemble into one packet"
+        );
         flush_deliveries(&config, pending, &*sink).await;
 
-        // Сборка и доставка состоялись немедленно (событийный триггер).
         let texts = delivered.lock().unwrap();
         assert_eq!(texts.len(), 1, "correction packet delivered immediately");
-        assert!(texts[0].contains("operator correction"));
+        assert!(texts[0].contains("operator correction 3"));
         assert!(
             texts[0].contains("утверждаю"),
             "packet carries the sign instruction"
@@ -1186,13 +1243,15 @@ mod tests {
         let mut config = config_with(&tmp, ratification_on());
         config.memory.ratification.principal_transport = "telegram.work".into();
         let conn = db_conn(&tmp);
-        let corr = RatificationProposal::new(
-            "correction",
-            "operator correction",
-            "highest",
-            proposals::source_hash(&["c", "retry"]),
-        );
-        proposals::propose(&conn, &corr).unwrap();
+        for n in 1..=3 {
+            let corr = RatificationProposal::new(
+                "correction",
+                format!("operator correction {n}"),
+                "highest",
+                proposals::source_hash(&["c", "retry", &n.to_string()]),
+            );
+            proposals::propose(&conn, &corr).unwrap();
+        }
 
         // Sink, который падает: пакет собран, но остаётся pending.
         let sink: std::sync::Arc<DeliverSink> = std::sync::Arc::new(
@@ -1497,6 +1556,60 @@ mod tests {
             .query_row("SELECT kind FROM proposals", [], |row| row.get(0))
             .unwrap();
         assert_eq!(kind, "correction");
+    }
+
+    #[test]
+    fn silent_correction_filters_non_character_paths() {
+        // Живой фидбек 01.12: правки рабочих артефактов (КП, скрипты,
+        // deals/) и правки по поручению оператора — НЕ уроки агента,
+        // детектор их игнорирует.
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = db_conn(&tmp);
+
+        let future = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        for path in [
+            tmp.path().join("deals/h200-pool/KP_Hamilton_rev2.md"),
+            tmp.path().join("deals/h200-pool/build_rtm_kp.py"),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "operator fix").unwrap();
+            proposals::record_file_event(
+                &conn,
+                path.to_string_lossy().as_ref(),
+                Some("agent-a"),
+                Some("turn-1"),
+            )
+            .unwrap();
+            filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(future)).unwrap();
+        }
+
+        let proposed = generate_silent_corrections(&conn).unwrap();
+        assert_eq!(
+            proposed, 0,
+            "work artifacts must not become correction proposals"
+        );
+    }
+
+    #[test]
+    fn silent_correction_keeps_character_paths() {
+        // Характерный файл личности — правка оператора по-прежнему урок.
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = db_conn(&tmp);
+
+        let soul = tmp.path().join("SOUL.md");
+        std::fs::write(&soul, "agent v1").unwrap();
+        proposals::record_file_event(
+            &conn,
+            soul.to_string_lossy().as_ref(),
+            Some("agent-a"),
+            Some("turn-1"),
+        )
+        .unwrap();
+        let future = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        filetime::set_file_mtime(&soul, filetime::FileTime::from_system_time(future)).unwrap();
+
+        let proposed = generate_silent_corrections(&conn).unwrap();
+        assert_eq!(proposed, 1, "character file edit must stay a lesson");
     }
 
     #[tokio::test]
