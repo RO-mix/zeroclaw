@@ -130,6 +130,15 @@ pub fn intercept_operator_signature(
         // чужой «утверждаю» не должен глотать чужой turn.
         return None;
     }
+    // Эффективный подписант для apply_signed: если совпал platform_sender_id
+    // (numeric id против username), дальше по конвейеру идёт сам principal —
+    // иначе apply_signed сверит username с numeric principal и откажет
+    // (живой отказ 01.12: signer «ramrambaba» против principal «5807828470»).
+    let signer: &str = if sender == ratification.principal {
+        sender
+    } else {
+        platform_sender_id.unwrap_or(sender)
+    };
     let db = proposals::proposals_db_path(&config.data_dir);
     let Some(conn) = open_db(&db) else {
         return Some(refused("ratification database unavailable"));
@@ -157,7 +166,7 @@ pub fn intercept_operator_signature(
         &conn,
         ratification,
         &packet,
-        sender,
+        signer,
         &decisions,
         signature.reason.as_deref(),
         config.memory.debug_decisions,
@@ -1186,6 +1195,52 @@ mod tests {
         // username, не совпадающий с principal, всё ещё чужой:
         let none = intercept_operator_signature(&config, "ramrambaba", Some("999"), "утверждаю");
         assert!(none.is_none(), "non-principal must not intercept the turn");
+    }
+
+    #[test]
+    fn intercept_platform_sender_id_principal_full_cycle() {
+        // Регрессия живого отказа 01.12: перехват по platform_sender_id
+        // сработал, но в apply_signed уходил username, и сверка
+        // signer «ramrambaba» != principal «5807828470» отказывала.
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config_with(
+            &tmp,
+            MemoryRatificationConfig {
+                enabled: true,
+                principal: "5807828470".into(),
+                ..MemoryRatificationConfig::default()
+            },
+        );
+        let conn = db_conn(&tmp);
+        let a = RatificationProposal::new(
+            "trend",
+            "trend A",
+            "normal",
+            proposals::source_hash(&["t", "A"]),
+        );
+        let id_a = proposals::propose(&conn, &a).unwrap().proposal_id;
+        let packet = proposals::assemble_packet(&conn, "pkt-id", &[id_a], 20)
+            .unwrap()
+            .unwrap();
+        proposals::mark_delivered(&conn, "pkt-id").unwrap();
+        drop(conn);
+
+        let reply =
+            intercept_operator_signature(&config, "ramrambaba", Some("5807828470"), "утверждаю")
+                .unwrap();
+        assert!(
+            reply.contains("pkt-id"),
+            "reply names the accepted packet: {reply}"
+        );
+        assert!(
+            !reply.to_lowercase().contains("refused"),
+            "must not refuse a principal matched via platform_sender_id: {reply}"
+        );
+        let conn = db_conn(&tmp);
+        let receipts: i64 = conn
+            .query_row("SELECT COUNT(*) FROM ratification_receipts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(receipts, 1, "receipt written for id-matched principal");
     }
 
     #[test]
