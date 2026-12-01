@@ -1333,18 +1333,6 @@ impl TranscriptionManager {
 /// 5. Otherwise leave the choice unbound: with several providers and no
 ///    default a silent pick would route audio to an arbitrary vendor, and
 ///    `transcribe` fails loud instead.
-#[cfg(any(
-    feature = "channel-telegram",
-    feature = "channel-discord",
-    feature = "channel-slack",
-    feature = "channel-mattermost",
-    feature = "whatsapp-web",
-    feature = "channel-lark",
-    feature = "channel-line",
-    feature = "channel-qq",
-    feature = "channel-matrix",
-    feature = "voice-wake"
-))]
 fn bind_channel_provider(
     manager: TranscriptionManager,
     agent_provider: &str,
@@ -1448,7 +1436,9 @@ pub fn manager_from_snapshot(
 /// `new` already set, so the call is idempotent. Returns `None` when no
 /// provider registered at all, and the pipeline then processes media without
 /// transcription.
-pub(crate) fn build_media_pipeline_transcription_manager(
+/// Assemble the media-pipeline transcription manager from the
+/// canonical config, preserving the configured default provider.
+pub fn build_media_pipeline_transcription_manager(
     transcription_config: &TranscriptionConfig,
     typed_providers: &TranscriptionProviders,
     agent_provider: &str,
