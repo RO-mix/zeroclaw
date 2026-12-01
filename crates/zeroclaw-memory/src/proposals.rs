@@ -866,7 +866,7 @@ pub fn apply_signed(
             ItemDecision::Reject => STATUS_REJECTED,
         };
         let episode_key = format!("ratification_{status}_{}", item.proposal_id);
-        let episode_content = match decision_of(item.position) {
+        let mut episode_content = match decision_of(item.position) {
             ItemDecision::Accept => {
                 if let Some(op) = revision_ops.get(&item.proposal_id) {
                     // Исход — эпизод с action/обоснованием/source-refs;
@@ -889,6 +889,22 @@ pub fn apply_signed(
                     reject_reason.unwrap_or("no reason given")
                 )
             }
+        };
+        // Провенанс исхода — прямо в эпизод: универсальный канал
+        // объяснения для ЛЮБОГО агента (не только операторского бота):
+        // packet_id связывает эпизод со строкой receipt в brain.db, подписант
+        // и агент отвечают на «кем» и «кого касалось» без доступа к БД —
+        // обычный recall находит это целиком (виза 01.12, архитектурная
+        // универсальность механизма перепросмотра).
+        {
+            let item_agent = item.agent.as_deref().unwrap_or("-");
+            episode_content = format!(
+                "[packet {} | signed {} | agent {}] {}",
+                packet.packet_id,
+                signer,
+                item_agent,
+                episode_content
+            );
         };
         // Исход — эпизодом: accepted → Core (исход задеплоирован), rejected →
         // архивный эпизод (затухает с аудитом, direct get находит).
@@ -1943,6 +1959,20 @@ mod tests {
 
         let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
         assert_eq!(outcome.accepted.len(), 3);
+
+        // Провенанс исхода в эпизоде: packet + подписант + агент — любой
+        // агент с recall объяснит исход без доступа к brain.db.
+        let episode: String = conn
+            .query_row(
+                "SELECT content FROM memories WHERE key LIKE 'ratification_accepted_%' ORDER BY key LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            episode.contains("[packet pkt-rev | signed operator-1 | agent -]"),
+            "episode carries receipt provenance: {episode}"
+        );
 
         // Non-destructive: старая версия суперседита новой (не удалена).
         let superseded_by: String = conn

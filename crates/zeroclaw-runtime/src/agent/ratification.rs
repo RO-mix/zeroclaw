@@ -633,8 +633,8 @@ pub fn render_packet(packet: &Packet) -> String {
         // правит, до открытия payload (живой фидбек 01.12: «не понял,
         // что я утверждаю»).
         let payload = match &item.agent {
-            Some(agent) => format!("[{agent}] {}", item.payload),
-            None => item.payload.clone(),
+            Some(agent) => format!("[{agent}] {}", render_item_payload(item)),
+            None => render_item_payload(item),
         };
         out.push_str(&get_required_cli_string_with_args(
             "cli-ratification-packet-item",
@@ -659,6 +659,36 @@ pub fn render_packet(packet: &Packet) -> String {
         "cli-ratification-packet-outro",
         &[],
     ));
+    out
+}
+
+/// Человекочитаемый payload позиции пакета. Revision-операции рендерятся
+/// структурой «действие → содержание → обоснование» вместо сырого JSON
+/// (живой фидбек 01.12: вложенные кавычки нечитабельны); всё остальное —
+/// как есть. Mirror-хеш от payload не зависит — рендер безопасен.
+fn render_item_payload(item: &proposals::PacketItem) -> String {
+    if item.kind != RatificationProposal::KIND_REVISION {
+        return item.payload.clone();
+    }
+    let Ok(ops) = proposals::parse_revision_ops(&item.payload, 1) else {
+        return item.payload.clone();
+    };
+    let Some(op) = ops.first() else {
+        return item.payload.clone();
+    };
+    let mut out = op.action.clone();
+    if let Some(target) = &op.target {
+        out.push(' ');
+        out.push_str(target);
+    }
+    if let Some(content) = &op.content {
+        out.push_str("\n  → ");
+        out.push_str(content);
+    }
+    if !op.rationale.is_empty() {
+        out.push_str("\n  обоснование: ");
+        out.push_str(&op.rationale);
+    }
     out
 }
 
@@ -2168,6 +2198,45 @@ mod tests {
             text.contains("Held back by weekly budget"),
             "throttled report present"
         );
+    }
+
+    #[test]
+    fn render_packet_revision_payload_is_human_readable() {
+        // Живой фидбек 01.12: revision-позиция рендерилась сырым JSON.
+        let payload = serde_json::json!([{
+            "action": "archive",
+            "target": "core_f543d467",
+            "content": "Запись-дубликат, поглощена объединённой версией",
+            "rationale": "Уникального факта не осталось",
+            "refs": [],
+        }])
+        .to_string();
+        let packet = Packet {
+            packet_id: "pkt-rev".into(),
+            items: vec![proposals::PacketItem {
+                proposal_id: 7,
+                position: 1,
+                kind: "revision".into(),
+                payload,
+                priority: "normal".into(),
+                agent: Some("gpu_counsel".into()),
+            }],
+            throttled: 0,
+        };
+        let text = render_packet(&packet);
+        assert!(
+            text.contains("[gpu_counsel] archive core_f543d467"),
+            "action+target readable: {text}"
+        );
+        assert!(
+            text.contains("→ Запись-дубликат, поглощена объединённой версией"),
+            "content on its own line: {text}"
+        );
+        assert!(
+            text.contains("обоснование: Уникального факта не осталось"),
+            "rationale readable: {text}"
+        );
+        assert!(!text.contains("\\\""), "no raw JSON escapes: {text}");
     }
 
     #[tokio::test]
