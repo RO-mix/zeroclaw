@@ -86,6 +86,7 @@ pub mod slack;
 pub mod telegram;
 #[cfg(feature = "channel-telegram")]
 pub(crate) mod telegram_rate_limit;
+pub(crate) mod telegram_reply_gate;
 #[cfg(feature = "channel-twitch")]
 pub mod twitch;
 #[cfg(feature = "channel-twitter")]

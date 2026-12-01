@@ -6663,6 +6663,7 @@ mod tests {
             ..Default::default()
         };
         let group = zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             reply_target: "C12345".into(),
             ..dm.clone()
         };

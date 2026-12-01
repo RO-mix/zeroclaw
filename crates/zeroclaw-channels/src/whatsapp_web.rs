@@ -2006,6 +2006,7 @@ impl WhatsAppWebChannel {
     ) {
         if let Err(e) = tx
             .send(ChannelMessage {
+                in_reply_to_bot: false,
                 edited: false,
                 id: uuid::Uuid::new_v4().to_string(),
                 channel: "whatsapp".to_string(),
@@ -5077,6 +5078,7 @@ fn vote_message(
     passive_group_context: bool,
     is_group: bool,
 ) -> ChannelMessage {
+    in_reply_to_bot: false,
     use zeroclaw_api::channel::PollVoteReply;
     let (addressed, reply_target) = match vote_reply {
         PollVoteReply::Ignore => (false, poll_chat.to_string()),

@@ -2261,7 +2261,7 @@ pub struct TelegramChannel {
     /// (opt-in, wired from `channels.telegram.<alias>.edited_messages`).
     edited_messages: bool,
     bot_username: Mutex<Option<String>>,
-    bot_id: Mutex<Option<i64>>,
+    pub(crate) bot_id: Mutex<Option<i64>>,
     /// Outcome of the most recent `getUpdates` exchange and when it completed,
     /// or `None` before the first one. Read by `listener_health` so a
     /// supervisor can tell a connected channel from one that is long-polling a
@@ -6129,7 +6129,7 @@ impl TelegramChannel {
 
     /// Check whether `message` is a reply to a message sent by the bot
     /// itself. When true, the `mention_only` gate should be bypassed.
-    fn is_reply_to_bot(message: &serde_json::Value, bot_id: i64) -> bool {
+    pub(crate) fn is_reply_to_bot(message: &serde_json::Value, bot_id: i64) -> bool {
         message
             .get("reply_to_message")
             .and_then(|r| r.get("from"))
@@ -7220,6 +7220,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             subject: None,
             passive_context,
             conversation_scope: self.conversation_scope_for(message),
+            in_reply_to_bot: self.message_replies_to_bot(message),
 
             ..Default::default()
         })
@@ -7910,6 +7911,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             subject: None,
             passive_context,
             conversation_scope: self.conversation_scope_for(message),
+            in_reply_to_bot: self.message_replies_to_bot(message),
 
             ..Default::default()
         }))
@@ -8315,6 +8317,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             subject: None,
             passive_context: true,
             conversation_scope: self.conversation_scope_for(message),
+            in_reply_to_bot: self.message_replies_to_bot(message),
 
             ..Default::default()
         }))
@@ -8765,6 +8768,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             subject: None,
             passive_context,
             conversation_scope: self.conversation_scope_for(message),
+            in_reply_to_bot: self.message_replies_to_bot(message),
 
             ..Default::default()
         })

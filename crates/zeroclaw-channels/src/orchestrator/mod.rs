@@ -8652,6 +8652,7 @@ async fn process_channel_message_with_delivery_id(
         &sender,
         msg.platform_sender_id.as_deref(),
         &msg.content,
+        msg.in_reply_to_bot,
     ) {
         if let Some(channel) = find_channel_for_message(&ctx.channels_by_name, &msg) {
             use zeroclaw_api::channel::SendMessage;
@@ -20952,6 +20953,7 @@ pub(crate) mod tests {
     #[test]
     fn shared_room_history_keeps_the_speaker_for_any_channel() {
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             conversation_scope: zeroclaw_api::channel::ChannelConversationScope::ReplyTarget,
             ..ChannelMessage::new("1", "alice", "-100200300", "I'll deploy", "telegram", 0)
         };
@@ -23621,6 +23623,7 @@ temperature = 0.3
 
         assert_eq!(single_msg.channel_alias.as_deref(), Some("primary"));
         let legacy_msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel_alias: None,
             ..single_msg.clone()
         };
@@ -29823,6 +29826,7 @@ BTC is currently around $65,000 based on latest tool output."#
         assert_eq!(channel_impl.stop_typing_calls.load(Ordering::SeqCst), 0);
 
         let active_msg = zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             id: "active-1".into(),
             sender: "alice".into(),
             content: "what is the release codename?".into(),
@@ -30204,6 +30208,7 @@ BTC is currently around $65,000 based on latest tool output."#
         );
 
         let active_msg = zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             id: "active-1".into(),
             sender: "alice".into(),
             content: "what is the release codename?".into(),
@@ -40804,6 +40809,7 @@ BTC is currently around $65,000 based on latest tool output."#
             ..Default::default()
         };
         let second = zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             id: "$second:server".into(),
             content: "send it again".into(),
             timestamp: 2,
@@ -40834,6 +40840,7 @@ BTC is currently around $65,000 based on latest tool output."#
             ..Default::default()
         };
         let second = zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             id: "$second:server".into(),
             content: "hello".into(),
             timestamp: 2,
@@ -40866,6 +40873,7 @@ BTC is currently around $65,000 based on latest tool output."#
             ..Default::default()
         };
         let follow_up = zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             id: "$reply:server".into(),
             content: "thread reply".into(),
             timestamp: 2,
@@ -40894,6 +40902,7 @@ BTC is currently around $65,000 based on latest tool output."#
             ..Default::default()
         };
         let second = zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             id: "msg-2".into(),
             sender: "bob".into(),
             content: "follow up".into(),
@@ -44652,6 +44661,7 @@ BTC is currently around $65,000 based on latest tool output."#
     /// `voice_origin` from the event's own MSC3245 flag.
     fn matrix_voice_msg(sender: &str) -> zeroclaw_api::channel::ChannelMessage {
         zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             voice_origin: true,
             ..matrix_msg(sender)
         }
@@ -45049,6 +45059,7 @@ BTC is currently around $65,000 based on latest tool output."#
         voice_origin: bool,
     ) -> zeroclaw_api::channel::ChannelMessage {
         zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             id: "$event-1:server".to_string(),
             timestamp: 1,
             voice_origin,
@@ -45170,10 +45181,12 @@ BTC is currently around $65,000 based on latest tool output."#
             );
 
             let first = zeroclaw_api::channel::ChannelMessage {
+                in_reply_to_bot: false,
                 content: "first part".to_string(),
                 ..matrix_room_message("@alice:server", first_voice)
             };
             let second = zeroclaw_api::channel::ChannelMessage {
+                in_reply_to_bot: false,
                 id: "$event-2:server".to_string(),
                 content: "second part".to_string(),
                 ..matrix_room_message("@alice:server", second_voice)
@@ -46099,6 +46112,7 @@ BTC is currently around $65,000 based on latest tool output."#
         // ordinary ChannelMessage whose content is the `/model <hint>`
         // control command, arriving while `ordinary` is still pending.
         let selection = zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             id: "telegram_model_picker_selection".into(),
             content: "/model fast".into(),
             timestamp: 2,
@@ -47612,6 +47626,7 @@ BTC is currently around $65,000 based on latest tool output."#
         assert!(should_bypass_reply_intent_precheck(&marker_only, true));
 
         let addressed = zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             explicitly_addressed: true,
             ..marker_only
         };
@@ -50081,6 +50096,7 @@ BTC is currently around $65,000 based on latest tool output."#
         process_channel_message(
             runtime_ctx.clone(),
             zeroclaw_api::channel::ChannelMessage {
+                in_reply_to_bot: false,
                 id: "msg-image-1".to_string(),
                 sender: "alice".to_string(),
                 platform_sender_id: None,
@@ -53779,6 +53795,7 @@ This is an example JSON object for profile settings."#;
         process_channel_message(
             runtime_ctx,
             zeroclaw_api::channel::ChannelMessage {
+                in_reply_to_bot: false,
                 id: "msg-image-route".to_string(),
                 sender: "alice".to_string(),
                 platform_sender_id: None,
@@ -56166,6 +56183,7 @@ This is an example JSON object for profile settings."#;
 
         // Empty alias is treated like no alias by channel_scope.
         let empty_alias_msg = zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             channel_alias: Some(String::new()),
             ..msg
         };
@@ -59851,6 +59869,7 @@ Done."#;
 
     fn email_msg(id: &str, subject: Option<&str>) -> ChannelMessage {
         ChannelMessage {
+            in_reply_to_bot: false,
             subject: subject.map(Into::into),
             ..ChannelMessage::new(
                 id,
@@ -60050,6 +60069,7 @@ Done."#;
         // user-controlled `subject`, but the internal git-only marker is
         // absent. It MUST NOT route to SOP.
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "email".to_string(),
             sender: "attacker@example.com".to_string(),
             subject: Some("zeroclaw:sop-event:git.main:pull_request.opened".to_string()),
@@ -60070,6 +60090,7 @@ Done."#;
         // topic. It IS recognized as a SOP event (returns true; the missing
         // engine is handled inside, but the routing decision fired).
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "git".to_string(),
             channel_alias: Some("main".to_string()),
             sender: "test_user".to_string(),
@@ -60144,6 +60165,7 @@ Done."#;
         // consumed (never fall through to an agent turn) even when no SOP
         // engine is available to resolve it.
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("gnosis".to_string()),
             sender: "111222333".to_string(),
@@ -60163,6 +60185,7 @@ Done."#;
         // A bare "approve <ref>" text message with NO matching parked run is
         // ordinary conversation — it must NOT be consumed as a gate answer.
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("gnosis".to_string()),
             sender: "111222333".to_string(),
@@ -60181,6 +60204,7 @@ Done."#;
     async fn sop_gate_text_reply_does_not_clear_unpoliced_parked_run() {
         let (router, engine, run_id) = parked_channel_gate_router(None, None);
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("ops".to_string()),
             sender: "111222333".to_string(),
@@ -60205,6 +60229,7 @@ Done."#;
         let (router, engine, run_id) =
             parked_channel_gate_router(Some("prod"), Some("discord.ops:room-1"));
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("ops".to_string()),
             sender: "111222333".to_string(),
@@ -60229,6 +60254,7 @@ Done."#;
         let (router, engine, run_id) =
             parked_channel_gate_router(Some("prod"), Some(" discord.ops:room-1"));
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("ops".to_string()),
             sender: "111222333".to_string(),
@@ -60257,6 +60283,7 @@ Done."#;
             "the deterministic test run id should exercise the old one-character suffix match: {run_id}"
         );
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("ops".to_string()),
             sender: "111222333".to_string(),
@@ -60285,6 +60312,7 @@ Done."#;
             "the deterministic test run id should exercise the old one-character suffix match: {run_id}"
         );
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("ops".to_string()),
             sender: "111222333".to_string(),
@@ -60309,6 +60337,7 @@ Done."#;
         let (router, engine, run_id) =
             parked_channel_gate_router(Some("prod"), Some("discord:room-1"));
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("ops".to_string()),
             sender: "111222333".to_string(),
@@ -60338,6 +60367,7 @@ Done."#;
         let (router, engine, run_id) =
             parked_channel_gate_router(Some("prod"), Some("discord.ops:room-1"));
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("ops".to_string()),
             sender: "111222333".to_string(),
@@ -60362,6 +60392,7 @@ Done."#;
         let (router, engine, run_id) =
             parked_channel_gate_router(Some("prod"), Some("discord.ops:room-1"));
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("ops".to_string()),
             sender: "111222333".to_string(),
@@ -60408,6 +60439,7 @@ Done."#;
         router.by_agent = Arc::new(HashMap::from([("worker".to_string(), gate_ctx)]));
 
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "test-channel".to_string(),
             sender: "111222333".to_string(),
             reply_target: "room-1".to_string(),
@@ -60451,6 +60483,7 @@ Done."#;
         let prompt_channels: Vec<Arc<dyn Channel>> =
             vec![request_channel.clone(), escalation_channel.clone()];
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("oncall".to_string()),
             sender: "111222333".to_string(),
@@ -60493,6 +60526,7 @@ Done."#;
             Some("discord.oncall:room-2"),
         );
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             channel_alias: Some("oncall".to_string()),
             sender: "111222333".to_string(),
@@ -60537,6 +60571,7 @@ Done."#;
             ("revise", "make it shorter"),
         ] {
             let msg = ChannelMessage {
+                in_reply_to_bot: false,
                 channel: "discord".to_string(),
                 channel_alias: Some("gnosis".to_string()),
                 sender: "111222333".to_string(),
@@ -60558,6 +60593,7 @@ Done."#;
         // a gate artifact), never resolved as a decision. Guards the old
         // behavior where any non-"approve" choice silently became a DENY.
         let msg = ChannelMessage {
+            in_reply_to_bot: false,
             channel: "discord".to_string(),
             sender: "111222333".to_string(),
             content: "frobnicate det-1-0001".to_string(),
@@ -60582,6 +60618,7 @@ Done."#;
             "approve run 12 thanks",
         ] {
             let msg = ChannelMessage {
+                in_reply_to_bot: false,
                 channel: "discord".to_string(),
                 sender: "111222333".to_string(),
                 content: content.to_string(),

@@ -15756,6 +15756,7 @@ data: [DONE]\n\n";
     #[cfg(feature = "channel-linq")]
     fn test_channel_message(sender: &str, content: &str) -> zeroclaw_api::channel::ChannelMessage {
         zeroclaw_api::channel::ChannelMessage {
+            in_reply_to_bot: false,
             id: "msg-1".into(),
             sender: sender.into(),
             platform_sender_id: None,

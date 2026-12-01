@@ -132,6 +132,7 @@ impl ScopeDecision {
         explicitly_addressed: bool,
     ) -> ChannelMessage {
         ChannelMessage {
+            in_reply_to_bot: false,
             channel_alias: Some(alias.to_string()),
             thread_ts,
             interruption_scope_id: self.interruption_scope_id.clone(),

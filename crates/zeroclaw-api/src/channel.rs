@@ -453,6 +453,13 @@ pub struct ChannelMessage {
     /// fact for the runtime — nothing else on the inbound side records it.
     /// Never derived from message text. `false` means an original message.
     pub edited: bool,
+    /// Set by the receiving channel when the inbound message is a platform
+    /// reply to one of the bot's own messages (Telegram: `reply_to_message`
+    /// whose parent author is the bot). The runtime uses it to gate bare
+    /// confirmations («да»/«yes») in the ratification intercept, so a
+    /// conversational yes/no in a principal channel is not consumed as a
+    /// signature. `false` = not a reply to the bot (or platform can't tell).
+    pub in_reply_to_bot: bool,
 }
 
 /// Message to send through a channel
@@ -1645,6 +1652,7 @@ mod tests {
     #[test]
     fn send_message_reply_to_sets_threading_fields() {
         let inbound = ChannelMessage {
+            in_reply_to_bot: false,
             id: "msg-001".into(),
             reply_target: "user@example.com".into(),
             thread_ts: Some("thread-1".into()),
@@ -1662,6 +1670,7 @@ mod tests {
     #[test]
     fn send_message_reply_to_does_not_double_re_prefix() {
         let inbound = ChannelMessage {
+            in_reply_to_bot: false,
             subject: Some("Re: Already prefixed".into()),
             ..ChannelMessage::new("msg-002", "alice", "user@example.com", "", "email", 0)
         };
@@ -1680,6 +1689,7 @@ mod tests {
     #[test]
     fn send_message_reply_to_appends_parent_to_references_chain() {
         let inbound = ChannelMessage {
+            in_reply_to_bot: false,
             references: vec!["a".to_string(), "b".to_string()],
             ..ChannelMessage::new("c", "alice", "user@example.com", "", "email", 0)
         };
