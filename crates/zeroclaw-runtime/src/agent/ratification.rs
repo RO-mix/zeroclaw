@@ -231,6 +231,125 @@ pub fn register_file_event_journal(data_dir: PathBuf) {
     let _ = FILE_EVENT_JOURNAL.set(proposals::proposals_db_path(&data_dir));
 }
 
+/// Корень снапшотов характерных файлов (диф «было→стало» для пакетов
+/// ратификации). Не путать с кэшем: это последняя АГЕНТСКАЯ версия файла,
+/// перезаписываемая при каждой агентской записи; источник истины — сам файл.
+/// Выводится из зарегистрированного пути proposals.db: <data>/memory/*.db.
+fn snapshot_root() -> Option<PathBuf> {
+    FILE_EVENT_JOURNAL
+        .get()
+        .and_then(|db| db.parent().map(|memory| memory.join("character_snapshots")))
+}
+
+/// Путь снапшота: <root>/<agent>/<sha256(path) первые 16>. Содержимое —
+/// копия файла на момент последней агентской записи.
+fn snapshot_path_in(root: &Path, agent: &str, path: &str) -> PathBuf {
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    use std::hash::{Hash as _, Hasher as _};
+    path.hash(&mut hash);
+    let name = format!("{:016x}", hash.finish());
+    root.join(sanitize_segment(agent)).join(name)
+}
+
+/// Сегмент пути из произвольной строки (agent alias): только [A-Za-z0-9_-].
+fn sanitize_segment(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Снять снапшот характерного файла (best-effort: ошибка чтения/записи —
+/// тихий пропуск, tool call не роняет).
+fn snapshot_character_file_with_root(root: &Path, path: &str, agent: Option<&str>) {
+    if !is_character_path(path) {
+        return;
+    }
+    let Some(agent) = agent else {
+        return;
+    };
+    let Ok(content) = std::fs::read(path) else {
+        return;
+    };
+    let dest = snapshot_path_in(root, agent, path);
+    if let Some(parent) = dest.parent() {
+        if std::fs::create_dir_all(parent).is_err() {
+            return;
+        }
+    }
+    let _ = std::fs::write(dest, content);
+}
+
+fn snapshot_character_file(path: &str, agent: Option<&str>) {
+    let Some(root) = snapshot_root() else {
+        return;
+    };
+    snapshot_character_file_with_root(&root, path, agent);
+}
+
+/// Лёгкий построчный диф «было → стало» без зависимостей: общий префикс и
+/// суффикс вычитаются, середина показывается блоками `-`/`+` (до 6 строк
+/// стороны, остальное — счётчиком). Для маленьких personality-файлов
+/// правки локальны — greedy-префикс/суффикс покрывает практику.
+fn compact_diff(old: &str, new: &str) -> String {
+    const MAX_SIDE_LINES: usize = 6;
+    let old_lines: Vec<&str> = old.lines().collect();
+    let new_lines: Vec<&str> = new.lines().collect();
+    let mut start = 0;
+    while start < old_lines.len() && start < new_lines.len() && old_lines[start] == new_lines[start]
+    {
+        start += 1;
+    }
+    let mut old_end = old_lines.len();
+    let mut new_end = new_lines.len();
+    while old_end > start && new_end > start && old_lines[old_end - 1] == new_lines[new_end - 1] {
+        old_end -= 1;
+        new_end -= 1;
+    }
+    if start == old_end && start == new_end {
+        return "(no textual change detected)".to_string();
+    }
+    let mut out = String::new();
+    let old_mid = &old_lines[start..old_end];
+    let new_mid = &new_lines[start..new_end];
+    for line in old_mid.iter().take(MAX_SIDE_LINES) {
+        out.push_str(&format!("- {line}\n"));
+    }
+    if old_mid.len() > MAX_SIDE_LINES {
+        out.push_str(&format!(
+            "- … ({} more lines)\n",
+            old_mid.len() - MAX_SIDE_LINES
+        ));
+    }
+    for line in new_mid.iter().take(MAX_SIDE_LINES) {
+        out.push_str(&format!("+ {line}\n"));
+    }
+    if new_mid.len() > MAX_SIDE_LINES {
+        out.push_str(&format!(
+            "+ … ({} more lines)\n",
+            new_mid.len() - MAX_SIDE_LINES
+        ));
+    }
+    out.trim_end().to_string()
+}
+
+/// Диф «агентская версия → текущая» для пути; снапшота/файла нет — None.
+fn character_diff_in(root: &Path, agent: &str, path: &str) -> Option<String> {
+    let snapshot = std::fs::read_to_string(snapshot_path_in(root, agent, path)).ok()?;
+    let current = std::fs::read_to_string(path).ok()?;
+    Some(compact_diff(&snapshot, &current))
+}
+
+fn character_diff(agent: &str, path: &str) -> Option<String> {
+    character_diff_in(&snapshot_root()?, agent, path)
+}
+
 /// Записать факт успешного file_write (путь, turn-id, агент). Любая ошибка
 /// журнала — DEBUG, не роняет tool call.
 pub(crate) fn journal_agent_file_write(path: &str, turn_id: &str, agent: Option<&str>) {
@@ -246,6 +365,7 @@ pub(crate) fn journal_agent_file_write(path: &str, turn_id: &str, agent: Option<
             "file-events journal write failed"
         );
     }
+    snapshot_character_file(path, agent);
 }
 
 // ── Сборка пакета и доставка ─────────────────────────────────────────
@@ -580,6 +700,13 @@ fn is_character_path(path: &str) -> bool {
 /// максимальной меткой по пути: иначе повторная агентская запись (t2 > t1)
 /// для старого события t1 выглядела бы как «операторская правка».
 fn generate_silent_corrections(conn: &rusqlite::Connection) -> Result<u32> {
+    generate_silent_corrections_in(conn, snapshot_root().as_deref())
+}
+
+fn generate_silent_corrections_in(
+    conn: &rusqlite::Connection,
+    snapshot_root: Option<&Path>,
+) -> Result<u32> {
     let events = proposals::recent_file_events(conn, FILE_EVENT_SCAN_LIMIT)?;
     // Последнее известное событие по каждому пути (events — по id, старые первыми).
     let mut latest: std::collections::HashMap<String, &proposals::FileEvent> =
@@ -617,19 +744,26 @@ fn generate_silent_corrections(conn: &rusqlite::Connection) -> Result<u32> {
         let turn = event.turn_id.clone().unwrap_or_default();
         // Агент — из пути воркспейса (agents/<alias>/...), чтобы оператор
         // видел, ЧЬЮ работу правит (живой фидбек 01.12: голый путь +
-        // «silent channel» ни о чём не говорили).
-        let agent = event
-            .path
+        // «silent channel» ни о чём не говорили). Слэши нормализуются:
+        // Windows-пути смешивают разделители, иначе alias глотает хвост.
+        let normalized_path = event.path.replace('\\', "/");
+        let agent = normalized_path
             .split("agents/")
             .nth(1)
             .and_then(|rest| rest.split('/').next())
             .unwrap_or("unknown");
+        // Диф «агентская версия → ваша версия» (снапшот снят при последней
+        // агентской записи). Снапшота нет — пакет идёт без дифа.
+        let diff = snapshot_root
+            .and_then(|root| character_diff_in(root, agent, &event.path))
+            .map(|d| format!("  was:\n{d}\n"))
+            .unwrap_or_default();
         let proposal = RatificationProposal::new(
             RatificationProposal::KIND_CORRECTION,
             format!(
                 "You hand-edited {agent}'s file {path} after its turn {turn} — \
                  ratifying records your version as correct and the agent's \
-                 version as a mistake it must not repeat.",
+                 version as a mistake it must not repeat.\n{diff}",
                 path = event.path,
             ),
             RatificationProposal::PRIORITY_HIGHEST,
@@ -1610,6 +1744,53 @@ mod tests {
 
         let proposed = generate_silent_corrections(&conn).unwrap();
         assert_eq!(proposed, 1, "character file edit must stay a lesson");
+    }
+
+    #[test]
+    fn silent_correction_payload_carries_was_now_diff() {
+        // Диф «было → стало» в proposal: снапшот снят при агентской записи,
+        // операторская правка детектируется, payload показывает обе версии.
+        let tmp = tempfile::tempdir().unwrap();
+        let snapshot_root = tmp.path().join("character_snapshots");
+
+        let agent_dir = tmp.path().join("agents/gpu_counsel");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        let soul = agent_dir.join("SOUL.md");
+        std::fs::write(&soul, "line one\nline two\nline three").unwrap();
+        snapshot_character_file_with_root(
+            &snapshot_root,
+            soul.to_string_lossy().as_ref(),
+            Some("gpu_counsel"),
+        );
+
+        // Оператор правит середину файла.
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        std::fs::write(&soul, "line one\nline TWO (fixed by operator)\nline three").unwrap();
+
+        let conn = db_conn(&tmp);
+        proposals::record_file_event(
+            &conn,
+            soul.to_string_lossy().as_ref(),
+            Some("gpu_counsel"),
+            Some("turn-1"),
+        )
+        .unwrap();
+        let future = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        filetime::set_file_mtime(&soul, filetime::FileTime::from_system_time(future)).unwrap();
+
+        let proposed = generate_silent_corrections_in(&conn, Some(&snapshot_root)).unwrap();
+        assert_eq!(proposed, 1);
+        let payload: String = conn
+            .query_row("SELECT payload FROM proposals", [], |row| row.get(0))
+            .unwrap();
+        assert!(
+            payload.contains("- line two"),
+            "old version line in diff: {payload}"
+        );
+        assert!(
+            payload.contains("+ line TWO (fixed by operator)"),
+            "new version line in diff: {payload}"
+        );
     }
 
     #[tokio::test]
