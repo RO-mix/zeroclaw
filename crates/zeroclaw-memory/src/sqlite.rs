@@ -478,7 +478,28 @@ impl SqliteMemory {
         .with_context(|| "SQLite init_schema failed: CREATE TABLE proposals")?;
 
         Self::migrate_session_ids_to_sanitized(conn)?;
+        Self::migrate_receipts_agent_column(conn)?;
 
+        Ok(())
+    }
+
+    /// Epic 9-4 amendment (01.12): receipts — по одному на агента, чьи
+    /// позиции разрешены. ADD COLUMN идемпотентен: старые строки остаются
+    /// с agent=NULL (историческая запись — общий план).
+    fn migrate_receipts_agent_column(conn: &Connection) -> anyhow::Result<()> {
+        let has_agent: bool = {
+            let mut stmt = conn.prepare("PRAGMA table_info(ratification_receipts)")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            rows.collect::<Result<Vec<String>, _>>()?
+                .iter()
+                .any(|name| name == "agent")
+        };
+        if !has_agent {
+            conn.execute(
+                "ALTER TABLE ratification_receipts ADD COLUMN agent TEXT",
+                [],
+            )?;
+        }
         Ok(())
     }
 
@@ -2976,7 +2997,14 @@ impl Memory for SqliteMemory {
         proposal: &zeroclaw_api::memory_traits::RatificationProposal,
     ) -> anyhow::Result<bool> {
         let conn = self.conn.clone();
-        let proposal = proposal.clone();
+        // Атрибуция агента — из канонической идентичности бэкенда
+        // (живое требование 01.12: receipts по каждому агенту отдельно).
+        // Явно заданный proposal.agent (напр. silent-коррекции резолвят
+        // алиас из пути воркспейса) не перезаписывается.
+        let mut proposal = proposal.clone();
+        if proposal.agent.is_none() && !self.alias.is_empty() {
+            proposal.agent = Some(self.alias.clone());
+        }
         tokio::task::spawn_blocking(move || -> anyhow::Result<bool> {
             let conn = conn.lock();
             Ok(crate::proposals::propose(&conn, &proposal)?.created)

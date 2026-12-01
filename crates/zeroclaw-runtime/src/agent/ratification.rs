@@ -178,9 +178,11 @@ pub fn intercept_operator_signature(
                 (packet.items.len() - outcome.accepted.len() - outcome.rejected.len()).to_string();
             let packet_id = packet.packet_id.clone();
             let receipt = outcome
-                .receipt
+                .receipts
+                .iter()
                 .map(|receipt| receipt.id.to_string())
-                .unwrap_or_default();
+                .collect::<Vec<_>>()
+                .join(",");
             if outcome.accepted.is_empty() {
                 Some(get_required_cli_string_with_args(
                     "cli-ratification-reply-rejected",
@@ -394,12 +396,19 @@ pub fn render_packet(packet: &Packet) -> String {
     );
     for item in &packet.items {
         out.push('\n');
+        // Атрибуция агента в строке пакета: оператор видит, ЧЬЮ работу
+        // правит, до открытия payload (живой фидбек 01.12: «не понял,
+        // что я утверждаю»).
+        let payload = match &item.agent {
+            Some(agent) => format!("[{agent}] {}", item.payload),
+            None => item.payload.clone(),
+        };
         out.push_str(&get_required_cli_string_with_args(
             "cli-ratification-packet-item",
             &[
                 ("position", &item.position.to_string()),
                 ("kind", &item.kind),
-                ("payload", &item.payload),
+                ("payload", &payload),
             ],
         ));
     }
@@ -751,20 +760,28 @@ fn generate_silent_corrections_in(
             continue;
         }
         let turn = event.turn_id.clone().unwrap_or_default();
-        // Агент — из пути воркспейса (agents/<alias>/...), чтобы оператор
+        // Агент — канонически из журнального факта (кто писал файл),
+        // фолбэк — из пути воркспейса (agents/<alias>/...), чтобы оператор
         // видел, ЧЬЮ работу правит (живой фидбек 01.12: голый путь +
         // «silent channel» ни о чём не говорили). Слэши нормализуются:
         // Windows-пути смешивают разделители, иначе alias глотает хвост.
         let normalized_path = event.path.replace('\\', "/");
-        let agent = normalized_path
-            .split("agents/")
-            .nth(1)
-            .and_then(|rest| rest.split('/').next())
-            .unwrap_or("unknown");
+        let agent = event
+            .agent
+            .clone()
+            .filter(|agent| !agent.is_empty())
+            .or_else(|| {
+                normalized_path
+                    .split("agents/")
+                    .nth(1)
+                    .and_then(|rest| rest.split('/').next())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "unknown".to_string());
         // Диф «агентская версия → ваша версия» (снапшот снят при последней
         // агентской записи). Снапшота нет — пакет идёт без дифа.
         let diff = snapshot_root
-            .and_then(|root| character_diff_in(root, agent, &event.path))
+            .and_then(|root| character_diff_in(root, &agent, &event.path))
             .map(|d| format!("  was:\n{d}\n"))
             .unwrap_or_default();
         let proposal = RatificationProposal::new(
@@ -778,6 +795,8 @@ fn generate_silent_corrections_in(
             RatificationProposal::PRIORITY_HIGHEST,
             proposals::source_hash(&["file-event-correction", &event.path, &turn]),
         );
+        let mut proposal = proposal;
+        proposal.agent = Some(agent);
         if proposals::propose(conn, &proposal)?.created {
             proposed += 1;
         }
@@ -1212,12 +1231,13 @@ mod tests {
             },
         );
         let conn = db_conn(&tmp);
-        let a = RatificationProposal::new(
+        let mut a = RatificationProposal::new(
             "trend",
             "trend A",
             "normal",
             proposals::source_hash(&["t", "A"]),
         );
+        a.agent = Some("operator-1".into());
         let id_a = proposals::propose(&conn, &a).unwrap().proposal_id;
         let packet = proposals::assemble_packet(&conn, "pkt-id", &[id_a], 20)
             .unwrap()
@@ -1241,6 +1261,14 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM ratification_receipts", [], |r| r.get(0))
             .unwrap();
         assert_eq!(receipts, 1, "receipt written for id-matched principal");
+        let receipt_agent: Option<String> = conn
+            .query_row("SELECT agent FROM ratification_receipts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            receipt_agent.as_deref(),
+            Some("operator-1"),
+            "receipt names the agent the ratification concerns"
+        );
     }
 
     #[test]
@@ -1590,6 +1618,7 @@ mod tests {
                 }])
                 .to_string(),
                 priority: "normal".into(),
+                agent: None,
             }],
             throttled: 0,
         };
@@ -1630,6 +1659,7 @@ mod tests {
                 }])
                 .to_string(),
                 priority: "normal".into(),
+                agent: None,
             }],
             throttled: 0,
         };
@@ -1687,6 +1717,7 @@ mod tests {
                     kind: "trend".into(),
                     payload: "deploys drift to Mondays".into(),
                     priority: "normal".into(),
+                    agent: None,
                 },
                 proposals::PacketItem {
                     proposal_id: 2,
@@ -1694,6 +1725,7 @@ mod tests {
                     kind: "correction".into(),
                     payload: "Operator correction: неправильно".into(),
                     priority: "highest".into(),
+                    agent: Some("gpu_counsel".into()),
                 },
             ],
             throttled: 1,
@@ -1701,7 +1733,10 @@ mod tests {
         let text = render_packet(&packet);
         assert!(text.contains("pkt-render"));
         assert!(text.contains("1. [trend] deploys drift to Mondays"));
-        assert!(text.contains("2. [correction] Operator correction: неправильно"));
+        assert!(
+            text.contains("2. [correction] [gpu_counsel] Operator correction: неправильно"),
+            "item line carries agent attribution: {text}"
+        );
         assert!(
             text.contains("What you are deciding"),
             "kind legend present"
@@ -1720,13 +1755,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let conn = db_conn(&tmp);
 
-        // Файл, изменённый ПОСЛЕ журнальной метки агентской записи.
+        // Файл, изменённый ПОСЛЕ журнальной метки агентской записи. Алиас —
+        // свежий («новый агент»: заведение нового агента не требует никакой
+        // дополнительной настройки ратификации, атрибуция идёт из журнала).
         let file_path = tmp.path().join("SOUL.md");
         std::fs::write(&file_path, "agent version").unwrap();
         proposals::record_file_event(
             &conn,
             file_path.to_string_lossy().as_ref(),
-            Some("agent-a"),
+            Some("brand_new_agent"),
             Some("turn-1"),
         )
         .unwrap();
@@ -1745,6 +1782,14 @@ mod tests {
             .query_row("SELECT kind FROM proposals", [], |row| row.get(0))
             .unwrap();
         assert_eq!(kind, "correction");
+        let agent: Option<String> = conn
+            .query_row("SELECT agent FROM proposals", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            agent.as_deref(),
+            Some("brand_new_agent"),
+            "коррекция атрибутирована агенту из журнального факта"
+        );
     }
 
     #[test]

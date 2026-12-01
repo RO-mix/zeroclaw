@@ -76,6 +76,7 @@ pub struct ProposeOutcome {
 }
 
 /// Одна позиция пакета (порядок нумерации в подписи оператора — 1-based).
+/// `agent` — алиас агента, чьё суждение/файл правятся (None — общий план).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PacketItem {
     pub proposal_id: i64,
@@ -83,6 +84,7 @@ pub struct PacketItem {
     pub kind: String,
     pub payload: String,
     pub priority: String,
+    pub agent: Option<String>,
 }
 
 /// Пакет из pending-предложений, собранный для доставки оператору.
@@ -94,7 +96,9 @@ pub struct Packet {
     pub throttled: u32,
 }
 
-/// Одна запись append-only журнала ратификации.
+/// Одна запись append-only журнала ратификации. Одна подпись пишет по
+/// receipt на каждого агента, чьи позиции разрешены (agent=None — общий
+/// план); prev-цепочка идёт сквозь все подряд.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
     pub id: i64,
@@ -103,6 +107,7 @@ pub struct Receipt {
     pub principal: String,
     pub prev_hash: String,
     pub created_at: String,
+    pub agent: Option<String>,
 }
 
 /// Решение оператора по одной позиции пакета.
@@ -118,7 +123,9 @@ pub enum ItemDecision {
 pub struct ApplyOutcome {
     pub accepted: Vec<i64>,
     pub rejected: Vec<i64>,
-    pub receipt: Option<Receipt>,
+    /// По одному receipt на каждого агента, чьи позиции разрешены
+    /// (плюс один на общие позиции с agent=None, если есть).
+    pub receipts: Vec<Receipt>,
 }
 
 /// Счётчики proposals по статусам (расширение `memory stats`, паттерн 9-3).
@@ -600,7 +607,7 @@ fn load_items(conn: &Connection, ids: &[i64]) -> Result<Vec<PacketItem>> {
     for id in ids.iter() {
         let item = conn
             .query_row(
-                "SELECT id, kind, payload, priority FROM proposals \
+                "SELECT id, kind, payload, priority, agent FROM proposals \
                  WHERE id = ?1 AND status = ?2",
                 params![id, STATUS_PENDING],
                 |row| {
@@ -610,6 +617,7 @@ fn load_items(conn: &Connection, ids: &[i64]) -> Result<Vec<PacketItem>> {
                         kind: row.get(1)?,
                         payload: row.get(2)?,
                         priority: row.get(3)?,
+                        agent: row.get(4)?,
                     })
                 },
             )
@@ -765,7 +773,7 @@ pub fn mark_delivered(conn: &Connection, packet_id: &str) -> Result<()> {
 fn last_receipt(conn: &Connection) -> Result<Option<Receipt>> {
     let receipt = conn
         .query_row(
-            "SELECT id, packet_id, mirror_hash, principal, prev_hash, created_at \
+            "SELECT id, packet_id, mirror_hash, principal, prev_hash, created_at, agent \
              FROM ratification_receipts ORDER BY id DESC LIMIT 1",
             [],
             |row| {
@@ -776,6 +784,7 @@ fn last_receipt(conn: &Connection) -> Result<Option<Receipt>> {
                     principal: row.get(3)?,
                     prev_hash: row.get(4)?,
                     created_at: row.get(5)?,
+                    agent: row.get(6)?,
                 })
             },
         )
@@ -920,18 +929,43 @@ pub fn apply_signed(
         }
     }
 
-    // Receipt — только после успеха ВСЕХ записей DEPLOY (та же транзакция).
-    let prev_hash = last_receipt(&tx)?
+    // Receipts — только после успеха ВСЕХ записей DEPLOY (та же транзакция).
+    // По одному на агента: подпись отвечает на оба вопроса — кем подписано
+    // и КОГО касалось (живое требование 01.12: агентов много). Порядок групп
+    // детерминирован: именованные агенты по алфавиту, общий план (NULL) — последним.
+    let ids: Vec<i64> = selected.iter().map(|item| item.proposal_id).collect();
+    let agents_of_selected = agents_of_items(&tx, &ids)?;
+    let mirror = mirror_hash(&packet.items);
+    let mut prev_hash = last_receipt(&tx)?
         .map(|receipt| receipt_hash(&receipt))
         .unwrap_or_else(genesis_hash);
-    let mirror = mirror_hash(&packet.items);
-    tx.execute(
-        "INSERT INTO ratification_receipts \
-             (packet_id, mirror_hash, principal, prev_hash, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![packet.packet_id, mirror, signer, prev_hash, now],
-    )?;
-    let receipt_id = tx.last_insert_rowid();
+    for agent in agents_of_selected {
+        let receipt = Receipt {
+            id: 0,
+            packet_id: packet.packet_id.clone(),
+            mirror_hash: mirror.clone(),
+            principal: signer.to_string(),
+            prev_hash: prev_hash.clone(),
+            created_at: now.clone(),
+            agent,
+        };
+        tx.execute(
+            "INSERT INTO ratification_receipts \
+                 (packet_id, mirror_hash, principal, prev_hash, created_at, agent) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                receipt.packet_id,
+                receipt.mirror_hash,
+                receipt.principal,
+                receipt.prev_hash,
+                receipt.created_at,
+                receipt.agent,
+            ],
+        )?;
+        let receipt_id = tx.last_insert_rowid();
+        prev_hash = receipt_hash(&Receipt { id: receipt_id, ..receipt.clone() });
+        outcome.receipts.push(Receipt { id: receipt_id, ..receipt });
+    }
     tx.commit()?;
     // Наблюдаемость решений (9-17): вердикты — строго ПОСЛЕ commit, событие
     // не влияет на исход (best-effort по построению record!).
@@ -956,15 +990,36 @@ pub fn apply_signed(
             );
         }
     }
-    outcome.receipt = Some(Receipt {
-        id: receipt_id,
-        packet_id: packet.packet_id.clone(),
-        mirror_hash: mirror,
-        principal: signer.to_string(),
-        prev_hash,
-        created_at: now,
-    });
     Ok(outcome)
+}
+
+/// Различные агенты среди выбранных позиций: именованные по алфавиту,
+/// NULL (общий план) — последним. Детерминированный порядок нужен, чтобы
+/// prev-цепочка receipts была воспроизводима.
+fn agents_of_items(tx: &rusqlite::Transaction<'_>, ids: &[i64]) -> Result<Vec<Option<String>>> {
+    let mut named: Vec<String> = Vec::new();
+    let mut shared = false;
+    for id in ids {
+        let agent: Option<String> = tx.query_row(
+            "SELECT agent FROM proposals WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )?;
+        match agent {
+            Some(alias) => {
+                if !named.contains(&alias) {
+                    named.push(alias);
+                }
+            }
+            None => shared = true,
+        }
+    }
+    named.sort();
+    let mut out: Vec<Option<String>> = named.into_iter().map(Some).collect();
+    if shared {
+        out.push(None);
+    }
+    Ok(out)
 }
 
 /// Mirror текущего pending-состава пакета (для сверки при подписи).
@@ -979,7 +1034,7 @@ pub fn receipts(conn: &Connection) -> Result<Vec<Receipt>> {
         return Ok(Vec::new());
     }
     let mut stmt = conn.prepare(
-        "SELECT id, packet_id, mirror_hash, principal, prev_hash, created_at \
+        "SELECT id, packet_id, mirror_hash, principal, prev_hash, created_at, agent \
          FROM ratification_receipts ORDER BY id",
     )?;
     let rows = stmt.query_map([], |row| {
@@ -990,6 +1045,7 @@ pub fn receipts(conn: &Connection) -> Result<Vec<Receipt>> {
             principal: row.get(3)?,
             prev_hash: row.get(4)?,
             created_at: row.get(5)?,
+            agent: row.get(6)?,
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
@@ -1131,6 +1187,55 @@ mod tests {
         RatificationProposal::new(kind, payload, RatificationProposal::PRIORITY_NORMAL, hash)
     }
 
+    #[test]
+    fn apply_signed_writes_one_receipt_per_agent() {
+        // Живое требование 01.12: агентов много, подпись должна отвечать,
+        // КОГО касалось. Пакет из позиций двух агентов и общей — три receipt,
+        // цепочка сквозная, порядок детерминирован (алфавит, NULL последним).
+        let (_tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let mut a = proposal("correction", "corr A", "pa");
+        a.agent = Some("alpha".into());
+        let mut b = proposal("correction", "corr B", "pb");
+        b.agent = Some("beta".into());
+        let c = proposal("trend", "trend C", "pc");
+        let a = propose(&conn, &a).unwrap();
+        let b = propose(&conn, &b).unwrap();
+        let c = propose(&conn, &c).unwrap();
+        let packet = assemble_packet(
+            &conn,
+            "pkt-agents",
+            &[a.proposal_id, b.proposal_id, c.proposal_id],
+            20,
+        )
+        .unwrap()
+        .unwrap();
+        mark_delivered(&conn, "pkt-agents").unwrap();
+
+        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        assert_eq!(outcome.receipts.len(), 3);
+        let agents: Vec<Option<&str>> = outcome
+            .receipts
+            .iter()
+            .map(|r| r.agent.as_deref())
+            .collect();
+        assert_eq!(
+            agents,
+            vec![Some("alpha"), Some("beta"), None],
+            "именованные по алфавиту, общий план последним"
+        );
+        assert_eq!(outcome.receipts[0].prev_hash, genesis_hash());
+        for pair in outcome.receipts.windows(2) {
+            assert_eq!(
+                pair[1].prev_hash,
+                receipt_hash(&pair[0]),
+                "prev-цепочка сквозная"
+            );
+        }
+        let chain = receipts(&conn).unwrap();
+        assert!(verify_chain(&chain), "chain must verify");
+    }
+
     // ── epic 9-17: наблюдаемость решений (proposal_verdict) ──
 
     #[test]
@@ -1162,7 +1267,7 @@ mod tests {
             true,
         )
         .unwrap();
-        assert!(outcome.receipt.is_some());
+        assert!(outcome.receipts.len() == 1, "receipt written for the reject");
 
         let events = crate::log_capture::collect(&mut rx, "memory.proposal_verdict");
         assert_eq!(events.len(), 2, "one verdict per item, got {events:?}");
@@ -1389,7 +1494,8 @@ mod tests {
         let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
         assert_eq!(outcome.accepted.len(), 2);
         assert!(outcome.rejected.is_empty());
-        let receipt = outcome.receipt.unwrap();
+        assert_eq!(outcome.receipts.len(), 1, "одна общая группа (agent=None)");
+        let receipt = outcome.receipts[0].clone();
         assert_eq!(receipt.packet_id, "pkt-a");
         assert_eq!(receipt.principal, "operator-1");
         assert_eq!(
@@ -1415,7 +1521,11 @@ mod tests {
             .unwrap();
         mark_delivered(&conn, "pkt-b").unwrap();
         let outcome2 = apply_signed(&conn, &rat, &packet2, "operator-1", &[], None, false).unwrap();
-        assert_eq!(outcome2.receipt.unwrap().prev_hash, receipt_hash(&receipt));
+        assert_eq!(
+            outcome2.receipts[0].prev_hash,
+            receipt_hash(&receipt),
+            "второй пакет цепляется на последний receipt первого"
+        );
 
         let chain = receipts(&conn).unwrap();
         assert_eq!(chain.len(), 2);
@@ -1607,6 +1717,7 @@ mod tests {
             kind: "trend".into(),
             payload: payload.into(),
             priority: "normal".into(),
+            agent: None,
         };
         let a = mirror_hash(&[mk(1, "x"), mk(2, "y")]);
         let b = mirror_hash(&[mk(1, "x"), mk(2, "y")]);
