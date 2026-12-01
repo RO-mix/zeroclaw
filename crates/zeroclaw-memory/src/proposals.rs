@@ -819,6 +819,43 @@ pub fn apply_signed(
     let selected: Vec<&PacketItem> = if decisions.is_empty() {
         packet.items.iter().collect()
     } else {
+        // Неоднозначная подпись не применяется частично: если оператор назвал
+        // позицию, которой нет в пакете, — отказ с объяснением, receipt не
+        // пишется. Молчаливое отбрасывание (живой дефект 01.12: «A 1 2» по
+        // однопозиционному пакету одобрило один пункт и не сказало о втором)
+        // ломает доверие к ответу подписанта.
+        let unknown: Vec<u32> = decisions
+            .iter()
+            .map(|(pos, _)| *pos)
+            .filter(|pos| !packet.items.iter().any(|item| item.position == *pos))
+            .collect();
+        if !unknown.is_empty() {
+            // Сколько ещё пакетов ждут подписи — номера позиций пер-пакетные
+            // (всегда с 1 по контигентно), поэтому «A 1 2» через два пакета
+            // по одному пункту до фикса молча одобряло один (живой кейс
+            // 01.12). Подсказка про другие пакеты снимает путаницу сразу.
+            let other_packets: i64 = conn
+                .query_row(
+                    "SELECT COUNT(DISTINCT packet_id) FROM proposals \
+                     WHERE status = 'pending' AND packet_id IS NOT NULL \
+                       AND delivered_at IS NOT NULL AND packet_id <> ?1",
+                    params![packet.packet_id],
+                    |row| row.get(0),
+                )
+                .unwrap_or(0);
+            bail!(
+                "ratification refused: position(s) {} not in active packet (it has {} item(s)); \
+                     {} other packet(s) still await signature (each numbers its positions from 1) — \
+                     sign the active packet, then the next",
+                unknown
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                packet.items.len(),
+                other_packets
+            );
+        }
         packet
             .items
             .iter()
@@ -1201,6 +1238,50 @@ mod tests {
 
     fn proposal(kind: &str, payload: &str, hash: &str) -> RatificationProposal {
         RatificationProposal::new(kind, payload, RatificationProposal::PRIORITY_NORMAL, hash)
+    }
+
+    #[test]
+    fn apply_signed_refuses_unknown_positions_without_touching_state() {
+        // Живой дефект 01.12: «A 1 2» по однопозиционному пакету молча
+        // одобряло позицию 1 и отбрасывало 2. Теперь — отказ целиком,
+        // receipt не пишется, позиция остаётся pending.
+        let (_tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let a = propose(&conn, &proposal("correction", "corr A", "ua")).unwrap();
+        let packet = assemble_packet(&conn, "pkt-unk", &[a.proposal_id], 20)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-unk").unwrap();
+
+        let err = apply_signed(
+            &conn,
+            &rat,
+            &packet,
+            "operator-1",
+            &[(1, ItemDecision::Accept), (2, ItemDecision::Accept)],
+            None,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("position(s) 2 not in active packet"),
+            "refusal names the unknown position: {err}"
+        );
+        assert!(
+            err.contains("0 other packet(s) still await signature"),
+            "refusal tells how many other packets wait (each numbering from 1): {err}"
+        );
+        // Состояние не тронуто: позиция pending, receipt нет.
+        let status: String = conn
+            .query_row(
+                "SELECT status FROM proposals WHERE packet_id = 'pkt-unk'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "pending");
+        assert_eq!(receipts(&conn).unwrap().len(), 0);
     }
 
     #[test]

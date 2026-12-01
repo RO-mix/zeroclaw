@@ -1229,7 +1229,8 @@ async fn create_memory_for_agent_inner(
         });
     }
 
-    let scoped = AgentScopedMemory::new_with_grants(inner_arc, bound_id, grants);
+    let scoped = AgentScopedMemory::new_with_grants(inner_arc, bound_id, grants)
+        .with_agent_alias(agent_alias);
     Ok(wrap_in_retrieval_pipeline(Arc::new(scoped), &config.memory))
 }
 

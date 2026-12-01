@@ -42,6 +42,11 @@ pub struct AgentScopedMemory {
     /// The bound agent is always inserted with `None` so it sees all of its
     /// own rows regardless of sibling grants.
     allowed_categories: HashMap<String, Option<HashSet<String>>>,
+    /// Канонический alias агента (из конфига) для человекочитаемой
+    /// атрибуции предложений ратификации. UUID в `agent_id` — внутренняя
+    /// колонка памяти; оператору в пакетах и receipts нужен alias
+    /// (живой дефект 01.12: receipt нёс нечитаемый UUID).
+    agent_alias: Option<String>,
 }
 
 impl AgentScopedMemory {
@@ -55,6 +60,15 @@ impl AgentScopedMemory {
             .into_iter()
             .map(AgentMemoryGrant::unrestricted);
         Self::new_with_grants(inner, agent_id, grants)
+    }
+
+    /// Человекочитаемая атрибуция предложений ратификации: proposals.agent
+    /// будет нести alias агента, а не UUID. Дублирования состояния нет —
+    /// alias передаётся из канонического конфига на фабрике.
+    #[must_use]
+    pub fn with_agent_alias(mut self, alias: impl Into<String>) -> Self {
+        self.agent_alias = Some(alias.into());
+        self
     }
 
     /// Construct a scoped wrapper with per-agent category grants.
@@ -88,6 +102,7 @@ impl AgentScopedMemory {
             agent_id,
             allowed_agent_ids,
             allowed_categories,
+            agent_alias: None,
         }
     }
 
@@ -593,10 +608,14 @@ impl Memory for AgentScopedMemory {
         proposal: &zeroclaw_api::memory_traits::RatificationProposal,
     ) -> Result<bool> {
         // Авторство суждения — агент обзвона: очередь общая (brain.db),
-        // поле agent фиксирует, чей ход породил предложение.
+        // поле agent фиксирует, чей ход породил предложение. Атрибуция —
+        // канонический alias (передан фабрикой из конфига), не UUID: пакеты
+        // и receipts читает оператор.
         let scoped = match &proposal.agent {
             Some(_) => proposal.clone(),
-            None => proposal.clone().with_agent(self.agent_id.clone()),
+            None => proposal
+                .clone()
+                .with_agent(self.agent_alias.clone().unwrap_or_else(|| self.agent_id.clone())),
         };
         self.inner.propose_ratification(&scoped).await
     }
@@ -701,6 +720,33 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let mem = SqliteMemory::new("test", tmp.path()).unwrap();
         (tmp, Arc::new(mem))
+    }
+
+    #[tokio::test]
+    async fn propose_ratification_stamps_canonical_alias_not_uuid() {
+        // Живой дефект 01.12: proposals.agent нёс UUID вместо alias —
+        // нечитабельно в пакетах и receipts. with_agent_alias (фабрика
+        // передаёт канонический alias из конфига) фиксирует атрибуцию.
+        let (tmp, inner) = fresh_sqlite();
+        let db_path = crate::receipts::brain_db_path(tmp.path());
+        let scoped = AgentScopedMemory::new(inner, "uuid-of-agent-7", Vec::<String>::new())
+            .with_agent_alias("gpu_counsel");
+        let proposal = zeroclaw_api::memory_traits::RatificationProposal::new(
+            "correction",
+            "payload",
+            zeroclaw_api::memory_traits::RatificationProposal::PRIORITY_HIGHEST,
+            crate::proposals::source_hash(&["alias-stamp"]),
+        );
+        assert!(scoped.propose_ratification(&proposal).await.unwrap());
+        let conn = rusqlite::Connection::open(db_path).unwrap();
+        let agent: Option<String> = conn
+            .query_row(
+                "SELECT agent FROM proposals WHERE source_hash = ?1",
+                [crate::proposals::source_hash(&["alias-stamp"])],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(agent.as_deref(), Some("gpu_counsel"));
     }
 
     /// The query text alone maps to the live vector axis. Stored rows stay
