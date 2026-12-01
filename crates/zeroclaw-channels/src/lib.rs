@@ -27,8 +27,6 @@ pub mod util;
 pub mod acp_channel;
 pub mod cli;
 pub mod link_enricher;
-pub mod transcription;
-pub mod tts;
 pub mod voice;
 
 // Feature-gated channels
@@ -54,8 +52,6 @@ pub mod git;
 pub mod gmail_push;
 #[cfg(feature = "channel-imessage")]
 pub mod imessage;
-#[cfg(feature = "channel-irc")]
-pub mod irc;
 #[cfg(feature = "channel-lark")]
 pub mod lark;
 #[cfg(feature = "channel-line")]
@@ -87,8 +83,6 @@ pub mod telegram;
 #[cfg(feature = "channel-telegram")]
 pub(crate) mod telegram_rate_limit;
 pub(crate) mod telegram_reply_gate;
-#[cfg(feature = "channel-twitch")]
-pub mod twitch;
 #[cfg(feature = "channel-twitter")]
 pub mod twitter;
 #[cfg(feature = "channel-voice-call")]
