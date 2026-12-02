@@ -3,7 +3,8 @@
 //! break a circular dependency between the channels and agent modules.
 
 use crate::agent::prompt::{
-    PROJECT_CONTEXT_HEADER, TIMESTAMP_ORIENTATION, append_timestamp_orientation,
+    INSTRUCTION_SCOPE_PROMPT, PROJECT_CONTEXT_HEADER, TIMESTAMP_ORIENTATION,
+    append_timestamp_orientation,
 };
 use crate::identity;
 use crate::security::AutonomyLevel;
@@ -307,6 +308,13 @@ pub fn build_system_prompt_with_mode_and_effective_tools(
         bootstrap_max_chars,
         inject_memory,
     );
+
+    // ── 0a-bis. Instruction scope / persona stability ──────────
+    // Same constant the channel SystemPromptBuilder renders as
+    // `InstructionScopeSection`, so both paths enforce one policy: a single
+    // chat message cannot suspend the identity files' standing rules.
+    prompt.push_str(INSTRUCTION_SCOPE_PROMPT);
+    prompt.push('\n');
 
     // ── 0b. Tool Honesty ───────────────────────────────────────
     if has_tools {
@@ -659,6 +667,9 @@ pub fn finalize_system_prompt(mut prompt: String, max_chars: usize) -> String {
 /// `SystemPromptBuilder` skips the Tool Honesty/Tools sections when empty and
 /// has no "Your Task" section, so Safety directly follows identity there; in
 /// the direct builder one of the earlier markers always matches first.
+/// The instruction-scope section (`INSTRUCTION_SCOPE_PROMPT`) renders between
+/// Project Context and these markers on both builders, so it sits inside the
+/// protected zone and is counted in `total_chars`.
 const POST_IDENTITY_SECTION_MARKERS: &[&str] = &[
     "\n## CRITICAL: Tool Honesty",
     "\n## Tools",
@@ -1702,6 +1713,42 @@ mod tests {
     }
 
     #[test]
+    fn direct_builder_renders_instruction_scope_after_identity_before_tools() {
+        let workspace = tempfile::TempDir::new().expect("tempdir");
+        std::fs::write(workspace.path().join("SOUL.md"), "SOUL_MARKER").expect("write SOUL.md");
+
+        let prompt = build_system_prompt_with_mode_and_autonomy(
+            workspace.path(),
+            "local-model",
+            &[("shell", "run a command")],
+            &[],
+            None,
+            Some(8_000),
+            Some(&zeroclaw_config::schema::RiskProfileConfig::default()),
+            false,
+            SkillsPromptInjectionMode::Full,
+            false,
+            0,
+            true,
+            false,
+            None,
+        );
+
+        let identity = prompt.find("SOUL_MARKER").expect("identity content");
+        let scope = prompt
+            .find("## Instruction Scope and Persona Stability")
+            .expect("instruction-scope section");
+        let honesty = prompt
+            .find("## CRITICAL: Tool Honesty")
+            .expect("tool honesty");
+        // Same constant as the channel SystemPromptBuilder: both paths must
+        // carry one policy, placed right after the identity files it governs.
+        assert!(prompt.contains(INSTRUCTION_SCOPE_PROMPT.trim()));
+        assert!(identity < scope);
+        assert!(scope < honesty);
+    }
+
+    #[test]
     fn truncate_bootstrap_content_matches_injection_cut() {
         let content = format!("\n  {}\n  ", "界".repeat(7_000));
 
@@ -2081,9 +2128,11 @@ mod tests {
 
         // Case 3 (builder parity): the direct builder assembles the zone the
         // stop-crane measures. An over-budget no-tools prompt must report
-        // total_chars equal to the real rendered `## Project Context`
-        // section — dropping "\n## Your Task" from POST_IDENTITY_SECTION_MARKERS
-        // would extend the measured zone to `## Safety` and break this count.
+        // total_chars equal to the real rendered identity zone — `## Project
+        // Context` plus the instruction-scope section that follows it, up to
+        // the first post-identity builder marker. Dropping "\n## Your Task"
+        // from POST_IDENTITY_SECTION_MARKERS would extend the measured zone
+        // to `## Safety` and break this count.
         let workspace = tempfile::TempDir::new().expect("tempdir");
         std::fs::write(workspace.path().join("AGENTS.md"), "i".repeat(2_000))
             .expect("write AGENTS.md");
@@ -2105,15 +2154,23 @@ mod tests {
                 None,
             )
         };
-        // No-tools layout: the zone directly precedes "## Your Task", then
-        // "## Safety". Measure the real section span on an under-budget build.
+        // No-tools layout: the zone (Project Context + instruction scope)
+        // directly precedes "## Your Task", then "## Safety". Measure the
+        // real zone span on an under-budget build with the same marker set
+        // the stop-crane uses.
         let assembled = build(10_000);
         let zone_start = assembled
             .find("## Project Context")
             .expect("project context header");
-        let zone_end = assembled[zone_start..]
-            .find("\n## ")
-            .map_or(assembled.len(), |offset| zone_start + offset);
+        let zone_end = super::POST_IDENTITY_SECTION_MARKERS
+            .iter()
+            .filter_map(|marker| {
+                assembled[zone_start..]
+                    .find(marker)
+                    .map(|offset| zone_start + offset)
+            })
+            .min()
+            .unwrap_or(assembled.len());
         let expected_zone_chars = assembled[zone_start..zone_end].chars().count();
         assert!(
             assembled.contains("\n## Your Task"),
