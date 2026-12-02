@@ -8864,6 +8864,10 @@ enum MemoryCommands {
     Get {
         key: String,
     },
+    /// Explain a memory entry: supersession chain and provenance refs
+    Explain {
+        key: String,
+    },
     /// Show memory backend statistics and health
     Stats,
     /// Clear memories by category, by key, or clear all

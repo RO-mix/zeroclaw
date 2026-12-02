@@ -47,6 +47,7 @@ pub async fn handle_command(command: crate::MemoryCommands, config: &Config) -> 
             offset,
         } => handle_list(config, category, session, limit, offset).await,
         crate::MemoryCommands::Get { key } => handle_get(config, &key).await,
+        crate::MemoryCommands::Explain { key } => handle_explain(config, &key).await,
         crate::MemoryCommands::Stats => handle_stats(config).await,
         crate::MemoryCommands::Clear { key, category, yes } => {
             handle_clear(config, key, category, yes).await
@@ -209,6 +210,138 @@ async fn handle_get(config: &Config, key: &str) -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+/// `zeroclaw memory explain <key>` — read-only объяснение записи (эпик 9-20):
+/// supersession-цепочка и provenance-рёбра из brain.db напрямую, без фабрики
+/// памяти (как handle_stats — никакого hygiene на старте). SQLite-чтение
+/// уходит в spawn_blocking, чтобы не держать рантайм-поток на busy-timeout.
+async fn handle_explain(config: &Config, key: &str) -> Result<()> {
+    let db_path = zeroclaw_memory::receipts::brain_db_path(&config.data_dir);
+    let key_owned = key.to_string();
+    let explanation = tokio::task::spawn_blocking(move || {
+        zeroclaw_memory::explain::explain_at(&db_path, &key_owned)
+    })
+    .await??;
+    let Some(ex) = explanation else {
+        println!(
+            "{}",
+            mt_args(
+                "cli-memory-key-not-found",
+                &[("key", key)],
+                "No memory entry found for key"
+            )
+        );
+        return Ok(());
+    };
+
+    let archived_note = if ex.record.archived {
+        format!(" {}", mt("cli-memory-explain-archived", "(archived)"))
+    } else {
+        String::new()
+    };
+    println!(
+        "{}",
+        mt_args(
+            "cli-memory-key",
+            &[("value", &style(&ex.record.key).white().bold().to_string())],
+            "Key"
+        )
+    );
+    println!(
+        "{}",
+        mt_args(
+            "cli-memory-category",
+            &[("value", &ex.record.category)],
+            "Category"
+        )
+    );
+    println!(
+        "{}",
+        mt_args(
+            "cli-memory-timestamp",
+            &[("value", &ex.record.created_at)],
+            "Timestamp"
+        )
+    );
+    if !archived_note.is_empty() {
+        println!("Status:{}", archived_note);
+    }
+    println!("  {}", ex.record.preview);
+
+    let line = |r: &zeroclaw_memory::explain::ExplainedRecord| {
+        let tail = if r.archived {
+            format!(" {}", mt("cli-memory-explain-archived", "(archived)"))
+        } else {
+            String::new()
+        };
+        format!("- {} [{}] {}{}", r.key, r.category, r.created_at, tail)
+    };
+
+    if !ex.older.is_empty() || !ex.newer.is_empty() || ex.broken_link.is_some() {
+        println!(
+            "\n{}",
+            mt(
+                "cli-memory-explain-chain",
+                "Supersession chain (oldest first):"
+            )
+        );
+        for r in &ex.older {
+            println!("{}", line(r));
+        }
+        println!(
+            "→ {} [{}] {}{}",
+            ex.record.key,
+            ex.record.category,
+            mt("cli-memory-explain-current", "(this record)"),
+            archived_note
+        );
+        for r in &ex.newer {
+            println!("{}", line(r));
+        }
+        if let Some(missing) = &ex.broken_link {
+            println!(
+                "- {}",
+                mt_args(
+                    "cli-memory-explain-missing",
+                    &[("key", missing)],
+                    "(missing record: the chain points at a key that is not in the database)"
+                )
+            );
+        }
+    }
+
+    if !ex.refs_out.is_empty() {
+        println!(
+            "\n{}",
+            mt("cli-memory-explain-refs-out", "This record references:")
+        );
+        for target in &ex.refs_out {
+            println!("- {target}");
+        }
+    }
+    if !ex.refs_in.is_empty() {
+        println!("\n{}", mt("cli-memory-explain-refs-in", "Referenced by:"));
+        for source in &ex.refs_in {
+            println!("- {source}");
+        }
+    }
+    if ex.older.is_empty()
+        && ex.newer.is_empty()
+        && ex.refs_out.is_empty()
+        && ex.refs_in.is_empty()
+        && ex.broken_link.is_none()
+        && !ex.record.archived
+    {
+        println!(
+            "{}",
+            mt(
+                "cli-memory-explain-no-history",
+                "No supersession history and no references."
+            )
+        );
+    }
     Ok(())
 }
 

@@ -18,6 +18,7 @@ pub mod consolidation;
 pub mod decay;
 pub mod dedup;
 use zeroclaw_providers::embedding as embeddings;
+pub mod explain;
 pub mod graph_feeder;
 pub mod hygiene;
 pub mod importance;

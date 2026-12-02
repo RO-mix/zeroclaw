@@ -932,6 +932,12 @@ pub enum MemoryCommands {
         /// Memory key to look up
         key: String,
     },
+    /// Explain a memory entry: supersession chain (what it replaced, what
+    /// replaced it) and provenance refs from the memory reference graph
+    Explain {
+        /// Memory key to explain
+        key: String,
+    },
     /// Show memory backend statistics and health
     Stats,
     /// Clear memories by category, by key, or clear all

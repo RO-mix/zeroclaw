@@ -1407,3 +1407,11 @@ tool-git-operations-error-docker-runtime-write-unsupported = Git 写入命令在
 
 turn-context-window-exceeded-error = 本次请求超过所选模型的上下文容量。请减少请求内容或启用的工具，或选择上下文容量更大的模型。
 cron-agent-job-failed = 定时任务未能完成，请重试或联系管理员查看日志。
+cli-memory-explain-about = 解释一条记忆条目：替换链与来源引用
+cli-memory-explain-chain = 替换链（从旧到新）：
+cli-memory-explain-current = （当前记录）
+cli-memory-explain-archived = （已归档）
+cli-memory-explain-refs-out = 此记录引用：
+cli-memory-explain-refs-in = 被以下记录引用：
+cli-memory-explain-no-history = 没有替换历史，也没有引用。
+cli-memory-explain-missing = （缺少记录 {$key}：链条指向数据库中不存在的键）
