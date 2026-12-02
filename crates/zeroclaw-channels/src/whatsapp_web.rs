@@ -2029,7 +2029,6 @@ impl WhatsAppWebChannel {
                 conversation_scope,
                 references: Vec::new(),
                 voice_origin: false,
-                edited: false,
             })
             .await
         {
@@ -5079,7 +5078,6 @@ fn vote_message(
     passive_group_context: bool,
     is_group: bool,
 ) -> ChannelMessage {
-    in_reply_to_bot: false,
     use zeroclaw_api::channel::PollVoteReply;
     let (addressed, reply_target) = match vote_reply {
         PollVoteReply::Ignore => (false, poll_chat.to_string()),
@@ -5087,6 +5085,8 @@ fn vote_message(
         PollVoteReply::Direct => (true, voter.to_non_ad_string()),
     };
     ChannelMessage {
+        in_reply_to_bot: false,
+        edited: false,
         id: uuid::Uuid::new_v4().to_string(),
         channel: "whatsapp".to_string(),
         channel_alias: Some(alias.to_string()),
