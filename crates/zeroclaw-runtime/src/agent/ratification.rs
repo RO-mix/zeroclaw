@@ -61,32 +61,95 @@ pub struct Signature {
 /// (parse_bare_confirmation), иначе разговорное «да» в канале principal
 /// поглощалось бы подписантом (виза 01.12).
 const ACCEPT_VERBS: &[&str] = &[
-    "утверждаю", "подтверждаю", "approve", "accepted", "accept", "confirm", "confirmed",
+    "утверждаю",
+    "подтверждаю",
+    "approve",
+    "accepted",
+    "accept",
+    "confirm",
+    "confirmed",
 ];
 /// Глаголы отклонения (ru/en), lowercase. Голые «нет»/«no» — по той же
 /// причине только через реплай-гейт.
 const REJECT_VERBS: &[&str] = &[
-    "отклоняю", "отклоняется", "reject", "rejected", "decline", "declined", "refuse",
+    "отклоняю",
+    "отклоняется",
+    "reject",
+    "rejected",
+    "decline",
+    "declined",
+    "refuse",
 ];
 /// Слова «все позиции» (ru/en), lowercase.
 const ALL_ITEMS_WORDS: &[&str] = &["оба", "обе", "все", "всё", "all", "both"];
 /// Решения меню-формы «N: да/нет» (ru/en), lowercase.
-const MENU_ACCEPT_WORDS: &[&str] =
-    &["да", "yes", "утверждаю", "подтверждаю", "approve", "accept", "confirm"];
-const MENU_REJECT_WORDS: &[&str] =
-    &["нет", "no", "отклоняю", "reject", "decline", "refuse"];
+const MENU_ACCEPT_WORDS: &[&str] = &[
+    "да",
+    "yes",
+    "утверждаю",
+    "подтверждаю",
+    "approve",
+    "accept",
+    "confirm",
+];
+const MENU_REJECT_WORDS: &[&str] = &["нет", "no", "отклоняю", "reject", "decline", "refuse"];
 /// Числительные словами (1-10, ru/en, порядковые и количественные) → позиция.
 const NUMBER_WORDS: &[(&str, u32)] = &[
-    ("первый", 1), ("первое", 1), ("первая", 1), ("один", 1), ("first", 1), ("1st", 1),
-    ("второй", 2), ("второе", 2), ("вторая", 2), ("два", 2), ("second", 2), ("2nd", 2),
-    ("третий", 3), ("третье", 3), ("третья", 3), ("три", 3), ("third", 3), ("3rd", 3),
-    ("четвертый", 4), ("четвёртый", 4), ("четвертое", 4), ("четвёртое", 4), ("четыре", 4), ("fourth", 4), ("4th", 4),
-    ("пятый", 5), ("пятое", 5), ("пять", 5), ("fifth", 5), ("5th", 5),
-    ("шестой", 6), ("шестое", 6), ("шесть", 6), ("sixth", 6), ("6th", 6),
-    ("седьмой", 7), ("седьмое", 7), ("семь", 7), ("seventh", 7), ("7th", 7),
-    ("восьмой", 8), ("восьмое", 8), ("восемь", 8), ("eighth", 8), ("8th", 8),
-    ("девятый", 9), ("девятое", 9), ("девять", 9), ("ninth", 9), ("9th", 9),
-    ("десятый", 10), ("десятое", 10), ("десять", 10), ("tenth", 10), ("10th", 10),
+    ("первый", 1),
+    ("первое", 1),
+    ("первая", 1),
+    ("один", 1),
+    ("first", 1),
+    ("1st", 1),
+    ("второй", 2),
+    ("второе", 2),
+    ("вторая", 2),
+    ("два", 2),
+    ("second", 2),
+    ("2nd", 2),
+    ("третий", 3),
+    ("третье", 3),
+    ("третья", 3),
+    ("три", 3),
+    ("third", 3),
+    ("3rd", 3),
+    ("четвертый", 4),
+    ("четвёртый", 4),
+    ("четвертое", 4),
+    ("четвёртое", 4),
+    ("четыре", 4),
+    ("fourth", 4),
+    ("4th", 4),
+    ("пятый", 5),
+    ("пятое", 5),
+    ("пять", 5),
+    ("fifth", 5),
+    ("5th", 5),
+    ("шестой", 6),
+    ("шестое", 6),
+    ("шесть", 6),
+    ("sixth", 6),
+    ("6th", 6),
+    ("седьмой", 7),
+    ("седьмое", 7),
+    ("семь", 7),
+    ("seventh", 7),
+    ("7th", 7),
+    ("восьмой", 8),
+    ("восьмое", 8),
+    ("восемь", 8),
+    ("eighth", 8),
+    ("8th", 8),
+    ("девятый", 9),
+    ("девятое", 9),
+    ("девять", 9),
+    ("ninth", 9),
+    ("9th", 9),
+    ("десятый", 10),
+    ("десятое", 10),
+    ("десять", 10),
+    ("tenth", 10),
+    ("10th", 10),
 ];
 
 /// Союзы-разделители между позициями («первое и третье», «1 and 3»).
@@ -99,7 +162,10 @@ const BARE_CONFIRM_WORDS: &[(&str, bool)] =
 fn trim_token(token: &str) -> String {
     token
         .trim_matches(|c: char| {
-            matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | '«' | '»' | '"' | '\'' | '(' | ')')
+            matches!(
+                c,
+                ',' | '.' | ';' | ':' | '!' | '?' | '«' | '»' | '"' | '\'' | '(' | ')'
+            )
         })
         .to_lowercase()
 }
@@ -332,12 +398,11 @@ pub fn intercept_operator_signature(
     // Глагольные и меню-формы — всегда; голые «да»/«нет»/«yes»/«no» —
     // только реплаем на сообщение бота (виза 01.12): разговорное
     // подтверждение в канале principal не должно поглощаться подписантом.
-    let signature = parse_signature(content)
-        .or(if in_reply_to_bot {
-            parse_bare_confirmation(content)
-        } else {
-            None
-        })?;
+    let signature = parse_signature(content).or(if in_reply_to_bot {
+        parse_bare_confirmation(content)
+    } else {
+        None
+    })?;
     let is_principal = !ratification.principal.is_empty()
         && (sender == ratification.principal
             || platform_sender_id == Some(ratification.principal.as_str()));
@@ -1426,10 +1491,17 @@ mod tests {
         // пунктуация игнорируются. Голые «да»/«нет»/«yes»/«no» сюда не
         // входят — только реплай-гейт (parse_bare_confirmation).
         for text in [
-            "утверждаю", "Подтверждаю.",
-            "approve", "Accept", "confirm.", "CONFIRMED!",
-            "утверждаю оба", "Утверждаю все", "утверждаю всё.",
-            "approve all", "Accept both!",
+            "утверждаю",
+            "Подтверждаю.",
+            "approve",
+            "Accept",
+            "confirm.",
+            "CONFIRMED!",
+            "утверждаю оба",
+            "Утверждаю все",
+            "утверждаю всё.",
+            "approve all",
+            "Accept both!",
         ] {
             let sig = parse_signature(text).unwrap_or_else(|| panic!("{text:?} must parse"));
             assert!(sig.accept, "{text:?} accepts");
@@ -1437,9 +1509,13 @@ mod tests {
         }
 
         for text in [
-            "отклоняю", "Отклоняется.",
-            "reject", "Decline.", "REFUSE!",
-            "отклоняю все: пакет мимо", "reject all: not now",
+            "отклоняю",
+            "Отклоняется.",
+            "reject",
+            "Decline.",
+            "REFUSE!",
+            "отклоняю все: пакет мимо",
+            "reject all: not now",
         ] {
             let sig = parse_signature(text).unwrap_or_else(|| panic!("{text:?} must parse"));
             assert!(!sig.accept, "{text:?} rejects");
@@ -1546,8 +1622,7 @@ mod tests {
         proposals::mark_delivered(&conn, "pkt-gate").unwrap();
         drop(conn);
 
-        let free_standing =
-            intercept_operator_signature(&config, "operator-1", None, "да", false);
+        let free_standing = intercept_operator_signature(&config, "operator-1", None, "да", false);
         assert!(
             free_standing.is_none(),
             "голое «да» без реплая не консумируется подписантом"
@@ -1578,8 +1653,12 @@ mod tests {
         let mk = |payload: &str, h: &str| {
             RatificationProposal::new("trend", payload, "normal", proposals::source_hash(&[h]))
         };
-        let a = proposals::propose(&conn, &mk("trend A", "mA")).unwrap().proposal_id;
-        let b = proposals::propose(&conn, &mk("trend B", "mB")).unwrap().proposal_id;
+        let a = proposals::propose(&conn, &mk("trend A", "mA"))
+            .unwrap()
+            .proposal_id;
+        let b = proposals::propose(&conn, &mk("trend B", "mB"))
+            .unwrap()
+            .proposal_id;
         proposals::assemble_packet(&conn, "pkt-menu", &[a, b], 20)
             .unwrap()
             .unwrap();
@@ -1596,7 +1675,9 @@ mod tests {
         let conn = db_conn(&tmp);
         let statuses: Vec<(i64, String)> = {
             let mut stmt = conn
-                .prepare("SELECT id, status FROM proposals WHERE packet_id = 'pkt-menu' ORDER BY id")
+                .prepare(
+                    "SELECT id, status FROM proposals WHERE packet_id = 'pkt-menu' ORDER BY id",
+                )
                 .unwrap();
             stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
                 .unwrap()
@@ -1654,15 +1735,21 @@ mod tests {
                 ..MemoryRatificationConfig::default()
             },
         );
-        let reply =
-            intercept_operator_signature(&config, "ramrambaba", Some("5807828470"), "утверждаю", false);
+        let reply = intercept_operator_signature(
+            &config,
+            "ramrambaba",
+            Some("5807828470"),
+            "утверждаю",
+            false,
+        );
         let reply = reply.unwrap_or_default();
         assert!(
             !reply.is_empty(),
             "principal named by numeric id must be matched via platform_sender_id"
         );
         // username, не совпадающий с principal, всё ещё чужой:
-        let none = intercept_operator_signature(&config, "ramrambaba", Some("999"), "утверждаю", false);
+        let none =
+            intercept_operator_signature(&config, "ramrambaba", Some("999"), "утверждаю", false);
         assert!(none.is_none(), "non-principal must not intercept the turn");
     }
 
@@ -1695,9 +1782,14 @@ mod tests {
         proposals::mark_delivered(&conn, "pkt-id").unwrap();
         drop(conn);
 
-        let reply =
-            intercept_operator_signature(&config, "ramrambaba", Some("5807828470"), "утверждаю", false)
-                .unwrap();
+        let reply = intercept_operator_signature(
+            &config,
+            "ramrambaba",
+            Some("5807828470"),
+            "утверждаю",
+            false,
+        )
+        .unwrap();
         assert!(
             reply.contains("pkt-id"),
             "reply names the accepted packet: {reply}"
@@ -1708,7 +1800,9 @@ mod tests {
         );
         let conn = db_conn(&tmp);
         let receipts: i64 = conn
-            .query_row("SELECT COUNT(*) FROM ratification_receipts", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM ratification_receipts", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(receipts, 1, "receipt written for id-matched principal");
         let receipt_agent: Option<String> = conn
@@ -1749,7 +1843,8 @@ mod tests {
         drop(conn);
 
         // «утверждаю» от principal → всё принято, receipt есть.
-        let reply = intercept_operator_signature(&config, "operator-1", None, "утверждаю", false).unwrap();
+        let reply =
+            intercept_operator_signature(&config, "operator-1", None, "утверждаю", false).unwrap();
         assert!(reply.contains("pkt-1"), "reply names the packet: {reply}");
         let conn = db_conn(&tmp);
         let stats = proposals::counts(&conn).unwrap();
@@ -1777,9 +1872,14 @@ mod tests {
         proposals::mark_delivered(&conn, "pkt-2").unwrap();
         drop(conn);
 
-        let reply =
-            intercept_operator_signature(&config, "operator-1", None, "отклоняю 2: не подтверждаю", false)
-                .unwrap();
+        let reply = intercept_operator_signature(
+            &config,
+            "operator-1",
+            None,
+            "отклоняю 2: не подтверждаю",
+            false,
+        )
+        .unwrap();
         assert!(!reply.is_empty());
         let conn = db_conn(&tmp);
         let stats = proposals::counts(&conn).unwrap();

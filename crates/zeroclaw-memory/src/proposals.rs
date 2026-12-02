@@ -937,10 +937,7 @@ pub fn apply_signed(
             let item_agent = item.agent.as_deref().unwrap_or("-");
             episode_content = format!(
                 "[packet {} | signed {} | agent {}] {}",
-                packet.packet_id,
-                signer,
-                item_agent,
-                episode_content
+                packet.packet_id, signer, item_agent, episode_content
             );
         };
         // Исход — эпизодом: accepted → Core (исход задеплоирован), rejected →
@@ -1016,8 +1013,14 @@ pub fn apply_signed(
             ],
         )?;
         let receipt_id = tx.last_insert_rowid();
-        prev_hash = receipt_hash(&Receipt { id: receipt_id, ..receipt.clone() });
-        outcome.receipts.push(Receipt { id: receipt_id, ..receipt });
+        prev_hash = receipt_hash(&Receipt {
+            id: receipt_id,
+            ..receipt.clone()
+        });
+        outcome.receipts.push(Receipt {
+            id: receipt_id,
+            ..receipt
+        });
     }
     tx.commit()?;
     // Наблюдаемость решений (9-17): вердикты — строго ПОСЛЕ commit, событие
@@ -1364,7 +1367,10 @@ mod tests {
             true,
         )
         .unwrap();
-        assert!(outcome.receipts.len() == 1, "receipt written for the reject");
+        assert!(
+            outcome.receipts.len() == 1,
+            "receipt written for the reject"
+        );
 
         let events = crate::log_capture::collect(&mut rx, "memory.proposal_verdict");
         assert_eq!(events.len(), 2, "one verdict per item, got {events:?}");

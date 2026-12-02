@@ -613,9 +613,11 @@ impl Memory for AgentScopedMemory {
         // и receipts читает оператор.
         let scoped = match &proposal.agent {
             Some(_) => proposal.clone(),
-            None => proposal
-                .clone()
-                .with_agent(self.agent_alias.clone().unwrap_or_else(|| self.agent_id.clone())),
+            None => proposal.clone().with_agent(
+                self.agent_alias
+                    .clone()
+                    .unwrap_or_else(|| self.agent_id.clone()),
+            ),
         };
         self.inner.propose_ratification(&scoped).await
     }

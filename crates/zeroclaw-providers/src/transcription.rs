@@ -150,7 +150,7 @@ pub(crate) struct TranscriptionError {
 impl TranscriptionError {
     fn permanent(message: impl Into<String>) -> Self {
         Self {
-                    kind: TranscriptionFailure::Permanent,
+            kind: TranscriptionFailure::Permanent,
             message: message.into(),
         }
     }
@@ -159,7 +159,7 @@ impl TranscriptionError {
     /// [`classify_transcription_http_status`]).
     fn from_status(status: reqwest::StatusCode, message: impl Into<String>) -> Self {
         Self {
-                    kind: classify_transcription_http_status(status),
+            kind: classify_transcription_http_status(status),
             message: message.into(),
         }
     }
@@ -170,7 +170,7 @@ impl TranscriptionError {
     /// permanent would acknowledge and drop the audio on a transient fault.
     fn transient(message: impl Into<String>) -> Self {
         Self {
-                    kind: TranscriptionFailure::Transient,
+            kind: TranscriptionFailure::Transient,
             message: message.into(),
         }
     }
