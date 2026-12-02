@@ -603,6 +603,21 @@ impl Memory for AgentScopedMemory {
         self.inner.reindex().await
     }
 
+    async fn add_ref(&self, source_key: &str, target_key: &str) -> Result<()> {
+        // Provenance edges (epic 9-19) go to the shared brain.db reference
+        // graph, like the proposals queue: keys, not content, and no
+        // cross-agent rows are exposed to the caller.
+        self.inner.add_ref(source_key, target_key).await
+    }
+
+    async fn supersede(&self, superseded_ids: &[String], new_id: &str) -> Result<()> {
+        // The trait default is a silent no-op, which left the documented
+        // default-on `conflict_supersede_enabled` soft-hide dead on the
+        // live scoped path (found in 9-19). Forwarding is contained: the
+        // ids come from this scope's own recall candidates.
+        self.inner.supersede(superseded_ids, new_id).await
+    }
+
     async fn propose_ratification(
         &self,
         proposal: &zeroclaw_api::memory_traits::RatificationProposal,
@@ -722,6 +737,57 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let mem = SqliteMemory::new("test", tmp.path()).unwrap();
         (tmp, Arc::new(mem))
+    }
+
+    #[tokio::test]
+    async fn supersede_forwards_through_scope_and_writes_refs() {
+        // Регрессия 9-19: trait-default supersede был тихим no-op на живом
+        // scoped-стеке — soft-hide и рёбра memory_refs не создавались.
+        let (tmp, inner) = fresh_sqlite();
+        let agent = inner.ensure_agent_uuid("alpha").await.unwrap();
+        let scoped = AgentScopedMemory::new(inner, &agent, Vec::<String>::new());
+        scoped
+            .store(
+                "old_fact",
+                "the office is in Denver",
+                MemoryCategory::Core,
+                None,
+            )
+            .await
+            .unwrap();
+        scoped
+            .store(
+                "new_fact",
+                "the office moved to Austin",
+                MemoryCategory::Core,
+                None,
+            )
+            .await
+            .unwrap();
+        let old = scoped.get("old_fact").await.unwrap().expect("old row");
+
+        scoped
+            .supersede(std::slice::from_ref(&old.id), "new_fact")
+            .await
+            .unwrap();
+
+        let conn = rusqlite::Connection::open(crate::receipts::brain_db_path(tmp.path())).unwrap();
+        let marker: Option<String> = conn
+            .query_row(
+                "SELECT superseded_by FROM memories WHERE key = 'old_fact'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(marker.is_some(), "soft-hide reached the backend");
+        let edge: (String, String) = conn
+            .query_row(
+                "SELECT source_key, target_key FROM memory_refs",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(edge, ("new_fact".to_string(), "old_fact".to_string()));
     }
 
     #[tokio::test]

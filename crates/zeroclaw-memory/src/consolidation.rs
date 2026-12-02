@@ -175,6 +175,7 @@ pub async fn consolidate_turn(
             memory_config,
             &result,
             result.memory_update.as_deref(),
+            &history_key,
         )
         .await?;
     }
@@ -241,6 +242,7 @@ pub async fn consolidate_turn(
                             options,
                         )
                         .await?;
+                    add_ref_best_effort(memory, &survivor.key, &history_key).await;
                     return Ok(());
                 }
             }
@@ -280,6 +282,9 @@ pub async fn consolidate_turn(
         memory
             .store_with_options(&mem_key, update, MemoryCategory::Core, None, options)
             .await?;
+        // epic 9-19: Core-факт знает свой источник — ребро на daily-запись
+        // тёрна (проспективно, без бэкфилла).
+        add_ref_best_effort(memory, &mem_key, &history_key).await;
 
         // A: reversible soft-hide of superseded rows (gated, default-on).
         // Факт разрешённого противоречия журналируется как proposal
@@ -377,6 +382,24 @@ async fn record_ratification_signals(
     }
 }
 
+/// Provenance edge Core→source turn (epic 9-19), best-effort: потеря ребра
+/// восстановима следующей консолидацией, ронять запись Core из-за неё нельзя.
+async fn add_ref_best_effort(memory: &dyn Memory, source_key: &str, target_key: &str) {
+    if let Err(e) = memory.add_ref(source_key, target_key).await {
+        ::zeroclaw_log::record!(
+            WARN,
+            ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                .with_attrs(::serde_json::json!({
+                    "error": format!("{}", e),
+                    "source_key": source_key,
+                    "target_key": target_key,
+                })),
+            "memory add_ref skipped"
+        );
+    }
+}
+
 /// Лучшая попытка записи предложения: ошибка очереди не должна ронять
 /// консолидацию. Возвращает `true`, если предложение реально встало в
 /// очередь (нужно слою наблюдаемости 9-17).
@@ -426,6 +449,7 @@ async fn store_typed_facts(
     memory_config: &MemoryConfig,
     result: &ConsolidationResult,
     primary_update: Option<&str>,
+    history_key: &str,
 ) -> anyhow::Result<()> {
     let fact_kind = memory_config
         .types
@@ -502,6 +526,7 @@ async fn store_typed_facts(
                             },
                         )
                         .await?;
+                    add_ref_best_effort(memory, &survivor.key, history_key).await;
                     continue;
                 }
             }
@@ -541,6 +566,7 @@ async fn store_typed_facts(
                 },
             )
             .await?;
+        add_ref_best_effort(memory, &mem_key, history_key).await;
         if memory_config.debug_decisions {
             record_consolidation_decision("typed_facts_stored", "fact", &mem_key, "ok");
         }
@@ -738,6 +764,8 @@ mod tests {
         writes: Mutex<Vec<RecordedWrite>>,
         /// Entries returned from every `recall` call (empty by default).
         recall_entries: Mutex<Vec<MemoryEntry>>,
+        /// Provenance edges passed to `add_ref` (epic 9-19).
+        refs: Mutex<Vec<(String, String)>>,
     }
 
     #[async_trait]
@@ -845,6 +873,13 @@ mod tests {
 
         async fn health_check(&self) -> bool {
             true
+        }
+
+        async fn add_ref(&self, source_key: &str, target_key: &str) -> anyhow::Result<()> {
+            self.refs
+                .lock()
+                .push((source_key.to_string(), target_key.to_string()));
+            Ok(())
         }
     }
 
@@ -985,6 +1020,34 @@ mod tests {
             other => panic!("expected store_with_options for the Core update, got {other:?}"),
         }
         assert!(!writes.iter().any(|w| w.key().starts_with("core_fact_")));
+    }
+
+    #[tokio::test]
+    async fn core_update_records_provenance_ref_to_history_entry() {
+        // epic 9-19 CAP-2: каждая Core-запись консолидации оставляет ребро
+        // на daily-запись тёрна, из которого она родилась.
+        let provider = ScriptedProvider::new(TYPED_RESPONSE);
+        let memory = RecordingMemory::default();
+        let config = MemoryConfig::default();
+
+        run_consolidation(&provider, &memory, &config)
+            .await
+            .unwrap();
+
+        let (daily_key, core_key) = {
+            let writes = memory.writes.lock();
+            assert_eq!(writes.len(), 2);
+            (writes[0].key().to_string(), writes[1].key().to_string())
+        };
+        assert!(daily_key.starts_with("daily_"));
+        assert!(core_key.starts_with("core_"));
+
+        let refs = memory.refs.lock();
+        assert_eq!(
+            refs.as_slice(),
+            [(core_key, daily_key)],
+            "exactly one provenance edge: Core -> the turn's daily record"
+        );
     }
 
     #[tokio::test]

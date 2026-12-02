@@ -339,7 +339,7 @@ fn execute_revision_op(
     let link_refs = |tx: &rusqlite::Transaction, source_key: &str| -> Result<()> {
         for reference in &op.refs {
             tx.execute(
-                "INSERT INTO memory_refs (source_key, target_key, created_at) \
+                "INSERT OR IGNORE INTO memory_refs (source_key, target_key, created_at) \
                  VALUES (?1, ?2, ?3)",
                 rusqlite::params![source_key, reference, now],
             )?;
@@ -2110,6 +2110,69 @@ mod tests {
         // Receipt-цепочка сходится.
         let chain = receipts(&conn).unwrap();
         assert!(verify_chain(&chain));
+    }
+
+    #[test]
+    fn apply_signed_revision_ops_write_memory_refs() {
+        // epic 9-19 CAP-3: dream-операции с refs реально оставляют рёбра
+        // в memory_refs на живом пути apply_signed.
+        let (_tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let now = chrono::Local::now().to_rfc3339();
+        for (id, key) in [
+            ("t1", "core_target"),
+            ("t2", "core_evidence_a"),
+            ("t3", "core_evidence_b"),
+        ] {
+            conn.execute(
+                "INSERT INTO memories (id, key, content, category, created_at, updated_at,
+                    session_id, namespace, importance, agent_id, kind, pinned, tenant_id)
+                 VALUES (?1, ?2, 'fact', 'core', ?3, ?3, NULL, 'default', 0.5,
+                         (SELECT id FROM agents WHERE alias = 'default' LIMIT 1),
+                         NULL, 0, NULL)",
+                params![id, key, now],
+            )
+            .unwrap();
+        }
+        let op = RevisionOp {
+            action: "supersede".to_string(),
+            target: Some("core_target".to_string()),
+            content: Some("deploys happen on Tuesdays".to_string()),
+            rationale: "episodes contradict Monday deploys".to_string(),
+            refs: vec!["core_evidence_a".to_string(), "core_evidence_b".to_string()],
+        };
+        let proposal = RatificationProposal::new(
+            RatificationProposal::KIND_REVISION,
+            serde_json::to_string(&[op]).unwrap(),
+            RatificationProposal::PRIORITY_NORMAL,
+            "rev-refs-1",
+        );
+        let proposal_id = propose(&conn, &proposal).unwrap().proposal_id;
+        let packet = assemble_packet(&conn, "pkt-refs", &[proposal_id], 20)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-refs").unwrap();
+
+        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        assert_eq!(outcome.accepted.len(), 1);
+
+        let mut edges: Vec<(String, String)> = conn
+            .prepare("SELECT source_key, target_key FROM memory_refs ORDER BY target_key")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        edges.dedup();
+        let source = format!("dream_supersede_{proposal_id}");
+        assert_eq!(
+            edges,
+            vec![
+                (source.clone(), "core_evidence_a".to_string()),
+                (source, "core_evidence_b".to_string()),
+            ],
+            "supersede op links the new version to every evidence ref"
+        );
     }
 
     #[test]

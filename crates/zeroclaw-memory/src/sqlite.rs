@@ -388,9 +388,8 @@ impl SqliteMemory {
 
         // External references into memories (epic 9-2): the conversation
         // physical purge in archive retention mode skips any row whose key
-        // appears here. Nothing writes to this table yet — it is created
-        // ahead of the proposals/judgments work so the purge gate can rely
-        // on its existence.
+        // appears here. Writers (epic 9-19): SqliteMemory::supersede /
+        // add_ref and dream revision ops (proposals::execute_revision_op).
         execute_batch_retry(
             conn,
             "CREATE TABLE IF NOT EXISTS memory_refs (
@@ -399,7 +398,9 @@ impl SqliteMemory {
                 target_key TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_memory_refs_target ON memory_refs(target_key);",
+            CREATE INDEX IF NOT EXISTS idx_memory_refs_target ON memory_refs(target_key);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_refs_unique
+                ON memory_refs(source_key, target_key);",
         )
         .with_context(|| "SQLite init_schema failed: CREATE TABLE memory_refs")?;
 
@@ -1923,6 +1924,20 @@ impl SqliteMemory {
     }
 }
 
+/// Resolve a memory row identifier to its `key`. Callers historically mix
+/// row `id` and `key` (recall candidates carry both; consolidation passes
+/// keys), and `memory_refs` plus the hygiene purge gate speak the `key`
+/// namespace — so both columns are probed.
+fn resolve_memory_key(conn: &rusqlite::Connection, id_or_key: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT key FROM memories WHERE key = ?1 \
+         UNION SELECT key FROM memories WHERE id = ?1 LIMIT 1",
+        rusqlite::params![id_or_key],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
 #[async_trait]
 impl Memory for SqliteMemory {
     fn name(&self) -> &str {
@@ -3004,8 +3019,46 @@ impl Memory for SqliteMemory {
         let ids = superseded_ids.to_vec();
         let new_id = new_id.to_string();
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            let mut conn = conn.lock();
+            let tx = conn.transaction()?;
+            crate::conflict::mark_superseded(&tx, &ids, &new_id)?;
+            // epic 9-19: материализуем рёбра «новый → заменённый» в
+            // memory_refs в той же транзакции — запись и связь не
+            // расходятся при сбое.
+            if !ids.is_empty()
+                && let Some(source_key) = resolve_memory_key(&tx, &new_id)
+            {
+                let now = chrono::Local::now().to_rfc3339();
+                for id in &ids {
+                    if let Some(target_key) = resolve_memory_key(&tx, id)
+                        && target_key != source_key
+                    {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO memory_refs (source_key, target_key, created_at) \
+                             VALUES (?1, ?2, ?3)",
+                            rusqlite::params![source_key, target_key, now],
+                        )?;
+                    }
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await?
+    }
+
+    async fn add_ref(&self, source_key: &str, target_key: &str) -> anyhow::Result<()> {
+        let conn = self.conn.clone();
+        let source_key = source_key.to_string();
+        let target_key = target_key.to_string();
+        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
             let conn = conn.lock();
-            crate::conflict::mark_superseded(&conn, &ids, &new_id)
+            conn.execute(
+                "INSERT OR IGNORE INTO memory_refs (source_key, target_key, created_at) \
+                 VALUES (?1, ?2, ?3)",
+                rusqlite::params![source_key, target_key, chrono::Local::now().to_rfc3339()],
+            )?;
+            Ok(())
         })
         .await?
     }
@@ -6467,6 +6520,76 @@ mod tests {
             Some(new.id.as_str()),
             "the loser records who superseded it"
         );
+    }
+
+    #[tokio::test]
+    async fn supersede_writes_memory_refs_edge_in_key_namespace() {
+        // epic 9-19 CAP-1: supersede материализует ребро «новый → старый»
+        // в memory_refs, в namespace `key` (его проверяет hygiene-гейт),
+        // даже когда вызывающий передаёт row id.
+        let (_tmp, mem) = temp_sqlite();
+        mem.store_with_options(
+            "old_fact",
+            "the office is in Denver",
+            MemoryCategory::Core,
+            Some("s"),
+            StoreOptions::default(),
+        )
+        .await
+        .unwrap();
+        mem.store_with_options(
+            "new_fact",
+            "the office moved to Austin",
+            MemoryCategory::Core,
+            Some("s"),
+            StoreOptions::default(),
+        )
+        .await
+        .unwrap();
+        let old = mem.get("old_fact").await.unwrap().expect("old row");
+        let new = mem.get("new_fact").await.unwrap().expect("new row");
+
+        mem.supersede(std::slice::from_ref(&old.id), &new.id)
+            .await
+            .unwrap();
+
+        let conn = rusqlite::Connection::open(_tmp.path().join("memory").join("brain.db"))
+            .expect("open brain.db");
+        let edges: Vec<(String, String)> = conn
+            .prepare("SELECT source_key, target_key FROM memory_refs")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            edges,
+            vec![("new_fact".to_string(), "old_fact".to_string())],
+            "one edge, source and target resolved to keys"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_ref_records_provenance_edge() {
+        // epic 9-19: add_ref пишет ребро с created_at; пустой supersede
+        // рёбер не создаёт.
+        let (_tmp, mem) = temp_sqlite();
+        mem.add_ref("core_x", "daily_y").await.unwrap();
+        mem.supersede(&[], "whatever").await.unwrap();
+
+        let conn = rusqlite::Connection::open(_tmp.path().join("memory").join("brain.db"))
+            .expect("open brain.db");
+        let rows: Vec<(String, String, String)> = conn
+            .prepare("SELECT source_key, target_key, created_at FROM memory_refs")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows.len(), 1, "empty supersede adds no edges");
+        assert_eq!(rows[0].0, "core_x");
+        assert_eq!(rows[0].1, "daily_y");
+        assert!(!rows[0].2.is_empty(), "created_at is stamped");
     }
 
     #[tokio::test]

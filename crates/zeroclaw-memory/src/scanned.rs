@@ -569,6 +569,10 @@ impl<M: Memory> Memory for ScannedMemory<M> {
         self.inner.supersede(superseded_ids, new_id).await
     }
 
+    async fn add_ref(&self, source_key: &str, target_key: &str) -> anyhow::Result<()> {
+        self.inner.add_ref(source_key, target_key).await
+    }
+
     async fn propose_ratification(
         &self,
         proposal: &zeroclaw_api::memory_traits::RatificationProposal,

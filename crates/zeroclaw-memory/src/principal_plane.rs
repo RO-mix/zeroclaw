@@ -114,6 +114,12 @@ impl Memory for PrincipalPlaneMemory {
         self.inner.propose_ratification(proposal).await
     }
 
+    async fn add_ref(&self, source_key: &str, target_key: &str) -> anyhow::Result<()> {
+        // Provenance edges (epic 9-19) live in the shared reference graph;
+        // forwarding them crosses no principal boundary (keys, not content).
+        self.inner.add_ref(source_key, target_key).await
+    }
+
     async fn list(
         &self,
         category: Option<&MemoryCategory>,

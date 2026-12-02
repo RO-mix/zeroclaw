@@ -663,6 +663,19 @@ pub trait Memory: Send + Sync + crate::attribution::Attributable {
         Ok(())
     }
 
+    /// Record a provenance edge "source record references target record"
+    /// in the backend's reference graph (epic 9-19, `memory_refs`).
+    ///
+    /// Keys are `memories.key` values. The hygiene purge gate consults
+    /// these edges for conversation-category rows (the only category
+    /// physically purged today); other categories are not physically
+    /// deleted, so the edge is provenance, not a general survival
+    /// guarantee. Default: no-op, keeping non-SQL backends
+    /// source-compatible.
+    async fn add_ref(&self, _source_key: &str, _target_key: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     /// Propose a judgment-layer item for operator ratification (epic 9-4,
     /// контур RAM).
     ///

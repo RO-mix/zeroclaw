@@ -1139,6 +1139,11 @@ impl Memory for NativeMemoryBinding {
         actual.supersede(superseded_ids, new_id).await
     }
 
+    async fn add_ref(&self, source_key: &str, target_key: &str) -> anyhow::Result<()> {
+        let actual = self.begin_operation();
+        actual.add_ref(source_key, target_key).await
+    }
+
     async fn store_procedural(
         &self,
         messages: &[ProceduralMessage],
