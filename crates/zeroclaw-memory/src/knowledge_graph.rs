@@ -64,6 +64,7 @@ knowledge_enum! {
         Client => "client",
         Contact => "contact",
         Interaction => "interaction",
+        Memory => "memory",
     }
     error = "node type"
 }
@@ -79,6 +80,8 @@ knowledge_enum! {
         ManagesClient => "manages_client",
         ContactOf => "contact_of",
         InteractedWith => "interacted_with",
+        DerivedFrom => "derived_from",
+        Targets => "targets",
     }
     error = "relation"
 }
@@ -318,6 +321,18 @@ impl KnowledgeGraph {
 
     /// Add a directed edge between two nodes.
     pub fn add_edge(&self, from_id: &str, to_id: &str, relation: Relation) -> anyhow::Result<()> {
+        self.add_edge_counted(from_id, to_id, relation).map(|_| ())
+    }
+
+    /// Как [`KnowledgeGraph::add_edge`], но сообщает, вставлено ли ребро
+    /// (false — такое ребро уже было). Нужен фидеру 9-24 для честного
+    /// счётчика edges_added при идемпотентном реплее.
+    pub fn add_edge_counted(
+        &self,
+        from_id: &str,
+        to_id: &str,
+        relation: Relation,
+    ) -> anyhow::Result<bool> {
         let conn = self.conn.lock();
 
         // Verify both endpoints exist.
@@ -337,12 +352,12 @@ impl KnowledgeGraph {
             anyhow::bail!("target node not found: {to_id}");
         }
 
-        conn.execute(
+        let inserted = conn.execute(
             "INSERT OR IGNORE INTO edges (from_id, to_id, relation, valid_from) VALUES (?1, ?2, ?3, ?4)",
             params![from_id, to_id, relation.as_str(), Utc::now().to_rfc3339()],
         )?;
 
-        Ok(())
+        Ok(inserted > 0)
     }
 
     /// Idempotent feed insert (epic 9-5): like [`KnowledgeGraph::add_node`],
@@ -410,6 +425,19 @@ impl KnowledgeGraph {
         )?;
 
         Ok(Some(id))
+    }
+
+    /// Id узла по детерминированному source_hash (epic 9-24: recovery
+    /// прерванной связки «узел создан, provenance не записан»).
+    pub fn node_id_by_source_hash(&self, source_hash: &str) -> anyhow::Result<Option<String>> {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT id FROM nodes WHERE source_hash = ?1",
+            params![source_hash],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(Into::into)
     }
 
     /// Attach a provenance reference to a node (epic 9-5). Idempotent.
@@ -1398,6 +1426,7 @@ mod tests {
                 "client",
                 "contact",
                 "interaction",
+                "memory",
             ],
         );
     }
@@ -1418,6 +1447,8 @@ mod tests {
                 "manages_client",
                 "contact_of",
                 "interacted_with",
+                "derived_from",
+                "targets",
             ],
         );
     }

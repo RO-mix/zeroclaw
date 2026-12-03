@@ -1296,16 +1296,24 @@ fn drain_graph_feeder(config: &Config, brain: &rusqlite::Connection) {
         &graph,
         &config.data_dir,
         config.knowledge.max_nodes,
+        config.knowledge.feeder_edges_enabled,
     ) {
         Ok(report) => {
-            if report.nodes_added > 0 || report.refused_max_nodes > 0 {
+            if report.nodes_added > 0
+                || report.target_nodes_added > 0
+                || report.targets_refused_cap > 0
+                || report.refused_max_nodes > 0
+            {
                 ::zeroclaw_log::record!(
                     DEBUG,
                     ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
                         .with_attrs(::serde_json::json!({
                             "nodes_added": report.nodes_added,
+                            "target_nodes_added": report.target_nodes_added,
                             "edges_added": report.edges_added,
                             "duplicates_skipped": report.duplicates_skipped,
+                            "targets_skipped": report.targets_skipped,
+                            "targets_refused_cap": report.targets_refused_cap,
                             "refused_max_nodes": report.refused_max_nodes,
                         })),
                     "graph feeder drain completed"

@@ -10202,6 +10202,13 @@ pub struct KnowledgeConfig {
     /// for the first time by the graph feeder. Default: false.
     #[serde(default)]
     pub auto_capture: bool,
+    /// Рёбра фидера к записям памяти (контур RAM, epic 9-24): accepted-исходы
+    /// соединяются с brain.db — refs исхода дают идемпотентные memory-узлы
+    /// (снимки записей, резолв общим links) и рёбра derived_from; revision
+    /// target — ребро targets. Действует только при auto_capture=true.
+    /// Default: false — фидер работает байт-в-байт как 9-5.
+    #[serde(default)]
+    pub feeder_edges_enabled: bool,
     /// Proactively suggest relevant knowledge on queries. Default: true.
     #[serde(default = "default_true")]
     pub suggest_on_query: bool,
@@ -10222,6 +10229,7 @@ impl Default for KnowledgeConfig {
             db_path: default_knowledge_db_path(),
             max_nodes: default_knowledge_max_nodes(),
             auto_capture: false,
+            feeder_edges_enabled: false,
             suggest_on_query: true,
         }
     }
@@ -57835,6 +57843,27 @@ preference_repeat_gate_enabled = true
         )
         .unwrap();
         assert!(nested.memory.preference_repeat_gate_enabled);
+    }
+
+    #[::core::prelude::v1::test]
+    fn knowledge_feeder_edges_defaults_off_and_roundtrips() {
+        // Флаг 9-24: дефолт выкл — фидер работает байт-в-байт как 9-5.
+        assert!(!KnowledgeConfig::default().feeder_edges_enabled);
+        assert!(!Config::default().knowledge.feeder_edges_enabled);
+
+        let partial: KnowledgeConfig = toml::from_str("").unwrap();
+        assert!(!partial.feeder_edges_enabled);
+
+        let full: KnowledgeConfig = toml::from_str("feeder_edges_enabled = true").unwrap();
+        assert!(full.feeder_edges_enabled);
+
+        let nested: Config = toml::from_str(
+            "[knowledge]
+feeder_edges_enabled = true
+",
+        )
+        .unwrap();
+        assert!(nested.knowledge.feeder_edges_enabled);
     }
 
     #[::core::prelude::v1::test]
