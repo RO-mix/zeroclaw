@@ -31,6 +31,7 @@ pub mod lucid;
 pub mod markdown;
 pub mod merge;
 pub mod narrative;
+pub mod safety_manifest;
 /// Sentinel value written into `memories.superseded_by` by the hygiene pass
 /// when `memory.retention_mode = "archive"` (epic 9-2). The row fades out of
 /// recall like any superseded row, but is never physically deleted, and a
@@ -1068,6 +1069,7 @@ pub async fn create_memory_for_agent(
     if config.memory.narrative_enabled {
         let workspace = config.agent_workspace_dir(agent_alias);
         let cap = config.memory.narrative_cap_chars;
+        let data_dir = config.data_dir.clone();
         let handle = Arc::clone(&memory);
         tokio::spawn(async move {
             match narrative::deploy(handle.as_ref(), &workspace, cap).await {
@@ -1083,6 +1085,24 @@ pub async fn create_memory_for_agent(
                         .with_outcome(::zeroclaw_log::EventOutcome::Failure)
                         .with_attrs(::serde_json::json!({"error": e.to_string()})),
                     "narrative deploy rejected; consolidation required"
+                ),
+            }
+            // T6 (эпик 9-22): safety-манифест едет тем же путём Д3 — секция
+            // SAFETY в SOUL.md рядом с дистиллятом. Нет файла — секция
+            // снимается; отказ cap — WARN, прежняя секция не тронута.
+            match safety_manifest::deploy(&data_dir, &workspace) {
+                Ok(true) => ::zeroclaw_log::record!(
+                    INFO,
+                    ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note),
+                    "safety manifest deployed to SOUL.md"
+                ),
+                Ok(false) => {}
+                Err(e) => ::zeroclaw_log::record!(
+                    WARN,
+                    ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Reject)
+                        .with_outcome(::zeroclaw_log::EventOutcome::Failure)
+                        .with_attrs(::serde_json::json!({"error": e.to_string()})),
+                    "safety manifest deploy rejected"
                 ),
             }
         });

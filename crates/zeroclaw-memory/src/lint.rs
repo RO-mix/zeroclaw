@@ -16,11 +16,13 @@ use crate::links;
 /// полные — отчёт не врёт масштабом, но не тонет в мусоре).
 pub const FINDINGS_LIST_CAP: usize = 50;
 
-/// Класс находки. Структура отчёта — по классам, чтобы T6-манифест (9-22)
-/// добавился новым классом без переписывания; висячая ссылка в
-/// safety-манифесте будет находкой высшего приоритета (виток 9 HC).
+/// Класс находки. Структура отчёта — по классам; висячая ссылка в
+/// safety-манифесте — дыра в гарантии, приоритет высший (виток 9 HC),
+/// поэтому манифест обходится первым.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LintClass {
+    /// Ключ safety-манифеста (T6, 9-22) не резолвится в записи памяти.
+    ManifestDangling,
     /// memory_refs.source_key не резолвится.
     DanglingRefSource,
     /// memory_refs.target_key не резолвится.
@@ -32,6 +34,7 @@ pub enum LintClass {
 impl LintClass {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::ManifestDangling => "manifest_dangling",
             Self::DanglingRefSource => "dangling_ref_source",
             Self::DanglingRefTarget => "dangling_ref_target",
             Self::DanglingSupersededBy => "dangling_superseded_by",
@@ -104,21 +107,42 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
     Ok(n > 0)
 }
 
-/// Прогон линтера. Отсутствующая база — `db_present: false`, не ошибка
-/// (паттерн explain 9-20: операторская read-only поверхность не создаёт
-/// файлов); поверхность обязана отличать «нечего проверять» от «чисто».
-pub fn lint_at(db_path: &Path) -> Result<LintReport> {
+/// Прогон линтера по data_dir контура (brain.db и safety-манифест живут
+/// там). Отсутствующая база — `db_present: false`, не ошибка (паттерн
+/// explain 9-20: операторская read-only поверхность не создаёт файлов);
+/// поверхность обязана отличать «нечего проверять» от «чисто».
+pub fn lint_at(data_dir: &Path) -> Result<LintReport> {
     let mut report = LintReport::default();
+
+    // T6 safety-манифест парсится ДО проверок базы: битый файл — громкая
+    // ошибка прогона независимо от состояния brain.db (крон-алярм не должен
+    // зеленеть при нечитаемой политике безопасности).
+    let (manifest, _raw) = crate::safety_manifest::load(data_dir)?;
+
+    let db_path = crate::receipts::brain_db_path(data_dir);
     if !db_path.exists() {
         return Ok(report);
     }
     report.db_present = true;
-    let conn = open_readonly(db_path)?;
+    let conn = open_readonly(&db_path)?;
 
     // receipts-only базы (без таблицы memories) — легальная форма: ссылок
     // нет, находок нет, но база была реально открыта и проверена.
     if !table_exists(&conn, "memories")? {
         return Ok(report);
+    }
+
+    // T6 — первый класс находок (высший приоритет, виток 9 HC): запись
+    // манифеста обязана резолвиться в ЖИВУЮ запись (тот же резолвер и режим,
+    // что у deploy — «lint зелёный, а deploy пропустил» невозможно).
+    for entry in &manifest.entry {
+        if crate::links::resolve_live_key(&conn, &entry.key)?.is_none() {
+            report.push(LintFinding {
+                class: LintClass::ManifestDangling,
+                holder: format!("safety manifest v{} entry", manifest.version),
+                dangling: entry.key.clone(),
+            });
+        }
     }
 
     // Рёбра memory_refs: обе стороны через общий резолвер. Таблицы может не
@@ -212,7 +236,7 @@ mod tests {
 
     #[test]
     fn clean_db_reports_no_findings() {
-        let (_tmp, db, conn) = lint_db();
+        let (tmp, _db_path, conn) = lint_db();
         insert_row(&conn, "id-a", "core_a", Some("core_b"));
         insert_row(&conn, "id-b", "core_b", None);
         conn.execute(
@@ -222,7 +246,7 @@ mod tests {
         )
         .unwrap();
 
-        let report = lint_at(&db).unwrap();
+        let report = lint_at(tmp.path()).unwrap();
         assert_eq!(report.refs_checked, 1);
         assert_eq!(report.superseded_checked, 1);
         assert_eq!(report.findings_total, 0);
@@ -231,7 +255,7 @@ mod tests {
 
     #[test]
     fn dangling_refs_caught_on_both_sides() {
-        let (_tmp, db, conn) = lint_db();
+        let (tmp, _db_path, conn) = lint_db();
         insert_row(&conn, "id-a", "core_a", None);
         conn.execute(
             "INSERT INTO memory_refs (source_key, target_key, created_at)
@@ -241,7 +265,7 @@ mod tests {
         )
         .unwrap();
 
-        let report = lint_at(&db).unwrap();
+        let report = lint_at(tmp.path()).unwrap();
         assert_eq!(report.refs_checked, 2);
         assert_eq!(report.findings_total, 2);
         assert!(
@@ -259,12 +283,12 @@ mod tests {
 
     #[test]
     fn dangling_superseded_by_caught_and_sentinel_skipped() {
-        let (_tmp, db, conn) = lint_db();
+        let (tmp, _db_path, conn) = lint_db();
         insert_row(&conn, "id-a", "core_a", Some("core_ghost"));
         insert_row(&conn, "id-b", "core_b", Some(crate::ARCHIVED_SENTINEL));
         insert_row(&conn, "id-c", "core_c", Some("id-a"));
 
-        let report = lint_at(&db).unwrap();
+        let report = lint_at(tmp.path()).unwrap();
         assert_eq!(
             report.superseded_checked, 2,
             "sentinel is not a link and is not counted"
@@ -279,7 +303,7 @@ mod tests {
     fn row_id_links_resolve_and_are_not_findings() {
         // Полиморфизм: superseded_by в форме row id — не находка (правило
         // общего резолвера, а не линтера).
-        let (_tmp, db, conn) = lint_db();
+        let (tmp, _db_path, conn) = lint_db();
         insert_row(&conn, "id-old", "core_old", None);
         insert_row(&conn, "id-new", "core_new", Some("id-old"));
         conn.execute(
@@ -289,7 +313,7 @@ mod tests {
         )
         .unwrap();
 
-        let report = lint_at(&db).unwrap();
+        let report = lint_at(tmp.path()).unwrap();
         assert_eq!(
             report.findings_total, 0,
             "id-form links resolve: {report:?}"
@@ -300,16 +324,16 @@ mod tests {
     fn missing_db_and_missing_refs_table_are_empty_not_errors() {
         let tmp = TempDir::new().unwrap();
         let db = crate::receipts::brain_db_path(tmp.path());
-        let report = lint_at(&db).unwrap();
+        let report = lint_at(tmp.path()).unwrap();
         assert_eq!(report.findings_total, 0);
         assert!(!report.db_present, "missing db is reported, not 'clean'");
         assert!(!db.exists(), "read-only lint must not create brain.db");
 
         // База с memories, но без memory_refs (эпоха до 9-2/9-19).
-        let (_tmp2, db2, conn2) = lint_db();
+        let (tmp2, _db_path2, conn2) = lint_db();
         conn2.execute("DROP TABLE memory_refs", []).unwrap();
         insert_row(&conn2, "id-a", "core_a", None);
-        let report = lint_at(&db2).unwrap();
+        let report = lint_at(tmp2.path()).unwrap();
         assert!(report.db_present);
         assert_eq!(report.refs_checked, 0);
         assert_eq!(report.findings_total, 0);
@@ -324,14 +348,51 @@ mod tests {
         conn.execute("CREATE TABLE memory_meta (k TEXT PRIMARY KEY, v TEXT)", [])
             .unwrap();
         drop(conn);
-        let report = lint_at(&db).unwrap();
+        let report = lint_at(tmp.path()).unwrap();
         assert!(report.db_present);
         assert_eq!(report.findings_total, 0);
     }
 
     #[test]
+    fn manifest_dangling_is_caught_first_class() {
+        // T6 (9-22): висячий ключ safety-манифеста — находка высшего
+        // приоритета; пустой/отсутствующий манифест — не находка.
+        let (tmp, _db_path, conn) = lint_db();
+        insert_row(&conn, "id-a", "core_a", None);
+        std::fs::write(
+            tmp.path()
+                .join(crate::safety_manifest::SAFETY_MANIFEST_FILE),
+            "version = 1
+[[entry]]
+key = \"core_a\"
+reason = \"живой\"
+[[entry]]
+key = \"core_ghost\"
+reason = \"висячий\"
+",
+        )
+        .unwrap();
+
+        let report = lint_at(tmp.path()).unwrap();
+        assert_eq!(report.findings_total, 1);
+        assert_eq!(report.findings[0].class, LintClass::ManifestDangling);
+        assert_eq!(report.findings[0].dangling, "core_ghost");
+        assert_eq!(
+            report.counts,
+            vec![(LintClass::ManifestDangling, 1)],
+            "per-class counter carries the manifest class"
+        );
+
+        // Пустой манифест (файла нет) — чисто.
+        let (tmp2, _db_path2, conn2) = lint_db();
+        insert_row(&conn2, "id-a", "core_a", None);
+        let report = lint_at(tmp2.path()).unwrap();
+        assert_eq!(report.findings_total, 0);
+    }
+
+    #[test]
     fn findings_list_is_capped_but_counters_are_full() {
-        let (_tmp, db, conn) = lint_db();
+        let (tmp, _db_path, conn) = lint_db();
         insert_row(&conn, "id-a", "core_a", None);
         for i in 0..(FINDINGS_LIST_CAP + 10) {
             conn.execute(
@@ -341,7 +402,7 @@ mod tests {
             )
             .unwrap();
         }
-        let report = lint_at(&db).unwrap();
+        let report = lint_at(tmp.path()).unwrap();
         assert_eq!(report.findings_total, (FINDINGS_LIST_CAP + 10) as u64);
         assert_eq!(
             report

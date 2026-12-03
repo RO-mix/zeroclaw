@@ -59,7 +59,14 @@ pub fn validate_cap(content: &str, cap_chars: usize) -> Result<(), NarrativeReje
 /// Маркеров нет — раздел дописывается в конец файла. Идемпотентна.
 /// Возвращает true, если файл изменился.
 pub fn sync_soul_section(soul_path: &Path, content: &str) -> std::io::Result<bool> {
-    let raw = std::fs::read_to_string(soul_path).unwrap_or_default();
+    // Ошибка чтения существующего файла — Err, не перезапись вслепую:
+    // SOUL.md агента нельзя терять из-за транзиентного сбоя I/O (тот же
+    // контракт, что у safety_manifest::sync_safety_section, 9-22).
+    let raw = match std::fs::read_to_string(soul_path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
     let section = format!("{SECTION_BEGIN}\n{content}\n{SECTION_END}");
     let new_raw = match (raw.find(SECTION_BEGIN), raw.find(SECTION_END)) {
         (Some(begin), Some(end)) if begin <= end => {

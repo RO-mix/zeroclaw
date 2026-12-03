@@ -13352,8 +13352,10 @@ pub struct MemoryConfig {
     pub consolidation_extract_facts: bool,
     /// Публиковать дистиллят образа (контур RAM, epic 9-1): при фазовом прогоне
     /// governance запись `narrative_distillate` с kind=Narrative переписывает
-    /// раздел между маркерами NARRATIVE в SOUL.md воркспейса. Default off —
-    /// поведение без флага не меняется.
+    /// раздел между маркерами NARRATIVE в SOUL.md воркспейса. Тем же флагом
+    /// гейтится deploy safety-манифеста (epic 9-22, T6): манифест едет путём
+    /// Д3 по определению — секция SAFETY в SOUL.md рядом с дистиллятом.
+    /// Default off — поведение без флага не меняется.
     #[serde(default)]
     pub narrative_enabled: bool,
     /// Наблюдаемость решений памяти (контур RAM, 9-17): при включении слой

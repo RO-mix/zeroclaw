@@ -218,10 +218,12 @@ async fn handle_get(config: &Config, key: &str) -> Result<()> {
 /// 9-21). При находках возвращает Err: main печатает её и выходит с кодом 1,
 /// что делает команду пригодной для крон-алярма конфигурацией контура.
 async fn handle_lint(config: &Config) -> Result<()> {
-    let db_path = zeroclaw_memory::receipts::brain_db_path(&config.data_dir);
-    let db_path_display = db_path.display().to_string();
+    let data_dir = config.data_dir.clone();
+    let db_path_display = zeroclaw_memory::receipts::brain_db_path(&data_dir)
+        .display()
+        .to_string();
     let report =
-        tokio::task::spawn_blocking(move || zeroclaw_memory::lint::lint_at(&db_path)).await??;
+        tokio::task::spawn_blocking(move || zeroclaw_memory::lint::lint_at(&data_dir)).await??;
 
     // «Нечего проверять» ≠ «чисто»: для крон-алярма зелёный выход на
     // отсутствующей базе был бы ложным негативом.
