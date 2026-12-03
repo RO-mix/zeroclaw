@@ -156,9 +156,9 @@ pub struct FileEvent {
 
 // ── Dream revision operations (epic 9-6) ─────────────────────────────
 
-/// The eight dream revision actions with equal status in the queue
+/// The ten dream revision actions with equal status in the queue
 /// (OQ: «очередь только новых фактов обречена» — validate/prune/relink
-/// идут с тем же весом, что и promote).
+/// идут с тем же весом, что и promote; reflect/observe — QA-формат 9-25).
 pub const REVISION_ACTIONS: &[&str] = &[
     "promote",
     "demote",
@@ -168,6 +168,8 @@ pub const REVISION_ACTIONS: &[&str] = &[
     "merge",
     "validate",
     "refute",
+    "reflect",
+    "observe",
 ];
 
 /// Одна revision-операция из строгого JSON-ответа сна. Ратифицируются
@@ -181,7 +183,8 @@ pub struct RevisionOp {
     /// Целевая строка памяти (key) для операций над существующим суждением.
     #[serde(default)]
     pub target: Option<String>,
-    /// Новый текст (новая версия/факт) для promote/supersede/merge/refute.
+    /// Новый текст (новая версия/факт) для promote/supersede/merge/refute,
+    /// QA-текст с маркерами Q:/A: для reflect, текст наблюдения для observe.
     #[serde(default)]
     pub content: Option<String>,
     /// Обязательное обоснование операции.
@@ -189,12 +192,18 @@ pub struct RevisionOp {
     /// Durable-ссылки (keys) на доказательства.
     #[serde(default)]
     pub refs: Vec<String>,
+    /// epic 9-25 (reflect): ожидание, зафиксированное В МОМЕНТ создания
+    /// суждения. Проспективно по построению — apply не имеет пути дописать
+    /// predicted задним числом (инвариант 1 концепции памяти).
+    #[serde(default)]
+    pub predicted: Option<String>,
 }
 
 /// Разобрать строгий JSON ответ сна в список операций (не прозу).
 /// Принимает либо JSON-массив операций, либо объект с полем `operations`.
 /// Каждая операция валидируется: action ∈ REVISION_ACTIONS, rationale
-/// непуст, для операций над существующим суждением target обязателен.
+/// непуст, для операций над существующим суждением target обязателен;
+/// 9-25: reflect не несёт target, predicted допустим только у reflect.
 /// Результат усечён до `max_ops` — остаток входов остаётся в дельте.
 pub fn parse_revision_ops(payload: &str, max_ops: usize) -> Result<Vec<RevisionOp>> {
     let trimmed = payload.trim();
@@ -219,20 +228,34 @@ pub fn parse_revision_ops(payload: &str, max_ops: usize) -> Result<Vec<RevisionO
         if op.rationale.trim().is_empty() {
             bail!("dream revision operation '{}' lacks a rationale", op.action);
         }
-        // promote создаёт новую запись (target не нужен); все операции над
-        // существующими суждениями — включая link — требуют target: иначе
-        // link маппил бы обоснование как source_key и писал мусорные
-        // memory_refs.
-        let needs_target = op.action != "promote";
+        // promote/reflect создают новую запись (target не нужен); все
+        // операции над существующими суждениями — включая link и observe —
+        // требуют target: иначе link маппил бы обоснование как source_key
+        // и писал мусорные memory_refs.
+        let needs_target = !matches!(op.action.as_str(), "promote" | "reflect");
         if needs_target && op.target.as_deref().is_none_or(str::is_empty) {
             bail!("dream revision operation '{}' lacks a target", op.action);
         }
+        // epic 9-25: reflect создаёт новое QA-суждение — target у него
+        // бессмыслен и почти наверняка галлюцинация контракта; отвергаем
+        // fail-closed, а не молча игнорируем.
+        if op.action == "reflect" && op.target.as_deref().is_some_and(|t| !t.is_empty()) {
+            bail!("dream revision operation 'reflect' must not carry a target");
+        }
         if matches!(
             op.action.as_str(),
-            "promote" | "supersede" | "merge" | "refute"
+            "promote" | "supersede" | "merge" | "refute" | "reflect" | "observe"
         ) && op.content.as_deref().is_none_or(str::is_empty)
         {
             bail!("dream revision operation '{}' lacks content", op.action);
+        }
+        // predicted — только у reflect и только проспективно (9-25):
+        // остальным действиям он не принадлежит.
+        if op.action != "reflect" && op.predicted.as_deref().is_some_and(|p| !p.is_empty()) {
+            bail!(
+                "dream revision operation '{}' must not carry predicted",
+                op.action
+            );
         }
         ops.push(op);
         if ops.len() >= max_ops {
@@ -268,11 +291,19 @@ pub fn revision_proposal(
     let payload = serde_json::to_string(op).unwrap_or_default();
     let target = op.target.as_deref().unwrap_or_default();
     let content = op.content.as_deref().unwrap_or_default();
+    // epic 9-25: predicted — часть семантики reflect (два QA с одним Q/A,
+    // но разными ожиданиями — разные суждения). Часть хэша — только когда
+    // predicted есть: хэши операций 9-6 остаются байт-в-байт прежними и
+    // существующая очередь pending не дублируется новыми прогонами.
+    let hash = match op.predicted.as_deref().filter(|p| !p.is_empty()) {
+        Some(predicted) => source_hash(&["dream-revision", &op.action, target, content, predicted]),
+        None => source_hash(&["dream-revision", &op.action, target, content]),
+    };
     let mut proposal = RatificationProposal::new(
         RatificationProposal::KIND_REVISION,
         payload,
         RatificationProposal::PRIORITY_NORMAL,
-        source_hash(&["dream-revision", &op.action, target, content]),
+        hash,
     )
     .with_refs(refs);
     proposal.agent = agent.map(str::to_string);
@@ -321,7 +352,19 @@ fn execute_revision_op(
     now: &str,
     proposal_id: i64,
 ) -> Result<()> {
-    let insert_version = |tx: &rusqlite::Transaction, key: &str, content: &str| -> Result<String> {
+    // epic 9-25: kind QA-суждения — сериализацией самого типа (единый
+    // источник истины; ручная JSON-строка была бы дубликатом serde-формата).
+    // Infallible по построению (простой enum без custom-сериализаторов).
+    let judgment_kind = serde_json::to_string(&zeroclaw_api::memory_traits::MemoryKind::Semantic(
+        zeroclaw_api::memory_traits::SemanticSubtype::Judgment,
+    ))
+    .context("serialize Judgment kind")?;
+    let insert_version = |tx: &rusqlite::Transaction,
+                          key: &str,
+                          content: &str,
+                          kind: Option<&str>,
+                          importance: Option<f64>|
+     -> Result<String> {
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO memories (
@@ -329,10 +372,10 @@ fn execute_revision_op(
                 session_id, namespace, importance, agent_id, kind, pinned, tenant_id,
                 superseded_by
              )
-             VALUES (?1, ?2, ?3, 'core', ?4, ?5, NULL, 'default', 0.5,
+             VALUES (?1, ?2, ?3, 'core', ?4, ?5, NULL, 'default', ?7,
                      (SELECT id FROM agents WHERE alias = 'default' LIMIT 1),
-                     NULL, 0, NULL, NULL)",
-            rusqlite::params![id, key, content, now, now],
+                     ?6, 0, NULL, NULL)",
+            rusqlite::params![id, key, content, now, now, kind, importance.unwrap_or(0.5)],
         )?;
         Ok(id)
     };
@@ -357,7 +400,13 @@ fn execute_revision_op(
     match op.action.as_str() {
         "promote" => {
             let key = format!("dream_promote_{proposal_id}");
-            insert_version(tx, &key, op.content.as_deref().unwrap_or_default())?;
+            insert_version(
+                tx,
+                &key,
+                op.content.as_deref().unwrap_or_default(),
+                None,
+                None,
+            )?;
             link_refs(tx, &key)?;
         }
         "demote" => {
@@ -390,7 +439,7 @@ fn execute_revision_op(
                 ),
                 _ => op.content.clone().unwrap_or_default(),
             };
-            let new_id = insert_version(tx, &key, &body)?;
+            let new_id = insert_version(tx, &key, &body, None, None)?;
             if let Some(target) = &op.target {
                 supersede_target(tx, target, &new_id)?;
             }
@@ -398,7 +447,13 @@ fn execute_revision_op(
         }
         "merge" => {
             let key = format!("dream_merge_{proposal_id}");
-            let new_id = insert_version(tx, &key, op.content.as_deref().unwrap_or_default())?;
+            let new_id = insert_version(
+                tx,
+                &key,
+                op.content.as_deref().unwrap_or_default(),
+                None,
+                None,
+            )?;
             if let Some(target) = &op.target {
                 supersede_target(tx, target, &new_id)?;
             }
@@ -413,6 +468,59 @@ fn execute_revision_op(
                 rusqlite::params![now, op.target],
             )?;
             link_refs(tx, op.target.as_deref().unwrap_or_default())?;
+        }
+        // epic 9-25: QA-суждение (слой опыта). Контент — структурированный
+        // текст Q:/A: (+ predicted из отдельного поля op — проспективно,
+        // дописать задним числом некуда: apply не правит существующие строки).
+        "reflect" => {
+            let key = format!("dream_reflect_{proposal_id}");
+            let mut body = op.content.clone().unwrap_or_default();
+            if let Some(predicted) = op.predicted.as_deref().filter(|p| !p.trim().is_empty()) {
+                body.push_str(&format!("\npredicted: {predicted}"));
+            }
+            insert_version(tx, &key, &body, Some(&judgment_kind), None)?;
+            link_refs(tx, &key)?;
+        }
+        // epic 9-25: наблюдение по QA — новая версия с секцией observed,
+        // замещающая целевую запись (WORM-цепочка). Цель обязана быть живой
+        // QA-записью (kind=Judgment): наблюдение не реклассифицирует чужие
+        // факты — не-Judgment цель и исчезнувшая цель — молчаливый skip,
+        // консистентно supersede. Голова несёт базу Q:/A:/predicted и только
+        // ПОСЛЕДНЕЕ наблюдение: история наблюдений живёт в цепочке
+        // supersession (explain), квадратичного роста контента нет.
+        "observe" => {
+            let target = op.target.as_deref().unwrap_or_default();
+            let target_row: Option<(String, Option<String>, f64)> = tx
+                .query_row(
+                    "SELECT content, kind, importance FROM memories \
+                     WHERE key = ?1 AND superseded_by IS NULL",
+                    rusqlite::params![target],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            if let Some((target_content, target_kind, target_importance)) = target_row {
+                if target_kind.as_deref() != Some(judgment_kind.as_str()) {
+                    return Ok(());
+                }
+                let base = target_content
+                    .split("\nobserved:")
+                    .next()
+                    .unwrap_or(&target_content);
+                let key = format!("dream_observe_{proposal_id}");
+                let body = format!(
+                    "{base}\nobserved: {}",
+                    op.content.as_deref().unwrap_or_default()
+                );
+                let new_id = insert_version(
+                    tx,
+                    &key,
+                    &body,
+                    Some(&judgment_kind),
+                    Some(target_importance),
+                )?;
+                supersede_target(tx, target, &new_id)?;
+                link_refs(tx, &key)?;
+            }
         }
         other => bail!("unknown dream revision action: {other}"),
     }
@@ -1468,6 +1576,7 @@ mod tests {
             content: Some("durable fact".into()),
             rationale: "two fresh episodes support it".into(),
             refs: vec!["daily_a".into()],
+            predicted: None,
         };
         let op_b = RevisionOp {
             rationale: "переформулированное обоснование того же факта".into(),
@@ -1498,6 +1607,7 @@ mod tests {
             content: None,
             rationale: "stale".into(),
             refs: vec![],
+            predicted: None,
         };
         let op_e = RevisionOp {
             target: Some("core_y".into()),
@@ -1522,6 +1632,7 @@ mod tests {
             content: Some("deploys drift to Tuesdays".into()),
             rationale: "two fresh episodes contradict Mondays".into(),
             refs: vec!["daily_a".into(), "daily_b".into()],
+            predicted: None,
         };
         let op_b = RevisionOp {
             rationale: "fresh evidence again".into(),
@@ -1883,6 +1994,7 @@ mod tests {
             content: content.map(str::to_string),
             rationale: format!("grounded rationale for {action}"),
             refs: vec!["daily_1".to_string()],
+            predicted: None,
         })
         .collect();
         let payload = serde_json::to_string(&ops).unwrap();
@@ -1915,6 +2027,7 @@ mod tests {
                     content: None,
                     rationale: format!("r{i}"),
                     refs: vec![],
+                    predicted: None,
                 })
                 .collect::<Vec<_>>(),
         )
@@ -2000,6 +2113,7 @@ mod tests {
                 content: content.map(str::to_string),
                 rationale: rationale.to_string(),
                 refs: refs.iter().map(|r| r.to_string()).collect(),
+                predicted: None,
             };
             let payload = serde_json::to_string(&[op]).unwrap();
             let proposal = RatificationProposal::new(
@@ -2140,6 +2254,7 @@ mod tests {
             content: Some("deploys happen on Tuesdays".to_string()),
             rationale: "episodes contradict Monday deploys".to_string(),
             refs: vec!["core_evidence_a".to_string(), "core_evidence_b".to_string()],
+            predicted: None,
         };
         let proposal = RatificationProposal::new(
             RatificationProposal::KIND_REVISION,
@@ -2203,5 +2318,400 @@ mod tests {
         assert!(receipts(&conn).unwrap().is_empty());
         let stats = counts(&conn).unwrap();
         assert_eq!(stats.pending, 1);
+    }
+
+    /// epic 9-25: ожидаемый kind QA — сериализацией типа, не строкой-дублём.
+    fn judgment_kind_json() -> String {
+        serde_json::to_string(&zeroclaw_api::memory_traits::MemoryKind::Semantic(
+            zeroclaw_api::memory_traits::SemanticSubtype::Judgment,
+        ))
+        .unwrap()
+    }
+
+    // ── epic 9-25: QA-формат суждений (reflect/observe) ──
+
+    #[test]
+    fn parse_revision_ops_qa_actions_validation() {
+        // reflect: content обязателен, target запрещён, predicted опционален.
+        let ok = r#"[{"action":"reflect","content":"Q: помогает ли изоляция крона?\nA: да","rationale":"two clean weeks","refs":["daily_1"],"predicted":"падений не будет"}]"#;
+        let parsed = parse_revision_ops(ok, 10).unwrap();
+        assert_eq!(parsed[0].action, "reflect");
+        assert_eq!(parsed[0].predicted.as_deref(), Some("падений не будет"));
+
+        // observe: target + content обязательны.
+        let ok = r#"[{"action":"observe","target":"dream_reflect_1","content":"14 дней без падений","rationale":"fresh episodes","refs":[]}]"#;
+        assert_eq!(parse_revision_ops(ok, 10).unwrap()[0].action, "observe");
+
+        // Отказы fail-closed.
+        assert!(
+            parse_revision_ops(
+                r#"[{"action":"reflect","target":"core_x","content":"Q:?\nA:!","rationale":"r","refs":[]}]"#,
+                10
+            )
+            .is_err(),
+            "reflect с target отвергается"
+        );
+        assert!(
+            parse_revision_ops(r#"[{"action":"reflect","rationale":"r","refs":[]}]"#, 10).is_err(),
+            "reflect без content отвергается"
+        );
+        assert!(
+            parse_revision_ops(
+                r#"[{"action":"observe","content":"наблюдение","rationale":"r","refs":[]}]"#,
+                10
+            )
+            .is_err(),
+            "observe без target отвергается"
+        );
+        assert!(
+            parse_revision_ops(
+                r#"[{"action":"promote","content":"f","rationale":"r","refs":[],"predicted":"p"}]"#,
+                10
+            )
+            .is_err(),
+            "predicted у не-reflect отвергается"
+        );
+    }
+
+    #[test]
+    fn apply_signed_reflect_creates_judgment_with_predicted_and_refs() {
+        let (_tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let now = chrono::Local::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO memories (id, key, content, category, created_at, updated_at,
+                session_id, namespace, importance, agent_id, kind, pinned, tenant_id)
+             VALUES ('e1', 'daily_evidence', 'run 491 ok', 'daily', ?1, ?1, NULL, 'default', 0.5,
+                     (SELECT id FROM agents WHERE alias = 'default' LIMIT 1), NULL, 0, NULL)",
+            params![now],
+        )
+        .unwrap();
+        let op = RevisionOp {
+            action: "reflect".to_string(),
+            target: None,
+            content: Some(
+                "Q: помогает ли изоляция крона дайджеста?\nA: да, изоляция стабилизирует выпуск"
+                    .to_string(),
+            ),
+            rationale: "две чистые недели подряд".to_string(),
+            refs: vec!["daily_evidence".to_string()],
+            predicted: Some("падений не будет 30 дней".to_string()),
+        };
+        let proposal = RatificationProposal::new(
+            RatificationProposal::KIND_REVISION,
+            serde_json::to_string(&[op]).unwrap(),
+            RatificationProposal::PRIORITY_NORMAL,
+            "rev-reflect-1",
+        );
+        let proposal_id = propose(&conn, &proposal).unwrap().proposal_id;
+        let packet = assemble_packet(&conn, "pkt-reflect", &[proposal_id], 20)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-reflect").unwrap();
+
+        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        assert_eq!(outcome.accepted.len(), 1);
+
+        let key = format!("dream_reflect_{proposal_id}");
+        let (content, kind): (String, String) = conn
+            .query_row(
+                "SELECT content, kind FROM memories WHERE key = ?1",
+                params![key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(
+            content.contains("Q: помогает ли изоляция"),
+            "QA-форма: {content}"
+        );
+        assert!(
+            content.contains("predicted: падений не будет 30 дней"),
+            "predicted зафиксирован при создании: {content}"
+        );
+        assert_eq!(kind, judgment_kind_json(), "kind=Judgment");
+        let refs: u64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM memory_refs WHERE source_key = ?1 AND target_key = 'daily_evidence'",
+                params![key],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(refs, 1, "ребро на эпизод-основание");
+    }
+
+    #[test]
+    fn apply_signed_observe_supersedes_qa_with_observed() {
+        let (_tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let now = chrono::Local::now().to_rfc3339();
+        // Живая QA-запись (как после reflect).
+        conn.execute(
+            "INSERT INTO memories (id, key, content, category, created_at, updated_at,
+                session_id, namespace, importance, agent_id, kind, pinned, tenant_id)
+             VALUES ('q1', 'dream_reflect_1', 'Q: помогает ли изоляция?\nA: да\npredicted: падений не будет',
+                     'core', ?1, ?1, NULL, 'default', 0.5,
+                     (SELECT id FROM agents WHERE alias = 'default' LIMIT 1), ?2, 0, NULL)",
+            params![now, judgment_kind_json()],
+        )
+        .unwrap();
+        let op = RevisionOp {
+            action: "observe".to_string(),
+            target: Some("dream_reflect_1".to_string()),
+            content: Some("14 дней без падений — predicted подтверждён".to_string()),
+            rationale: "свежие эпизоды дайджеста".to_string(),
+            refs: vec![],
+            predicted: None,
+        };
+        let proposal = RatificationProposal::new(
+            RatificationProposal::KIND_REVISION,
+            serde_json::to_string(&[op]).unwrap(),
+            RatificationProposal::PRIORITY_NORMAL,
+            "rev-observe-1",
+        );
+        let proposal_id = propose(&conn, &proposal).unwrap().proposal_id;
+        let packet = assemble_packet(&conn, "pkt-observe", &[proposal_id], 20)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-observe").unwrap();
+
+        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        assert_eq!(outcome.accepted.len(), 1);
+
+        // WORM-цепочка: старая QA замещена, голова несёт observed и predicted.
+        let superseded_by: String = conn
+            .query_row(
+                "SELECT superseded_by FROM memories WHERE key = 'dream_reflect_1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(superseded_by, crate::ARCHIVED_SENTINEL);
+        let head: (String, String, String) = conn
+            .query_row(
+                "SELECT key, content, kind FROM memories WHERE id = ?1",
+                params![superseded_by],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(head.0, format!("dream_observe_{proposal_id}"));
+        assert!(
+            head.1.contains("predicted: падений не будет"),
+            "история сохранена: {}",
+            head.1
+        );
+        assert!(
+            head.1.contains("observed: 14 дней без падений"),
+            "observed в голове цепочки: {}",
+            head.1
+        );
+        assert_eq!(head.2, judgment_kind_json());
+    }
+
+    #[test]
+    fn apply_signed_observe_missing_target_is_silent_skip() {
+        // Цель исчезла (hygiene-delete) — op молча пропускается, консистентно
+        // supersede; пакет применяется, сироты не создаются.
+        let (_tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let op = RevisionOp {
+            action: "observe".to_string(),
+            target: Some("no_such_qa".to_string()),
+            content: Some("наблюдение".to_string()),
+            rationale: "r".to_string(),
+            refs: vec![],
+            predicted: None,
+        };
+        let proposal = RatificationProposal::new(
+            RatificationProposal::KIND_REVISION,
+            serde_json::to_string(&[op]).unwrap(),
+            RatificationProposal::PRIORITY_NORMAL,
+            "rev-observe-missing",
+        );
+        let proposal_id = propose(&conn, &proposal).unwrap().proposal_id;
+        let packet = assemble_packet(&conn, "pkt-observe-miss", &[proposal_id], 20)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-observe-miss").unwrap();
+
+        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        assert_eq!(outcome.accepted.len(), 1);
+        let orphans: u64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM memories WHERE key LIKE 'dream_observe_%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(orphans, 0, "нет цели — нет записи-сироты");
+    }
+
+    #[test]
+    fn apply_signed_observe_rejects_non_judgment_target() {
+        // observe — только по QA-записям: цель с kind != Judgment молча
+        // пропускается, чужой факт не реклассифицируется.
+        let (_tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let now = chrono::Local::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO memories (id, key, content, category, created_at, updated_at,
+                session_id, namespace, importance, agent_id, kind, pinned, tenant_id)
+             VALUES ('f1', 'core_plain_fact', 'обычный факт', 'core', ?1, ?1, NULL, 'default', 0.9,
+                     (SELECT id FROM agents WHERE alias = 'default' LIMIT 1), NULL, 0, NULL)",
+            params![now],
+        )
+        .unwrap();
+        let op = RevisionOp {
+            action: "observe".to_string(),
+            target: Some("core_plain_fact".to_string()),
+            content: Some("наблюдение".to_string()),
+            rationale: "r".to_string(),
+            refs: vec![],
+            predicted: None,
+        };
+        let proposal = RatificationProposal::new(
+            RatificationProposal::KIND_REVISION,
+            serde_json::to_string(&[op]).unwrap(),
+            RatificationProposal::PRIORITY_NORMAL,
+            "rev-observe-nongqa",
+        );
+        let proposal_id = propose(&conn, &proposal).unwrap().proposal_id;
+        let packet = assemble_packet(&conn, "pkt-observe-nongqa", &[proposal_id], 20)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-observe-nongqa").unwrap();
+
+        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        assert_eq!(outcome.accepted.len(), 1);
+        let (superseded, kind): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT superseded_by, kind FROM memories WHERE key = 'core_plain_fact'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(superseded.is_none(), "не-Judgment цель не замещена");
+        assert!(kind.is_none(), "kind не переписан");
+        let orphans: u64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM memories WHERE key LIKE 'dream_observe_%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(orphans, 0);
+    }
+
+    #[test]
+    fn apply_signed_observe_head_carries_only_latest_observation() {
+        // Второе наблюдение: голова несёт базу Q:/A:/predicted + только
+        // ПОСЛЕДНЕЕ observed; история — в цепочке supersession, квадратичного
+        // роста контента нет.
+        let (_tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let now = chrono::Local::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO memories (id, key, content, category, created_at, updated_at,
+                session_id, namespace, importance, agent_id, kind, pinned, tenant_id)
+             VALUES ('q1', 'dream_reflect_1', 'Q: изоляция?
+A: да
+predicted: стабильность',
+                     'core', ?1, ?1, NULL, 'default', 0.7,
+                     (SELECT id FROM agents WHERE alias = 'default' LIMIT 1), ?2, 0, NULL)",
+            params![now, judgment_kind_json()],
+        )
+        .unwrap();
+        let mk_observe = |content: &str| RevisionOp {
+            action: "observe".to_string(),
+            target: Some("dream_reflect_1".to_string()),
+            content: Some(content.to_string()),
+            rationale: "fresh".to_string(),
+            refs: vec![],
+            predicted: None,
+        };
+        // Первое наблюдение.
+        let p1 = propose(
+            &conn,
+            &RatificationProposal::new(
+                RatificationProposal::KIND_REVISION,
+                serde_json::to_string(&[mk_observe("первые 7 дней чисто")]).unwrap(),
+                RatificationProposal::PRIORITY_NORMAL,
+                "rev-obs-1",
+            ),
+        )
+        .unwrap()
+        .proposal_id;
+        let packet = assemble_packet(&conn, "pkt-obs-1", &[p1], 20)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-obs-1").unwrap();
+        apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        // Второе наблюдение — по голове цепочки.
+        let head1: String = conn
+            .query_row(
+                "SELECT key FROM memories WHERE key LIKE 'dream_observe_%' AND superseded_by IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let op2 = RevisionOp {
+            action: "observe".to_string(),
+            target: Some(head1.clone()),
+            content: Some("14 дней чисто".to_string()),
+            rationale: "fresh".to_string(),
+            refs: vec![],
+            predicted: None,
+        };
+        let p2 = propose(
+            &conn,
+            &RatificationProposal::new(
+                RatificationProposal::KIND_REVISION,
+                serde_json::to_string(&[op2]).unwrap(),
+                RatificationProposal::PRIORITY_NORMAL,
+                "rev-obs-2",
+            ),
+        )
+        .unwrap()
+        .proposal_id;
+        let packet = assemble_packet(&conn, "pkt-obs-2", &[p2], 20)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-obs-2").unwrap();
+        apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+
+        let head2: (String, f64) = conn
+            .query_row(
+                "SELECT content, importance FROM memories WHERE key LIKE 'dream_observe_%' AND superseded_by IS NULL",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(
+            head2.0.contains("predicted: стабильность"),
+            "база сохранена: {}",
+            head2.0
+        );
+        assert!(
+            head2.0.contains("observed: 14 дней чисто"),
+            "последнее наблюдение: {}",
+            head2.0
+        );
+        assert!(
+            !head2.0.contains("первые 7 дней"),
+            "прошлое наблюдение осталось в цепочке, не в голове: {}",
+            head2.0
+        );
+        assert!(
+            (head2.1 - 0.7).abs() < f64::EPSILON,
+            "importance цели сохранён"
+        );
+        // Цепочка из трёх звеньев читается: reflect → observe1 → observe2.
+        let chain_len: u64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM memories WHERE key = 'dream_reflect_1' OR key LIKE 'dream_observe_%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(chain_len, 3);
     }
 }

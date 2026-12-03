@@ -83,6 +83,11 @@ pub struct DreamReport {
     pub over_limit: u64,
     pub invalid_output: bool,
     pub drift: u64,
+    /// epic 9-25: операции reflect/observe, отфильтрованные при выключенном
+    /// qa_reflection_enabled (fail-closed на генерации). serde default —
+    /// старые state-файлы валидны.
+    #[serde(default)]
+    pub filtered_qa: u64,
 }
 
 /// Per-agent состояние сна.
@@ -205,6 +210,10 @@ pub(crate) struct DreamPlan {
     pub prompt: String,
     /// Лимит позиций прогона (парсинг вывода модели тем же потолком).
     pub max_ops: usize,
+    /// epic 9-25: reflect/observe разрешены этим прогоном (снимок флага
+    /// memory.dream.qa_reflection_enabled на момент построения плана);
+    /// выход с ними при выключенном флаге фильтруется с WARN.
+    pub qa_reflection_enabled: bool,
     /// Предъявленные входы → в seen_hashes после успеха.
     pub input_hashes: Vec<String>,
     /// Остаток под лимитом → в pending_hashes (остаётся в дельте).
@@ -483,6 +492,36 @@ fn build_prompt(config: &Config, agent: &str, inputs: &[DreamInput]) -> String {
             input.excerpt
         ));
     }
+    // epic 9-25: QA-формат суждений — блок контракта добавляется только за
+    // флагом; без флага промпт байт-в-байт прежний (9-6).
+    let qa_block = if dream.qa_reflection_enabled {
+        "\
+- reflect: create a QA-judgment (layer of experience) when the material shows \
+what worked or failed. content MUST be structured text: \"Q: <question this \
+judgment answers>\\nA: <the judgment>\". Optional \"predicted\" field: the \
+expectation fixed NOW, at creation time — never backfill it later; omit when \
+there is no grounded expectation.\n\
+- observe: record what actually happened to an existing QA-judgment — target \
+its key, content is the observation text. Use ONLY when fresh material \
+factually confirms or contradicts the judgment's predicted/A; the observation \
+becomes a new version via non-destructive supersession.\n\
+"
+    } else {
+        ""
+    };
+    let (qa_actions, target_desc, content_desc) = if dream.qa_reflection_enabled {
+        (
+            "|reflect|observe",
+            "required except promote/reflect",
+            "required for promote/supersede/merge/refute/reflect/observe",
+        )
+    } else {
+        (
+            "",
+            "required except promote/link",
+            "required for promote/supersede/merge/refute",
+        )
+    };
     format!(
         "[dream:{agent}] You are the nightly memory re-evaluation pass of this agent. \
 Re-evaluate ONLY the material below and return a strict JSON array of revision \
@@ -490,9 +529,9 @@ operations — operations, not prose.\n\
 MATERIAL:{material}\n\
 OUTPUT CONTRACT — return ONLY a JSON array (no markdown fences, no commentary) \
 of at most {max} objects, each exactly:\n\
-{{\"action\":\"<one of: promote|demote|link|archive|supersede|merge|validate|refute>\",\
-\"target\":\"<memory key of an existing judgment; required except promote/link>\",\
-\"content\":\"<new version text; required for promote/supersede/merge/refute>\",\
+{{\"action\":\"<one of: promote|demote|link|archive|supersede|merge|validate|refute{qa_actions}>\",\
+\"target\":\"<memory key of an existing judgment; {target_desc}>\",\
+\"content\":\"<new version text; {content_desc}>\",\
 \"rationale\":\"<required justification grounded in the material excerpts>\",\
 \"refs\":[\"<keys of the supporting excerpts>\"]}}\n\
 RULES:\n\
@@ -500,6 +539,7 @@ RULES:\n\
 - refute: fresh episodes contradict it — new version via non-destructive supersession.\n\
 - supersede/merge/archive are reversible: the old version is superseded, never deleted.\n\
 - promote raises a confirmed judgment into durable form; demote lowers its weight.\n\
+{qa_block}\
 - IDENTITY.md/SOUL.md are mission-axis files: read-only. If a judgment contradicts \
 the axis, express it as a refute/supersede operation on the judgment itself — \
 never as a file edit.\n\
@@ -723,6 +763,7 @@ pub(crate) fn worker_tick_sync(
         agent: agent.to_string(),
         prompt,
         max_ops: config.memory.dream.max_revisions_per_run as usize,
+        qa_reflection_enabled: config.memory.dream.qa_reflection_enabled,
         input_hashes,
         leftover_hashes: leftover,
         report,
@@ -742,9 +783,30 @@ pub(crate) fn apply_dream_output(
     let agent_state = state.agents.entry(plan.agent.clone()).or_default();
     let run_id = format!("{}:{}", plan.agent, plan.report.run_at);
     let mut proposed = 0u32;
+    let mut filtered_qa = 0u64;
     match proposals::parse_revision_ops(model_output, plan.max_ops) {
         Ok(ops) => {
             for (idx, op) in ops.iter().enumerate() {
+                // epic 9-25: fail-closed на генерации — reflect/observe при
+                // выключенном флаге фильтруются с WARN (модель выдумала
+                // действие вне контракта). Подписанный пакет apply применяет
+                // всегда: подпись оператора выше флага.
+                if !plan.qa_reflection_enabled
+                    && matches!(op.action.as_str(), "reflect" | "observe")
+                {
+                    ::zeroclaw_log::record!(
+                        WARN,
+                        ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Reject)
+                            .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                            .with_attrs(::serde_json::json!({
+                                "action": op.action,
+                                "agent": plan.agent,
+                            })),
+                        "dream output filtered: QA action while qa_reflection_enabled is off"
+                    );
+                    filtered_qa += 1;
+                    continue;
+                }
                 let proposal =
                     proposals::revision_proposal(Some(&plan.agent), op, &format!("{run_id}#{idx}"));
                 if proposals::propose(conn, &proposal)?.created {
@@ -786,6 +848,7 @@ pub(crate) fn apply_dream_output(
     {
         agent_state.last_report = Some(DreamReport {
             proposed: u64::from(proposed),
+            filtered_qa,
             ..plan.report.clone()
         });
     }
@@ -1432,6 +1495,7 @@ mod tests {
                 content: None,
                 rationale: "stale".to_string(),
                 refs: vec!["core_fact".to_string()],
+                predicted: None,
             },
             "probe-test#0",
         );
@@ -1463,5 +1527,105 @@ mod tests {
         let drift2 =
             probe_accepted_batches(&conn, AGENT, state.agents.get_mut(AGENT).unwrap()).unwrap();
         assert_eq!(drift2, 0);
+    }
+
+    // ── epic 9-25: QA-формат суждений (reflect/observe) ──
+
+    #[test]
+    fn qa_prompt_block_is_flag_gated_byte_identical_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let off = config_with(&tmp, dream_on());
+        let mut on_cfg = config_with(&tmp, dream_on());
+        on_cfg.memory.dream.qa_reflection_enabled = true;
+        let inputs = vec![DreamInput {
+            source: "episode",
+            key: "daily_a".to_string(),
+            refs: vec!["daily_a".to_string()],
+            excerpt: "deploys drift".to_string(),
+            hash: "h1".to_string(),
+        }];
+
+        let prompt_off = build_prompt(&off, AGENT, &inputs);
+        let prompt_on = build_prompt(&on_cfg, AGENT, &inputs);
+
+        assert!(
+            !prompt_off.contains("reflect"),
+            "флаг выкл: контракт 9-6 без QA-действий"
+        );
+        assert!(
+            prompt_off.contains("promote|demote|link|archive|supersede|merge|validate|refute>"),
+            "флаг выкл: список действий байт-в-байт 9-6"
+        );
+        assert!(
+            prompt_on.contains("reflect|observe"),
+            "флаг вкл: действия в контракте"
+        );
+        assert!(
+            prompt_on.contains("Q: <question"),
+            "флаг вкл: форма QA описана"
+        );
+        assert!(
+            prompt_on.contains("never backfill"),
+            "флаг вкл: правило проспективного predicted"
+        );
+    }
+
+    #[test]
+    fn qa_output_filtered_when_flag_off() {
+        // Fail-closed на генерации: модель выдумала reflect при выключенном
+        // флаге — операция отфильтрована, валидный остаток проходит.
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config_with(&tmp, dream_on());
+        let conn = db_conn(&tmp);
+        seed_delta(&conn);
+        let mut state = DreamState::default();
+        let outcome = worker_tick_sync(&config, &conn, AGENT, &mut state).unwrap();
+        let TickOutcome::Run(plan) = outcome else {
+            panic!("window must open");
+        };
+        assert!(!plan.qa_reflection_enabled);
+        let ops = r#"[
+          {"action":"reflect","content":"Q: помогает ли изоляция?\nA: да","rationale":"галлюцинация вне контракта","refs":["daily_a"],"predicted":"p"},
+          {"action":"validate","target":"daily_b","rationale":"fresh episodes confirm","refs":["daily_b"]}
+        ]"#;
+        let proposed = apply_dream_output(&conn, &plan, ops, &mut state).unwrap();
+        assert_eq!(proposed, 1, "reflect отфильтрован, validate прошёл");
+        let payloads: Vec<String> = conn
+            .prepare("SELECT payload FROM proposals")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            payloads.iter().all(|p| !p.contains("reflect")),
+            "в очереди нет QA-операций при выключенном флаге: {payloads:?}"
+        );
+    }
+
+    #[test]
+    fn qa_output_proposed_when_flag_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = config_with(&tmp, dream_on());
+        config.memory.dream.qa_reflection_enabled = true;
+        let conn = db_conn(&tmp);
+        seed_delta(&conn);
+        let mut state = DreamState::default();
+        let outcome = worker_tick_sync(&config, &conn, AGENT, &mut state).unwrap();
+        let TickOutcome::Run(plan) = outcome else {
+            panic!("window must open");
+        };
+        assert!(plan.qa_reflection_enabled);
+        let ops = r#"[
+          {"action":"reflect","content":"Q: помогает ли изоляция?\nA: да","rationale":"две чистые недели","refs":["daily_a"],"predicted":"падений не будет"}
+        ]"#;
+        let proposed = apply_dream_output(&conn, &plan, ops, &mut state).unwrap();
+        assert_eq!(proposed, 1, "reflect проходит при включённом флаге");
+        let payload: String = conn
+            .query_row("SELECT payload FROM proposals LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(payload.contains("reflect"));
     }
 }

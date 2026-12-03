@@ -19,6 +19,7 @@ pub fn parse_semantic_subtype(raw: &str) -> SemanticSubtype {
         "preference" | "pref" | "user_preference" => SemanticSubtype::Preference,
         "decision" | "decided" => SemanticSubtype::Decision,
         "entity" | "person" | "place" | "organization" | "org" => SemanticSubtype::Entity,
+        "judgment" | "reflection" => SemanticSubtype::Judgment,
         "fact" | "" => SemanticSubtype::Fact,
         _ => SemanticSubtype::Fact,
     }
@@ -40,6 +41,14 @@ mod tests {
             SemanticSubtype::Decision
         );
         assert_eq!(parse_semantic_subtype("entity"), SemanticSubtype::Entity);
+        assert_eq!(
+            parse_semantic_subtype("judgment"),
+            SemanticSubtype::Judgment
+        );
+        assert_eq!(
+            parse_semantic_subtype("reflection"),
+            SemanticSubtype::Judgment
+        );
         assert_eq!(parse_semantic_subtype(""), SemanticSubtype::Fact);
         assert_eq!(parse_semantic_subtype("surprise"), SemanticSubtype::Fact);
     }

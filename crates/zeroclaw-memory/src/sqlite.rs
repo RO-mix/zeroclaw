@@ -3384,6 +3384,22 @@ mod tests {
         (tmp, mem)
     }
 
+    #[test]
+    fn decode_kind_roundtrips_judgment() {
+        // epic 9-25: kind, записанный apply-путём (сериализацией типа),
+        // читается decode_kind обратно в Judgment — реальный read-path агента.
+        let raw = serde_json::to_string(&crate::traits::MemoryKind::Semantic(
+            crate::traits::SemanticSubtype::Judgment,
+        ))
+        .unwrap();
+        assert_eq!(
+            SqliteMemory::decode_kind(Some(raw)),
+            Some(crate::traits::MemoryKind::Semantic(
+                crate::traits::SemanticSubtype::Judgment
+            ))
+        );
+    }
+
     // ── epic 9-17: наблюдаемость решений (recall-selection, layer=backend) ──
 
     #[allow(clippy::await_holding_lock)]

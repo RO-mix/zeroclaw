@@ -13879,6 +13879,14 @@ pub struct MemoryDreamConfig {
     /// other rows/proposals) before it is shown to the model at all.
     #[serde(default = "default_dream_min_confirming_signals")]
     pub min_confirming_signals: u32,
+    /// QA-формат суждений (контур RAM, epic 9-25): промпт dream описывает
+    /// действия reflect (создать QA-суждение с проспективным predicted) и
+    /// observe (наблюдение новой версией по цепочке supersession); выход
+    /// с reflect/observe при выключенном флаге фильтруется с WARN
+    /// (fail-closed на генерации; подписанный пакет apply применяет всегда —
+    /// подпись оператора выше флага). Default off — промпт байт-в-байт 9-6.
+    #[serde(default)]
+    pub qa_reflection_enabled: bool,
 }
 
 impl Default for MemoryDreamConfig {
@@ -13891,6 +13899,7 @@ impl Default for MemoryDreamConfig {
             revalidate_days: default_dream_revalidate_days(),
             token_budget: default_dream_token_budget(),
             min_confirming_signals: default_dream_min_confirming_signals(),
+            qa_reflection_enabled: false,
         }
     }
 }
@@ -57864,6 +57873,27 @@ feeder_edges_enabled = true
         )
         .unwrap();
         assert!(nested.knowledge.feeder_edges_enabled);
+    }
+
+    #[::core::prelude::v1::test]
+    fn memory_dream_qa_reflection_defaults_off_and_roundtrips() {
+        // Флаг 9-25: дефолт выкл — промпт dream байт-в-байт 9-6.
+        assert!(!MemoryDreamConfig::default().qa_reflection_enabled);
+        assert!(!Config::default().memory.dream.qa_reflection_enabled);
+
+        let partial: MemoryDreamConfig = toml::from_str("").unwrap();
+        assert!(!partial.qa_reflection_enabled);
+
+        let full: MemoryDreamConfig = toml::from_str("qa_reflection_enabled = true").unwrap();
+        assert!(full.qa_reflection_enabled);
+
+        let nested: Config = toml::from_str(
+            "[memory.dream]
+qa_reflection_enabled = true
+",
+        )
+        .unwrap();
+        assert!(nested.memory.dream.qa_reflection_enabled);
     }
 
     #[::core::prelude::v1::test]

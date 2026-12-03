@@ -249,6 +249,10 @@ pub enum SemanticSubtype {
     Fact,
     Decision,
     Entity,
+    /// Суждение-опыт (контур RAM, epic 9-25): QA-reflection «что сработало»
+    /// с проспективным predicted и наблюдениями observed по цепочке
+    /// supersession. Производитель один — dream-worker через ратификацию.
+    Judgment,
 }
 
 /// Memory categories for organization
