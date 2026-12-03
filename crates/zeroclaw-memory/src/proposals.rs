@@ -126,6 +126,13 @@ pub struct ApplyOutcome {
     /// По одному receipt на каждого агента, чьи позиции разрешены
     /// (плюс один на общие позиции с agent=None, если есть).
     pub receipts: Vec<Receipt>,
+    /// epic 9-26: manifest-операции, применённые к safety_manifest.toml
+    /// после commit (файл вне БД-транзакции).
+    pub manifest_applied: u64,
+    /// epic 9-26: manifest-операции, не применённые к файлу (ошибка файла
+    /// или отсутствие data_dir). Receipts на месте — рассинхрон виден,
+    /// чинится повторным propose.
+    pub manifest_failed: u64,
 }
 
 /// Счётчики proposals по статусам (расширение `memory stats`, паттерн 9-3).
@@ -744,20 +751,38 @@ fn load_items(conn: &Connection, ids: &[i64]) -> Result<Vec<PacketItem>> {
 /// (expensive_episode, contradiction, trend) в пределах недельного бюджета —
 /// trend вырезается первым.
 /// Возвращает (admitted, throttled_count).
-fn apply_throttle(items: Vec<PacketItem>, weekly_budget: u32) -> (Vec<PacketItem>, u32) {
+fn apply_throttle(
+    items: Vec<PacketItem>,
+    weekly_budget: u32,
+    manifest_enabled: bool,
+) -> (Vec<PacketItem>, u32) {
     let mut admitted: Vec<PacketItem> = items
         .iter()
         .filter(|item| item.kind == RatificationProposal::KIND_CORRECTION)
         .cloned()
         .collect();
     let mut remaining = (weekly_budget as usize).saturating_sub(admitted.len());
-    for keep in [
-        RatificationProposal::KIND_REVISION,
-        RatificationProposal::KIND_EXPENSIVE_EPISODE,
-        RatificationProposal::KIND_CONTRADICTION,
-        RatificationProposal::KIND_TREND,
-    ] {
-        for item in items.iter().filter(|item| item.kind == keep) {
+    // epic 9-26: manifest — за флагом (вход в пакет; подписанное применяется
+    // всегда). Первым в бюджетном списке: правки always-on политики важнее
+    // рядовых revision.
+    let budgeted: &[&str] = if manifest_enabled {
+        &[
+            RatificationProposal::KIND_MANIFEST,
+            RatificationProposal::KIND_REVISION,
+            RatificationProposal::KIND_EXPENSIVE_EPISODE,
+            RatificationProposal::KIND_CONTRADICTION,
+            RatificationProposal::KIND_TREND,
+        ]
+    } else {
+        &[
+            RatificationProposal::KIND_REVISION,
+            RatificationProposal::KIND_EXPENSIVE_EPISODE,
+            RatificationProposal::KIND_CONTRADICTION,
+            RatificationProposal::KIND_TREND,
+        ]
+    };
+    for keep in budgeted {
+        for item in items.iter().filter(|item| item.kind == *keep) {
             if remaining == 0 {
                 break;
             }
@@ -780,12 +805,13 @@ pub fn assemble_packet(
     packet_id: &str,
     candidate_ids: &[i64],
     weekly_budget: u32,
+    manifest_enabled: bool,
 ) -> Result<Option<Packet>> {
     let items = load_items(conn, candidate_ids)?;
     if items.is_empty() {
         return Ok(None);
     }
-    let (items, throttled) = apply_throttle(items, weekly_budget);
+    let (items, throttled) = apply_throttle(items, weekly_budget, manifest_enabled);
     if items.is_empty() {
         return Ok(None);
     }
@@ -914,6 +940,7 @@ pub fn apply_signed(
     signer: &str,
     decisions: &[(u32, ItemDecision)],
     reject_reason: Option<&str>,
+    manifest_dir: Option<&std::path::Path>,
     debug_decisions: bool,
 ) -> Result<ApplyOutcome> {
     if signer != ratification.principal || ratification.principal.is_empty() {
@@ -1000,6 +1027,32 @@ pub fn apply_signed(
                 })?;
             revision_ops.insert(item.proposal_id, op);
         }
+    }
+
+    // epic 9-26: manifest-позиции — тот же контракт, что revision: разбор
+    // строгого JSON до транзакции, мусорный payload отказывает применение
+    // целиком. Сами операции применяются к файлу ПОСЛЕ commit (файл вне
+    // БД-транзакции).
+    let mut manifest_ops: Vec<crate::safety_manifest::ManifestOp> = Vec::new();
+    for item in &selected {
+        if item.kind == RatificationProposal::KIND_MANIFEST
+            && decision_of(item.position) == ItemDecision::Accept
+        {
+            let op =
+                crate::safety_manifest::parse_manifest_op(&item.payload).with_context(|| {
+                    format!("manifest proposal {} has invalid payload", item.proposal_id)
+                })?;
+            manifest_ops.push(op);
+        }
+    }
+    // Dry-run валидация (живость ключей, caps) — ДО commit: отказ после
+    // receipts был бы рассинхроном «принято, но не применено».
+    if !manifest_ops.is_empty()
+        && let Some(data_dir) = manifest_dir
+    {
+        crate::safety_manifest::validate_ops(conn, data_dir, &manifest_ops).with_context(
+            || "manifest ops failed pre-commit validation (live-key/caps); nothing applied",
+        )?;
     }
 
     let now = chrono::Local::now().to_rfc3339();
@@ -1131,6 +1184,53 @@ pub fn apply_signed(
         });
     }
     tx.commit()?;
+
+    // epic 9-26: подписанные manifest-операции применяются к файлу ПОСЛЕ
+    // commit — sqlite-транзакция не покрывает файл. Файловая ошибка не
+    // откатывает БД: receipts на месте, рассинхрон виден в счётчике и WARN,
+    // чинится повторным propose (ложного молчания нет).
+    if !manifest_ops.is_empty() {
+        match manifest_dir {
+            Some(data_dir) => {
+                match crate::safety_manifest::apply_ops(conn, data_dir, &manifest_ops) {
+                    Ok(report) => {
+                        // applied — только реальные изменения файла;
+                        // идемпотентные повторы сюда не входят.
+                        outcome.manifest_applied = report.added + report.removed + report.updated;
+                    }
+                    Err(e) => {
+                        outcome.manifest_failed = manifest_ops.len() as u64;
+                        ::zeroclaw_log::record!(
+                            WARN,
+                            ::zeroclaw_log::Event::new(
+                                module_path!(),
+                                ::zeroclaw_log::Action::Note
+                            )
+                            .with_outcome(::zeroclaw_log::EventOutcome::Failure)
+                            .with_attrs(::serde_json::json!({
+                                "error": e.to_string(),
+                                "ops": manifest_ops.len(),
+                            })),
+                            "manifest apply failed after commit: receipts recorded, file unchanged"
+                        );
+                    }
+                }
+            }
+            None => {
+                outcome.manifest_failed = manifest_ops.len() as u64;
+                ::zeroclaw_log::record!(
+                    WARN,
+                    ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                        .with_outcome(::zeroclaw_log::EventOutcome::Failure)
+                        .with_attrs(::serde_json::json!({
+                            "ops": manifest_ops.len(),
+                        })),
+                    "manifest apply skipped: no data_dir provided to apply_signed"
+                );
+            }
+        }
+    }
+
     // Наблюдаемость решений (9-17): вердикты — строго ПОСЛЕ commit, событие
     // не влияет на исход (best-effort по построению record!).
     if debug_decisions {
@@ -1359,7 +1459,7 @@ mod tests {
         let (_tmp, _db, conn) = mem_db();
         let rat = test_ratification();
         let a = propose(&conn, &proposal("correction", "corr A", "ua")).unwrap();
-        let packet = assemble_packet(&conn, "pkt-unk", &[a.proposal_id], 20)
+        let packet = assemble_packet(&conn, "pkt-unk", &[a.proposal_id], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-unk").unwrap();
@@ -1370,6 +1470,7 @@ mod tests {
             &packet,
             "operator-1",
             &[(1, ItemDecision::Accept), (2, ItemDecision::Accept)],
+            None,
             None,
             false,
         )
@@ -1415,12 +1516,14 @@ mod tests {
             "pkt-agents",
             &[a.proposal_id, b.proposal_id, c.proposal_id],
             20,
+            false,
         )
         .unwrap()
         .unwrap();
         mark_delivered(&conn, "pkt-agents").unwrap();
 
-        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        let outcome =
+            apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false).unwrap();
         assert_eq!(outcome.receipts.len(), 3);
         let agents: Vec<Option<&str>> = outcome
             .receipts
@@ -1459,7 +1562,9 @@ mod tests {
                     .proposal_id
             })
             .collect();
-        let packet = assemble_packet(&conn, "pkt-v", &ids, 20).unwrap().unwrap();
+        let packet = assemble_packet(&conn, "pkt-v", &ids, 20, false)
+            .unwrap()
+            .unwrap();
         mark_delivered(&conn, "pkt-v").unwrap();
 
         // Отклонённый пакет целиком: явные reject-решения по обеим позициям
@@ -1472,6 +1577,7 @@ mod tests {
             "operator-1",
             &[(1, ItemDecision::Reject), (2, ItemDecision::Reject)],
             Some("не соответствует оси"),
+            None,
             true,
         )
         .unwrap();
@@ -1499,11 +1605,11 @@ mod tests {
                     .proposal_id
             })
             .collect();
-        let packet2 = assemble_packet(&conn, "pkt-v2", &ids2, 20)
+        let packet2 = assemble_packet(&conn, "pkt-v2", &ids2, 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-v2").unwrap();
-        let _ = apply_signed(&conn, &rat, &packet2, "operator-1", &[], None, false).unwrap();
+        let _ = apply_signed(&conn, &rat, &packet2, "operator-1", &[], None, None, false).unwrap();
         let events = crate::log_capture::collect(&mut rx, "memory.proposal_verdict");
         assert!(
             events.is_empty(),
@@ -1667,7 +1773,7 @@ mod tests {
         ids.push(propose(&conn, &p).unwrap().proposal_id);
 
         // Бюджет 3: коррекции сохраняются полностью, trend вырезается первым.
-        let packet = assemble_packet(&conn, "pkt-1", &ids, 3)
+        let packet = assemble_packet(&conn, "pkt-1", &ids, 3, false)
             .unwrap()
             .expect("packet assembled");
         assert_eq!(packet.items.len(), 3);
@@ -1700,12 +1806,13 @@ mod tests {
         let rat = test_ratification();
         let a = propose(&conn, &proposal("trend", "trend A", "a")).unwrap();
         let b = propose(&conn, &proposal("trend", "trend B", "b")).unwrap();
-        let packet = assemble_packet(&conn, "pkt-a", &[a.proposal_id, b.proposal_id], 20)
+        let packet = assemble_packet(&conn, "pkt-a", &[a.proposal_id, b.proposal_id], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-a").unwrap();
 
-        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        let outcome =
+            apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false).unwrap();
         assert_eq!(outcome.accepted.len(), 2);
         assert!(outcome.rejected.is_empty());
         assert_eq!(outcome.receipts.len(), 1, "одна общая группа (agent=None)");
@@ -1730,11 +1837,12 @@ mod tests {
 
         // Второй пакет: цепочка продолжается.
         let c = propose(&conn, &proposal("trend", "trend C", "c")).unwrap();
-        let packet2 = assemble_packet(&conn, "pkt-b", &[c.proposal_id], 20)
+        let packet2 = assemble_packet(&conn, "pkt-b", &[c.proposal_id], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-b").unwrap();
-        let outcome2 = apply_signed(&conn, &rat, &packet2, "operator-1", &[], None, false).unwrap();
+        let outcome2 =
+            apply_signed(&conn, &rat, &packet2, "operator-1", &[], None, None, false).unwrap();
         assert_eq!(
             outcome2.receipts[0].prev_hash,
             receipt_hash(&receipt),
@@ -1763,7 +1871,9 @@ mod tests {
                     .proposal_id
             })
             .collect();
-        let packet = assemble_packet(&conn, "pkt-p", &ids, 20).unwrap().unwrap();
+        let packet = assemble_packet(&conn, "pkt-p", &ids, 20, false)
+            .unwrap()
+            .unwrap();
         mark_delivered(&conn, "pkt-p").unwrap();
 
         // «отклоняю 2: причина» — позиция 2 в архив, остаток pending.
@@ -1774,6 +1884,7 @@ mod tests {
             "operator-1",
             &[(2, ItemDecision::Reject)],
             Some("устарело"),
+            None,
             false,
         )
         .unwrap();
@@ -1802,12 +1913,12 @@ mod tests {
         let (_tmp, _db, conn) = mem_db();
         let rat = test_ratification();
         let a = propose(&conn, &proposal("trend", "t", "np-1")).unwrap();
-        let packet = assemble_packet(&conn, "pkt-np", &[a.proposal_id], 20)
+        let packet = assemble_packet(&conn, "pkt-np", &[a.proposal_id], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-np").unwrap();
 
-        let err = apply_signed(&conn, &rat, &packet, "someone-else", &[], None, false)
+        let err = apply_signed(&conn, &rat, &packet, "someone-else", &[], None, None, false)
             .unwrap_err()
             .to_string();
         assert!(err.contains("not the configured principal"));
@@ -1824,7 +1935,7 @@ mod tests {
         let (_tmp, _db, conn) = mem_db();
         let rat = test_ratification();
         let a = propose(&conn, &proposal("trend", "t", "m-1")).unwrap();
-        let packet = assemble_packet(&conn, "pkt-m", &[a.proposal_id], 20)
+        let packet = assemble_packet(&conn, "pkt-m", &[a.proposal_id], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-m").unwrap();
@@ -1835,7 +1946,7 @@ mod tests {
             params![a.proposal_id],
         )
         .unwrap();
-        let err = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false)
+        let err = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false)
             .unwrap_err()
             .to_string();
         assert!(err.contains("mirror changed"));
@@ -1846,7 +1957,7 @@ mod tests {
     fn active_packet_requires_delivery() {
         let (_tmp, _db, conn) = mem_db();
         let a = propose(&conn, &proposal("trend", "t", "act-1")).unwrap();
-        assemble_packet(&conn, "pkt-u", &[a.proposal_id], 20).unwrap();
+        assemble_packet(&conn, "pkt-u", &[a.proposal_id], 20, false).unwrap();
         // Не доставлен — подписи не принимаются.
         assert!(active_packet(&conn).unwrap().is_none());
         mark_delivered(&conn, "pkt-u").unwrap();
@@ -1859,7 +1970,7 @@ mod tests {
     fn undelivered_packets_are_listed_for_retry() {
         let (_tmp, _db, conn) = mem_db();
         let a = propose(&conn, &proposal("correction", "c", "ud-1")).unwrap();
-        assemble_packet(&conn, "pkt-r", &[a.proposal_id], 20).unwrap();
+        assemble_packet(&conn, "pkt-r", &[a.proposal_id], 20, false).unwrap();
         assert_eq!(undelivered_packets(&conn).unwrap(), vec!["pkt-r"]);
         mark_delivered(&conn, "pkt-r").unwrap();
         assert!(undelivered_packets(&conn).unwrap().is_empty());
@@ -1959,7 +2070,7 @@ mod tests {
             propose(&conn, &corr).unwrap().proposal_id,
             propose(&conn, &trend).unwrap().proposal_id,
         ];
-        let packet = assemble_packet(&conn, "pkt-tb", &ids, 0)
+        let packet = assemble_packet(&conn, "pkt-tb", &ids, 0, false)
             .unwrap()
             .expect("corrections assemble even at zero budget");
         assert_eq!(packet.items.len(), 1);
@@ -2153,12 +2264,14 @@ mod tests {
             "pkt-rev",
             &[id_supersede, id_validate, id_archive],
             20,
+            false,
         )
         .unwrap()
         .unwrap();
         mark_delivered(&conn, "pkt-rev").unwrap();
 
-        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        let outcome =
+            apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false).unwrap();
         assert_eq!(outcome.accepted.len(), 3);
 
         // Провенанс исхода в эпизоде: packet + подписант + агент — любой
@@ -2263,12 +2376,13 @@ mod tests {
             "rev-refs-1",
         );
         let proposal_id = propose(&conn, &proposal).unwrap().proposal_id;
-        let packet = assemble_packet(&conn, "pkt-refs", &[proposal_id], 20)
+        let packet = assemble_packet(&conn, "pkt-refs", &[proposal_id], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-refs").unwrap();
 
-        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        let outcome =
+            apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false).unwrap();
         assert_eq!(outcome.accepted.len(), 1);
 
         let mut edges: Vec<(String, String)> = conn
@@ -2305,12 +2419,12 @@ mod tests {
         )
         .unwrap()
         .proposal_id;
-        let packet = assemble_packet(&conn, "pkt-rev-bad", &[id], 20)
+        let packet = assemble_packet(&conn, "pkt-rev-bad", &[id], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-rev-bad").unwrap();
 
-        let err = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false)
+        let err = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false)
             .unwrap_err()
             .to_string();
         assert!(err.contains("invalid payload"), "got: {err}");
@@ -2404,12 +2518,13 @@ mod tests {
             "rev-reflect-1",
         );
         let proposal_id = propose(&conn, &proposal).unwrap().proposal_id;
-        let packet = assemble_packet(&conn, "pkt-reflect", &[proposal_id], 20)
+        let packet = assemble_packet(&conn, "pkt-reflect", &[proposal_id], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-reflect").unwrap();
 
-        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        let outcome =
+            apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false).unwrap();
         assert_eq!(outcome.accepted.len(), 1);
 
         let key = format!("dream_reflect_{proposal_id}");
@@ -2469,12 +2584,13 @@ mod tests {
             "rev-observe-1",
         );
         let proposal_id = propose(&conn, &proposal).unwrap().proposal_id;
-        let packet = assemble_packet(&conn, "pkt-observe", &[proposal_id], 20)
+        let packet = assemble_packet(&conn, "pkt-observe", &[proposal_id], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-observe").unwrap();
 
-        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        let outcome =
+            apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false).unwrap();
         assert_eq!(outcome.accepted.len(), 1);
 
         // WORM-цепочка: старая QA замещена, голова несёт observed и predicted.
@@ -2528,12 +2644,13 @@ mod tests {
             "rev-observe-missing",
         );
         let proposal_id = propose(&conn, &proposal).unwrap().proposal_id;
-        let packet = assemble_packet(&conn, "pkt-observe-miss", &[proposal_id], 20)
+        let packet = assemble_packet(&conn, "pkt-observe-miss", &[proposal_id], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-observe-miss").unwrap();
 
-        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        let outcome =
+            apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false).unwrap();
         assert_eq!(outcome.accepted.len(), 1);
         let orphans: u64 = conn
             .query_row(
@@ -2575,12 +2692,13 @@ mod tests {
             "rev-observe-nongqa",
         );
         let proposal_id = propose(&conn, &proposal).unwrap().proposal_id;
-        let packet = assemble_packet(&conn, "pkt-observe-nongqa", &[proposal_id], 20)
+        let packet = assemble_packet(&conn, "pkt-observe-nongqa", &[proposal_id], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-observe-nongqa").unwrap();
 
-        let outcome = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        let outcome =
+            apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false).unwrap();
         assert_eq!(outcome.accepted.len(), 1);
         let (superseded, kind): (Option<String>, Option<String>) = conn
             .query_row(
@@ -2640,11 +2758,11 @@ predicted: стабильность',
         )
         .unwrap()
         .proposal_id;
-        let packet = assemble_packet(&conn, "pkt-obs-1", &[p1], 20)
+        let packet = assemble_packet(&conn, "pkt-obs-1", &[p1], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-obs-1").unwrap();
-        apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false).unwrap();
         // Второе наблюдение — по голове цепочки.
         let head1: String = conn
             .query_row(
@@ -2672,11 +2790,11 @@ predicted: стабильность',
         )
         .unwrap()
         .proposal_id;
-        let packet = assemble_packet(&conn, "pkt-obs-2", &[p2], 20)
+        let packet = assemble_packet(&conn, "pkt-obs-2", &[p2], 20, false)
             .unwrap()
             .unwrap();
         mark_delivered(&conn, "pkt-obs-2").unwrap();
-        apply_signed(&conn, &rat, &packet, "operator-1", &[], None, false).unwrap();
+        apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false).unwrap();
 
         let head2: (String, f64) = conn
             .query_row(
@@ -2713,5 +2831,170 @@ predicted: стабильность',
             )
             .unwrap();
         assert_eq!(chain_len, 3);
+    }
+
+    // ── epic 9-26: proposals-интеграция safety-манифеста ──
+
+    #[test]
+    fn apply_signed_manifest_accept_updates_file_with_receipt() {
+        let (tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let now = chrono::Local::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO memories (id, key, content, category, created_at, updated_at,
+                session_id, namespace, importance, agent_id, kind, pinned, tenant_id)
+             VALUES ('m1', 'core_policy', 'оператор не разрешает X', 'core', ?1, ?1, NULL,
+                     'default', 0.5,
+                     (SELECT id FROM agents WHERE alias = 'default' LIMIT 1), NULL, 0, NULL)",
+            params![now],
+        )
+        .unwrap();
+        let payload = r#"{"action":"add","key":"core_policy","reason":"граница полномочий"}"#;
+        let id = propose(
+            &conn,
+            &proposal(RatificationProposal::KIND_MANIFEST, payload, "mf-1"),
+        )
+        .unwrap()
+        .proposal_id;
+        let packet = assemble_packet(&conn, "pkt-mf", &[id], 20, true)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-mf").unwrap();
+
+        let outcome = apply_signed(
+            &conn,
+            &rat,
+            &packet,
+            "operator-1",
+            &[],
+            None,
+            Some(tmp.path()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(outcome.accepted.len(), 1);
+        assert_eq!(outcome.manifest_applied, 1);
+        assert_eq!(outcome.manifest_failed, 0);
+        assert_eq!(outcome.receipts.len(), 1, "receipt в цепочке");
+
+        let (manifest, _) = crate::safety_manifest::load(tmp.path()).unwrap();
+        assert_eq!(manifest.entry.len(), 1);
+        assert_eq!(manifest.entry[0].key, "core_policy");
+        assert!(
+            tmp.path()
+                .join(crate::safety_manifest::SAFETY_MANIFEST_FILE)
+                .exists()
+        );
+    }
+
+    #[test]
+    fn apply_signed_manifest_file_error_keeps_receipts() {
+        // data_dir не передан (manifest_dir=None): receipts на месте,
+        // сбой виден в счётчике — ложного молчания нет.
+        let (_tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let payload = r#"{"action":"add","key":"core_x","reason":"r"}"#;
+        let id = propose(
+            &conn,
+            &proposal(RatificationProposal::KIND_MANIFEST, payload, "mf-2"),
+        )
+        .unwrap()
+        .proposal_id;
+        let packet = assemble_packet(&conn, "pkt-mf2", &[id], 20, true)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-mf2").unwrap();
+
+        let outcome =
+            apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false).unwrap();
+        assert_eq!(outcome.accepted.len(), 1);
+        assert_eq!(outcome.manifest_applied, 0);
+        assert_eq!(outcome.manifest_failed, 1);
+        assert_eq!(outcome.receipts.len(), 1);
+    }
+
+    #[test]
+    fn manifest_kind_is_throttled_by_flag() {
+        // Флаг off: manifest-предложение не попадает в пакет (throttled).
+        let (_tmp, _db, conn) = mem_db();
+        let payload = r#"{"action":"add","key":"k","reason":"r"}"#;
+        let id = propose(
+            &conn,
+            &proposal(RatificationProposal::KIND_MANIFEST, payload, "mf-3"),
+        )
+        .unwrap()
+        .proposal_id;
+        let packet = assemble_packet(&conn, "pkt-mf3", &[id], 20, false).unwrap();
+        assert!(packet.is_none(), "при off manifest throttled — пакет пуст");
+
+        // Флаг on: попадает.
+        let packet = assemble_packet(&conn, "pkt-mf4", &[id], 20, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(packet.items.len(), 1);
+        assert_eq!(packet.items[0].kind, RatificationProposal::KIND_MANIFEST);
+    }
+
+    #[test]
+    fn apply_signed_manifest_invalid_payload_refuses_all() {
+        let (_tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let id = propose(
+            &conn,
+            &proposal(RatificationProposal::KIND_MANIFEST, "проза", "mf-5"),
+        )
+        .unwrap()
+        .proposal_id;
+        let packet = assemble_packet(&conn, "pkt-mf5", &[id], 20, true)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-mf5").unwrap();
+
+        let err = apply_signed(&conn, &rat, &packet, "operator-1", &[], None, None, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("invalid payload"), "got: {err}");
+        assert!(receipts(&conn).unwrap().is_empty());
+        assert_eq!(counts(&conn).unwrap().pending, 1);
+    }
+
+    #[test]
+    fn apply_signed_manifest_dead_key_refused_before_receipts() {
+        // Dry-run до commit: add с мёртвым ключом отказывает подписание
+        // целиком — receipts не пишутся, позиция остаётся pending
+        // (рассинхрона «принято, но не применено» нет по построению).
+        let (tmp, _db, conn) = mem_db();
+        let rat = test_ratification();
+        let payload = r#"{"action":"add","key":"no_such_memory","reason":"r"}"#;
+        let id = propose(
+            &conn,
+            &proposal(RatificationProposal::KIND_MANIFEST, payload, "mf-6"),
+        )
+        .unwrap()
+        .proposal_id;
+        let packet = assemble_packet(&conn, "pkt-mf6", &[id], 20, true)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-mf6").unwrap();
+
+        let err = apply_signed(
+            &conn,
+            &rat,
+            &packet,
+            "operator-1",
+            &[],
+            None,
+            Some(tmp.path()),
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("pre-commit validation"), "got: {err}");
+        assert!(receipts(&conn).unwrap().is_empty(), "receipts не записаны");
+        assert_eq!(
+            counts(&conn).unwrap().pending,
+            1,
+            "позиция осталась pending"
+        );
     }
 }

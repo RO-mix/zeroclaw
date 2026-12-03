@@ -13802,6 +13802,13 @@ pub struct MemoryRatificationConfig {
     /// not delivered. Correction-triggered packets always deliver.
     #[serde(default = "default_ratification_min_packet")]
     pub min_packet: u32,
+    /// Proposals-интеграция safety-манифеста (контур RAM, epic 9-26):
+    /// kind=manifest допускается в пакеты (подписанное принятие применяется
+    /// к safety_manifest.toml через safety_manifest::apply_ops). Гейт — на
+    /// входе в пакет; подписанный пакет apply применяет независимо от флага
+    /// (подпись оператора выше флага). Default off.
+    #[serde(default)]
+    pub manifest_proposals_enabled: bool,
 }
 
 impl Default for MemoryRatificationConfig {
@@ -13813,6 +13820,7 @@ impl Default for MemoryRatificationConfig {
             packet_trigger_days: default_ratification_packet_trigger_days(),
             weekly_budget: default_ratification_weekly_budget(),
             min_packet: default_ratification_min_packet(),
+            manifest_proposals_enabled: false,
         }
     }
 }
@@ -57894,6 +57902,33 @@ qa_reflection_enabled = true
         )
         .unwrap();
         assert!(nested.memory.dream.qa_reflection_enabled);
+    }
+
+    #[::core::prelude::v1::test]
+    fn ratification_manifest_proposals_defaults_off_and_roundtrips() {
+        // Флаг 9-26: дефолт выкл — kind manifest не попадает в пакеты.
+        assert!(!MemoryRatificationConfig::default().manifest_proposals_enabled);
+        assert!(
+            !Config::default()
+                .memory
+                .ratification
+                .manifest_proposals_enabled
+        );
+
+        let partial: MemoryRatificationConfig = toml::from_str("").unwrap();
+        assert!(!partial.manifest_proposals_enabled);
+
+        let full: MemoryRatificationConfig =
+            toml::from_str("manifest_proposals_enabled = true").unwrap();
+        assert!(full.manifest_proposals_enabled);
+
+        let nested: Config = toml::from_str(
+            "[memory.ratification]
+manifest_proposals_enabled = true
+",
+        )
+        .unwrap();
+        assert!(nested.memory.ratification.manifest_proposals_enabled);
     }
 
     #[::core::prelude::v1::test]

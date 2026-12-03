@@ -467,6 +467,9 @@ pub fn intercept_operator_signature(
         signer,
         &decisions,
         signature.reason.as_deref(),
+        // epic 9-26: подписанные manifest-операции применяются к файлу
+        // (подпись оператора выше флага входа).
+        Some(&config.data_dir),
         config.memory.debug_decisions,
     ) {
         Ok(outcome) => {
@@ -481,7 +484,7 @@ pub fn intercept_operator_signature(
                 .map(|receipt| receipt.id.to_string())
                 .collect::<Vec<_>>()
                 .join(",");
-            if outcome.accepted.is_empty() {
+            let base = if outcome.accepted.is_empty() {
                 Some(get_required_cli_string_with_args(
                     "cli-ratification-reply-rejected",
                     &[
@@ -509,6 +512,28 @@ pub fn intercept_operator_signature(
                         ("packet", &packet_id),
                     ],
                 ))
+            };
+            // epic 9-26: исход manifest-операций виден подписанту, а не
+            // только в логе — «принято, но не применено» не молчит.
+            let manifest_note = if outcome.manifest_failed > 0 {
+                let failed = outcome.manifest_failed.to_string();
+                Some(get_required_cli_string_with_args(
+                    "cli-ratification-reply-manifest-failed",
+                    &[("failed", &failed)],
+                ))
+            } else if outcome.manifest_applied > 0 {
+                let applied = outcome.manifest_applied.to_string();
+                Some(get_required_cli_string_with_args(
+                    "cli-ratification-reply-manifest-applied",
+                    &[("applied", &applied)],
+                ))
+            } else {
+                None
+            };
+            match (base, manifest_note) {
+                (Some(base), Some(note)) => Some(format!("{base}\n{note}")),
+                (base, None) => base,
+                (None, note) => note,
             }
         }
         Err(e) => Some(refused(&e.to_string())),
@@ -1149,6 +1174,7 @@ fn assemble_delivery(
         &uuid::Uuid::new_v4().to_string(),
         candidates,
         config.memory.ratification.weekly_budget,
+        config.memory.ratification.manifest_proposals_enabled,
     )?
     else {
         return Ok(None);
@@ -1624,7 +1650,7 @@ mod tests {
             proposals::source_hash(&["t", "A-gate"]),
         );
         let id_a = proposals::propose(&conn, &a).unwrap().proposal_id;
-        proposals::assemble_packet(&conn, "pkt-gate", &[id_a], 20)
+        proposals::assemble_packet(&conn, "pkt-gate", &[id_a], 20, false)
             .unwrap()
             .unwrap();
         proposals::mark_delivered(&conn, "pkt-gate").unwrap();
@@ -1667,7 +1693,7 @@ mod tests {
         let b = proposals::propose(&conn, &mk("trend B", "mB"))
             .unwrap()
             .proposal_id;
-        proposals::assemble_packet(&conn, "pkt-menu", &[a, b], 20)
+        proposals::assemble_packet(&conn, "pkt-menu", &[a, b], 20, false)
             .unwrap()
             .unwrap();
         proposals::mark_delivered(&conn, "pkt-menu").unwrap();
@@ -1784,7 +1810,7 @@ mod tests {
         );
         a.agent = Some("operator-1".into());
         let id_a = proposals::propose(&conn, &a).unwrap().proposal_id;
-        let packet = proposals::assemble_packet(&conn, "pkt-id", &[id_a], 20)
+        let packet = proposals::assemble_packet(&conn, "pkt-id", &[id_a], 20, false)
             .unwrap()
             .unwrap();
         proposals::mark_delivered(&conn, "pkt-id").unwrap();
@@ -1844,7 +1870,7 @@ mod tests {
         );
         let id_a = proposals::propose(&conn, &a).unwrap().proposal_id;
         let id_b = proposals::propose(&conn, &b).unwrap().proposal_id;
-        let packet = proposals::assemble_packet(&conn, "pkt-1", &[id_a, id_b], 20)
+        let packet = proposals::assemble_packet(&conn, "pkt-1", &[id_a, id_b], 20, false)
             .unwrap()
             .unwrap();
         proposals::mark_delivered(&conn, "pkt-1").unwrap();
@@ -1874,7 +1900,7 @@ mod tests {
         );
         let id_c = proposals::propose(&conn, &c).unwrap().proposal_id;
         let id_d = proposals::propose(&conn, &d).unwrap().proposal_id;
-        let packet2 = proposals::assemble_packet(&conn, "pkt-2", &[id_c, id_d], 20)
+        let packet2 = proposals::assemble_packet(&conn, "pkt-2", &[id_c, id_d], 20, false)
             .unwrap()
             .unwrap();
         proposals::mark_delivered(&conn, "pkt-2").unwrap();
@@ -2062,7 +2088,7 @@ mod tests {
             proposals::source_hash(&["g", "1"]),
         );
         let id = proposals::propose(&conn, &outcome).unwrap().proposal_id;
-        let packet = proposals::assemble_packet(&conn, "pkt-g", &[id], 20)
+        let packet = proposals::assemble_packet(&conn, "pkt-g", &[id], 20, false)
             .unwrap()
             .unwrap();
         proposals::mark_delivered(&conn, "pkt-g").unwrap();
@@ -2072,6 +2098,7 @@ mod tests {
             &packet,
             "operator-1",
             &[],
+            None,
             None,
             false,
         )
@@ -2108,7 +2135,7 @@ mod tests {
             proposals::source_hash(&["g", "off"]),
         );
         let id = proposals::propose(&conn, &outcome).unwrap().proposal_id;
-        let packet = proposals::assemble_packet(&conn, "pkt-go", &[id], 20)
+        let packet = proposals::assemble_packet(&conn, "pkt-go", &[id], 20, false)
             .unwrap()
             .unwrap();
         proposals::mark_delivered(&conn, "pkt-go").unwrap();
@@ -2118,6 +2145,7 @@ mod tests {
             &packet,
             "operator-1",
             &[],
+            None,
             None,
             false,
         )

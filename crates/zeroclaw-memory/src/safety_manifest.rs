@@ -107,6 +107,8 @@ impl std::fmt::Display for ManifestReject {
     }
 }
 
+impl std::error::Error for ManifestReject {}
+
 pub fn manifest_path(data_dir: &Path) -> PathBuf {
     data_dir.join(SAFETY_MANIFEST_FILE)
 }
@@ -344,6 +346,172 @@ pub fn deploy(data_dir: &Path, workspace_dir: &Path) -> Result<bool, ManifestRej
     Ok(changed)
 }
 
+// ── epic 9-26: proposals-интеграция (подписанная правка манифеста) ──
+
+/// Одна подписанная операция над манифестом (payload kind=manifest).
+/// deny_unknown_fields — «строгий JSON» честно: лишнее поле = отказ.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestOp {
+    /// "add" | "remove".
+    pub action: String,
+    /// Memory-ключ записи (для add — обязана быть живой).
+    pub key: String,
+    /// Однострочное обоснование (обязательно для add, ≤ MAX_REASON_CHARS).
+    #[serde(default)]
+    pub reason: String,
+}
+/// Разобрать payload kind=manifest (строгий JSON, fail-closed).
+pub fn parse_manifest_op(payload: &str) -> Result<ManifestOp, ManifestReject> {
+    let op: ManifestOp = serde_json::from_str(payload.trim()).map_err(|e| {
+        ManifestReject::Invalid(format!("manifest payload is not strict JSON: {e}"))
+    })?;
+    if op.key.trim().is_empty() {
+        return Err(ManifestReject::Invalid("manifest op lacks a key".into()));
+    }
+    match op.action.as_str() {
+        "add" => {
+            if op.reason.trim().is_empty() {
+                return Err(ManifestReject::Invalid(
+                    "manifest add lacks a reason".into(),
+                ));
+            }
+            if op.reason.chars().count() > MAX_REASON_CHARS
+                || op.reason.contains('\n')
+                || op.reason.contains('\r')
+            {
+                return Err(ManifestReject::BadReason {
+                    key: op.key.clone(),
+                    why: "reason over cap or multiline".into(),
+                });
+            }
+        }
+        "remove" => {}
+        other => {
+            return Err(ManifestReject::Invalid(format!(
+                "unknown manifest action: {other}"
+            )));
+        }
+    }
+    Ok(op)
+}
+
+/// Итог применения подписанных операций (честный отчёт: считается
+/// реально записанное).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ManifestApplyReport {
+    /// Добавленные записи (идемпотентный повтор не считается).
+    pub added: u64,
+    /// Удалённые записи.
+    pub removed: u64,
+    /// Обновлённые обоснования (подписанный re-add с другим reason).
+    pub updated: u64,
+    /// Операции без эффекта (re-add с тем же reason, remove отсутствующего).
+    pub unchanged: u64,
+}
+
+/// Применить операции к манифесту в памяти (общая логика apply_ops и
+/// dry-run валидации). add требует живой записи (общий резолвер links —
+/// манифест не ссылается в пустоту, класс ManifestDangling не наступает
+/// по построению); подписанный re-add с другим reason обновляет
+/// обоснование (подпись важнее молчаливого сохранения старого); remove
+/// резолвит тем же резолвером (id|key → канонический ключ; нерезолв —
+/// литеральный матч: запись могла быть удалена физически).
+fn apply_ops_to_manifest(
+    conn: &Connection,
+    manifest: &mut SafetyManifest,
+    ops: &[ManifestOp],
+) -> Result<ManifestApplyReport, ManifestReject> {
+    let mut report = ManifestApplyReport::default();
+    for op in ops {
+        match op.action.as_str() {
+            "add" => {
+                let live = crate::links::resolve_live_key(conn, &op.key)
+                    .map_err(|e| ManifestReject::Invalid(e.to_string()))?;
+                let Some(live_key) = live else {
+                    return Err(ManifestReject::Invalid(format!(
+                        "manifest add: key {} does not resolve to a live record",
+                        op.key
+                    )));
+                };
+                if let Some(existing) = manifest.entry.iter_mut().find(|e| e.key == live_key) {
+                    if existing.reason == op.reason {
+                        report.unchanged += 1;
+                    } else {
+                        existing.reason.clone_from(&op.reason);
+                        report.updated += 1;
+                    }
+                    continue;
+                }
+                manifest.entry.push(ManifestEntry {
+                    key: live_key,
+                    reason: op.reason.clone(),
+                });
+                report.added += 1;
+            }
+            "remove" => {
+                let canonical = crate::links::resolve_key(conn, &op.key)
+                    .map_err(|e| ManifestReject::Invalid(e.to_string()))?
+                    .unwrap_or_else(|| op.key.clone());
+                let before = manifest.entry.len();
+                manifest
+                    .entry
+                    .retain(|e| e.key != canonical && e.key != op.key);
+                if manifest.entry.len() < before {
+                    report.removed += 1;
+                } else {
+                    report.unchanged += 1;
+                }
+            }
+            other => {
+                return Err(ManifestReject::Invalid(format!(
+                    "unknown manifest action: {other}"
+                )));
+            }
+        }
+    }
+    Ok(report)
+}
+
+/// Dry-run валидация операций БЕЗ записи (9-26): те же проверки, что
+/// apply_ops (живость ключей, caps), — вызывается из apply_signed ДО
+/// commit, чтобы мусорная позиция отказывала подписание целиком, а не
+/// всплывала после receipts.
+pub fn validate_ops(
+    conn: &Connection,
+    data_dir: &Path,
+    ops: &[ManifestOp],
+) -> Result<(), ManifestReject> {
+    let (mut manifest, _raw) =
+        load(data_dir).map_err(|e| ManifestReject::Invalid(e.to_string()))?;
+    apply_ops_to_manifest(conn, &mut manifest, ops)?;
+    validate(&manifest)
+}
+
+/// ЕДИНАЯ точка записи манифеста (9-26): load → применить операции →
+/// validate → атомарная запись (tmp+rename) → hash-журнал. Отказ — файл
+/// не тронут. Вызывается из одного места (apply_signed под подписью,
+/// сериализовано воркером); конкурентная ручная правка оператора в окне
+/// load→rename перезаписывается — осознанная граница v1.
+pub fn apply_ops(
+    conn: &Connection,
+    data_dir: &Path,
+    ops: &[ManifestOp],
+) -> Result<ManifestApplyReport, ManifestReject> {
+    let (mut manifest, _raw) =
+        load(data_dir).map_err(|e| ManifestReject::Invalid(e.to_string()))?;
+    let report = apply_ops_to_manifest(conn, &mut manifest, ops)?;
+    validate(&manifest)?;
+    let rendered =
+        toml::to_string(&manifest).map_err(|e| ManifestReject::Invalid(e.to_string()))?;
+    let path = manifest_path(data_dir);
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, &rendered).map_err(|e| ManifestReject::Invalid(e.to_string()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| ManifestReject::Invalid(e.to_string()))?;
+    journal_manifest_change(data_dir, &rendered);
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,5 +734,190 @@ mod tests {
         ));
         let soul_after = std::fs::read_to_string(workspace.join("SOUL.md")).unwrap();
         assert_eq!(soul, soul_after, "rejected deploy leaves SOUL.md untouched");
+    }
+
+    // ── epic 9-26: proposals-интеграция (parse + apply_ops) ──
+
+    #[test]
+    fn parse_manifest_op_validates_fail_closed() {
+        let add =
+            parse_manifest_op(r#"{"action":"add","key":"core_live","reason":"правило оператора"}"#)
+                .unwrap();
+        assert_eq!(add.action, "add");
+        assert_eq!(add.key, "core_live");
+
+        let remove = parse_manifest_op(r#"{"action":"remove","key":"core_live"}"#).unwrap();
+        assert_eq!(remove.action, "remove");
+
+        assert!(
+            parse_manifest_op(r#"{"action":"add","key":"k"}"#).is_err(),
+            "add без reason"
+        );
+        assert!(
+            parse_manifest_op(r#"{"action":"dance","key":"k","reason":"r"}"#).is_err(),
+            "неизвестный action"
+        );
+        assert!(
+            parse_manifest_op(r#"{"action":"add","key":"","reason":"r"}"#).is_err(),
+            "пустой key"
+        );
+        assert!(
+            parse_manifest_op(&format!(
+                r#"{{"action":"add","key":"k","reason":"{}"}}"#,
+                "д".repeat(MAX_REASON_CHARS + 1)
+            ))
+            .is_err(),
+            "reason сверх cap"
+        );
+        assert!(parse_manifest_op("проза").is_err(), "не JSON");
+    }
+
+    #[test]
+    fn apply_ops_add_remove_idempotent_and_journaled() {
+        let tmp = manifest_dir("");
+        seeded_db(&tmp);
+        let conn = Connection::open(crate::receipts::brain_db_path(tmp.path())).unwrap();
+
+        let add = ManifestOp {
+            action: "add".into(),
+            key: "core_live".into(),
+            reason: "правило оператора".into(),
+        };
+        let report = apply_ops(&conn, tmp.path(), std::slice::from_ref(&add)).unwrap();
+        assert_eq!(report.added, 1);
+        let (manifest, _) = load(tmp.path()).unwrap();
+        assert_eq!(manifest.entry.len(), 1);
+        assert_eq!(manifest.entry[0].key, "core_live");
+        assert!(
+            tmp.path().join(MANIFEST_HASH_FILE).exists(),
+            "hash-sidecar обновлён"
+        );
+
+        // Идемпотентный повтор: unchanged, не дубль.
+        let report = apply_ops(&conn, tmp.path(), std::slice::from_ref(&add)).unwrap();
+        assert_eq!(report.added, 0);
+        assert_eq!(report.unchanged, 1);
+        assert_eq!(load(tmp.path()).unwrap().0.entry.len(), 1);
+
+        // remove убирает; повторный remove — unchanged.
+        let remove = ManifestOp {
+            action: "remove".into(),
+            key: "core_live".into(),
+            reason: String::new(),
+        };
+        let report = apply_ops(&conn, tmp.path(), std::slice::from_ref(&remove)).unwrap();
+        assert_eq!(report.removed, 1);
+        assert!(load(tmp.path()).unwrap().0.entry.is_empty());
+        let report = apply_ops(&conn, tmp.path(), &[remove]).unwrap();
+        assert_eq!(report.unchanged, 1);
+    }
+
+    #[test]
+    fn apply_ops_add_rejects_dead_key_and_respects_cap() {
+        let tmp = manifest_dir("");
+        seeded_db(&tmp);
+        let conn = Connection::open(crate::receipts::brain_db_path(tmp.path())).unwrap();
+
+        // Superseded ключ — не живой: отказ, файл не тронут.
+        let dead = ManifestOp {
+            action: "add".into(),
+            key: "core_old".into(),
+            reason: "старая политика".into(),
+        };
+        assert!(apply_ops(&conn, tmp.path(), &[dead]).is_err());
+        assert!(load(tmp.path()).unwrap().0.entry.is_empty());
+
+        // Cap: 21-й add отклонён validate, файл не записан. Нужны разные
+        // живые ключи — засеем их прямым SQL.
+        let mut ops: Vec<ManifestOp> = Vec::new();
+        for i in 0..MAX_ENTRIES + 1 {
+            ops.push(ManifestOp {
+                action: "add".into(),
+                key: format!("core_cap_{i}"),
+                reason: format!("правило {i}"),
+            });
+        }
+        for i in 0..MAX_ENTRIES + 1 {
+            conn.execute(
+                "INSERT INTO memories (id, key, content, category, created_at, updated_at,
+                    session_id, namespace, importance, agent_id, kind, pinned, tenant_id)
+                 VALUES (?1, ?2, 'факт', 'core', '2026-12-03T00:00:00', '2026-12-03T00:00:00',
+                         NULL, 'default', 0.5,
+                         (SELECT id FROM agents WHERE alias = 'default' LIMIT 1), NULL, 0, NULL)",
+                rusqlite::params![format!("id-{i}"), format!("core_cap_{i}")],
+            )
+            .unwrap();
+        }
+        assert!(
+            matches!(
+                apply_ops(&conn, tmp.path(), &ops),
+                Err(ManifestReject::TooManyEntries { .. })
+            ),
+            "cap {MAX_ENTRIES} соблюдён"
+        );
+        assert!(
+            load(tmp.path()).unwrap().0.entry.is_empty(),
+            "отказ не записал файл"
+        );
+    }
+
+    #[test]
+    fn apply_ops_readd_with_new_reason_updates() {
+        // Подписанный re-add с другим обоснованием обновляет reason —
+        // подпись важнее молчаливого сохранения старого текста.
+        let tmp = manifest_dir("");
+        seeded_db(&tmp);
+        let conn = Connection::open(crate::receipts::brain_db_path(tmp.path())).unwrap();
+        let add = |reason: &str| ManifestOp {
+            action: "add".into(),
+            key: "core_live".into(),
+            reason: reason.into(),
+        };
+        apply_ops(&conn, tmp.path(), &[add("первая формулировка")]).unwrap();
+        let report = apply_ops(&conn, tmp.path(), &[add("уточнённая формулировка")]).unwrap();
+        assert_eq!(report.updated, 1);
+        assert_eq!(report.added, 0);
+        let (manifest, _) = load(tmp.path()).unwrap();
+        assert_eq!(manifest.entry.len(), 1);
+        assert_eq!(manifest.entry[0].reason, "уточнённая формулировка");
+    }
+
+    #[test]
+    fn apply_ops_remove_resolves_id_like_add() {
+        // remove по id записи резолвится в канонический ключ — симметрия с add.
+        let tmp = manifest_dir("");
+        seeded_db(&tmp);
+        let conn = Connection::open(crate::receipts::brain_db_path(tmp.path())).unwrap();
+        let add = ManifestOp {
+            action: "add".into(),
+            key: "core_live".into(),
+            reason: "правило".into(),
+        };
+        apply_ops(&conn, tmp.path(), &[add]).unwrap();
+        let remove_by_id = ManifestOp {
+            action: "remove".into(),
+            key: "id-live".into(),
+            reason: String::new(),
+        };
+        let report = apply_ops(&conn, tmp.path(), &[remove_by_id]).unwrap();
+        assert_eq!(report.removed, 1, "remove по id нашёл запись");
+        assert!(load(tmp.path()).unwrap().0.entry.is_empty());
+    }
+
+    #[test]
+    fn validate_ops_dry_run_catches_dead_key_without_writing() {
+        let tmp = manifest_dir("");
+        seeded_db(&tmp);
+        let conn = Connection::open(crate::receipts::brain_db_path(tmp.path())).unwrap();
+        let dead = ManifestOp {
+            action: "add".into(),
+            key: "no_such_key".into(),
+            reason: "r".into(),
+        };
+        assert!(validate_ops(&conn, tmp.path(), &[dead]).is_err());
+        assert!(
+            load(tmp.path()).unwrap().0.entry.is_empty(),
+            "dry-run не пишет"
+        );
     }
 }

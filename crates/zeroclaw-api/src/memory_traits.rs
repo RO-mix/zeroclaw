@@ -49,6 +49,11 @@ impl RatificationProposal {
     /// link/archive/supersede/merge/validate/refute) with a mandatory
     /// rationale and durable refs; ratified through the same packet path.
     pub const KIND_REVISION: &'static str = "revision";
+    /// Kind: правка safety-манифеста (контур RAM, epic 9-26) — строгий
+    /// JSON `{action: "add"|"remove", key, reason}`; подписанное принятие
+    /// применяется к safety_manifest.toml (always-on политика меняется
+    /// подписью, не руками в файле).
+    pub const KIND_MANIFEST: &'static str = "manifest";
 
     #[must_use]
     pub fn new(
