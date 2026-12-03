@@ -13370,6 +13370,14 @@ pub struct MemoryConfig {
     /// retrieval (текст → число терминов).
     #[serde(default)]
     pub debug_decisions: bool,
+    /// Recall ступень А (контур RAM, epic 9-23, виток 9 HC): запрос,
+    /// матчащий заменённую (superseded) запись, разворачивает цепочку
+    /// supersession к живой записи-преемнику и возвращает её со score
+    /// исходного кандидата; событие memory.recall_selection несёт счётчик
+    /// graph_expanded (EMG-метрика «доля recall через граф»). Default off —
+    /// поведение без флага байт-в-байт прежнее.
+    #[serde(default)]
+    pub chain_recall_enabled: bool,
     /// Жёсткий cap дистиллята образа, символов. Публикация контента сверх cap
     /// отклоняется (раздел не переписывается) и журналируется как задача
     /// консолидации. Default 2200.
@@ -14329,6 +14337,7 @@ impl Default for MemoryConfig {
             narrative_enabled: false,
             narrative_cap_chars: default_narrative_cap_chars(),
             debug_decisions: false,
+            chain_recall_enabled: false,
             archive_after_days: default_archive_after_days(),
             purge_after_days: default_purge_after_days(),
             conversation_retention_days: default_conversation_retention_days(),
@@ -57753,6 +57762,27 @@ model_provider = \"ollama.default\"
 
         // Фича выключена дефолтом и на весь Config тоже.
         assert!(!Config::default().memory.permissions.enabled);
+    }
+
+    #[::core::prelude::v1::test]
+    fn memory_chain_recall_defaults_off_and_roundtrips() {
+        // Флаг 9-23: дефолт выкл — поведение без флага байт-в-байт прежнее.
+        assert!(!MemoryConfig::default().chain_recall_enabled);
+        assert!(!Config::default().memory.chain_recall_enabled);
+
+        let partial: MemoryConfig = toml::from_str("").unwrap();
+        assert!(!partial.chain_recall_enabled);
+
+        let full: MemoryConfig = toml::from_str("chain_recall_enabled = true").unwrap();
+        assert!(full.chain_recall_enabled);
+
+        let nested: Config = toml::from_str(
+            "[memory]
+chain_recall_enabled = true
+",
+        )
+        .unwrap();
+        assert!(nested.memory.chain_recall_enabled);
     }
 
     #[::core::prelude::v1::test]

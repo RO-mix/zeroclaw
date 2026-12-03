@@ -45,6 +45,10 @@ pub struct SqliteMemory {
     /// Наблюдаемость решений памяти (9-17): эмит `memory.recall_selection`
     /// (layer=backend) с path/candidates/rejected-счётчиками. Default off.
     debug_decisions: bool,
+    /// Recall ступень А (9-23): superseded-кандидат разворачивается по
+    /// цепочке supersession к живой записи-преемнику. Default off —
+    /// поведение байт-в-байт прежнее.
+    chain_recall_enabled: bool,
 }
 
 impl SqliteMemory {
@@ -77,6 +81,7 @@ impl SqliteMemory {
             search_mode: SearchMode::default(),
             query_prefix: None,
             debug_decisions: false,
+            chain_recall_enabled: false,
         })
     }
 
@@ -103,6 +108,7 @@ impl SqliteMemory {
             search_mode,
             query_prefix: None,
             debug_decisions: false,
+            chain_recall_enabled: false,
         })
     }
 
@@ -120,6 +126,14 @@ impl SqliteMemory {
     #[must_use]
     pub fn with_debug_decisions(mut self, debug_decisions: bool) -> Self {
         self.debug_decisions = debug_decisions;
+        self
+    }
+
+    /// Recall ступень А (9-23): включить разворачивание supersession-цепочек
+    /// в recall (см. `MemoryConfig::chain_recall_enabled`).
+    #[must_use]
+    pub fn with_chain_recall_enabled(mut self, chain_recall_enabled: bool) -> Self {
+        self.chain_recall_enabled = chain_recall_enabled;
         self
     }
 
@@ -686,6 +700,47 @@ impl SqliteMemory {
         raw.and_then(|kind| serde_json::from_str(&kind).ok())
     }
 
+    /// Живая запись по ключу для chain-expansion recall (9-23). Список
+    /// колонок и маппинг зеркалят батч-SELECT recall_scoped — расширенная
+    /// запись неотличима по форме от основной выдачи; `superseded_by IS NULL`
+    /// и `principal_id IS NULL` — те же границы, что у батча.
+    fn live_entry_by_key(
+        conn: &rusqlite::Connection,
+        key: &str,
+    ) -> anyhow::Result<Option<MemoryEntry>> {
+        let mut stmt = conn.prepare(
+            "SELECT m.id, m.key, m.content, m.category, m.created_at, m.session_id, m.namespace, m.importance, m.superseded_by, m.kind, m.pinned, a.alias, m.agent_id, m.tenant_id \
+             FROM memories m LEFT JOIN agents a ON a.id = m.agent_id \
+             WHERE m.key = ?1 AND m.superseded_by IS NULL AND m.principal_id IS NULL LIMIT 1",
+        )?;
+        let mut rows = stmt.query_map(rusqlite::params![key], |row| {
+            Ok(MemoryEntry {
+                principal_id: None,
+                id: row.get(0)?,
+                key: row.get(1)?,
+                content: row.get(2)?,
+                category: Self::str_to_category(&row.get::<_, String>(3)?),
+                timestamp: row.get(4)?,
+                session_id: row.get(5)?,
+                score: None,
+                namespace: row
+                    .get::<_, Option<String>>(6)?
+                    .unwrap_or_else(|| "default".into()),
+                importance: row.get(7)?,
+                superseded_by: row.get(8)?,
+                kind: Self::decode_kind(row.get(9)?),
+                pinned: row.get(10)?,
+                agent_alias: row.get(11)?,
+                agent_id: row.get(12)?,
+                tenant_id: row.get(13)?,
+            })
+        })?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
     /// Deterministic content hash for embedding cache.
     /// Uses SHA-256 (truncated) instead of DefaultHasher, which is
     /// explicitly documented as unstable across Rust versions.
@@ -1215,7 +1270,7 @@ impl SqliteMemory {
         .await?
         .inspect(|results| {
             if emit_selection && self.debug_decisions {
-                Self::record_recall_selection("time_only", None, 0, results.len(), 0, 0, 0);
+                Self::record_recall_selection("time_only", None, 0, results.len(), 0, 0, 0, 0);
             }
         })?;
         Ok(results)
@@ -1232,6 +1287,7 @@ impl SqliteMemory {
         rejected_window: u64,
         rejected_agent_scope: u64,
         rejected_superseded: u64,
+        graph_expanded: u64,
     ) {
         let mut attrs = ::serde_json::json!({
             "error_key": "memory.recall_selection",
@@ -1243,6 +1299,9 @@ impl SqliteMemory {
             "rejected_window": rejected_window,
             "rejected_agent_scope": rejected_agent_scope,
             "rejected_superseded": rejected_superseded,
+            // 9-23, EMG-метрика со ступени А: сколько записей выдачи пришло
+            // разворачиванием supersession-цепочки («recall прошёл через граф»).
+            "graph_expanded": graph_expanded,
             "cache": "off",
         });
         if let Some(query_terms) = query_terms {
@@ -1314,6 +1373,7 @@ impl SqliteMemory {
                     0,
                     rejected_agent_scope,
                     0,
+                    0,
                 );
             }
             return Ok(filtered);
@@ -1355,6 +1415,7 @@ impl SqliteMemory {
         let search_mode = self.search_mode.clone();
         let allowed = allowed_agent_ids;
         let debug_decisions = self.debug_decisions;
+        let chain_recall = self.chain_recall_enabled;
         let query_terms = query.split_whitespace().count();
 
         tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<MemoryEntry>> {
@@ -1424,6 +1485,11 @@ impl SqliteMemory {
             let mut rejected_window = 0u64;
             let mut rejected_agent_scope = 0u64;
             let mut rejected_superseded = 0u64;
+            // 9-23: superseded-кандидаты для chain-expansion (только при
+            // включённом флаге; id + score исходного кандидата) и ключи
+            // реально добавленных записей (для post-truncate EMG-счёта).
+            let mut superseded_candidates: Vec<(String, f32)> = Vec::new();
+            let mut expanded_keys: Vec<String> = Vec::new();
 
             // Merge results based on search mode
             let merged = if vector_results.is_empty() {
@@ -1598,7 +1664,116 @@ impl SqliteMemory {
                         // id из merged отсутствует в выборке — SQL-фильтр
                         // superseded/principal строк отсёк кандидата.
                         rejected_superseded += 1;
+                        if chain_recall {
+                            superseded_candidates
+                                .push((scored.id.clone(), scored.final_score));
+                        }
                     }
+                }
+            }
+
+            // 9-23 (recall ступень А): superseded-кандидат ведёт по цепочке
+            // supersession к ЖИВОЙ записи-преемнику; та добавляется в выдачу
+            // со score исходного кандидата. Резолв — общий links-резолвер
+            // (полиморфный superseded_by). Скоуп-фильтры живой записи — те
+            // же, что у основного батча. Побочка: непустая expansion-выдача
+            // подавляет LIKE-fallback ниже — расширенный результат и есть
+            // успешный recall. Bounded: глубина ≤ 8, добавленных ≤ 3.
+            if chain_recall && !superseded_candidates.is_empty() {
+                const CHAIN_HOPS_MAX: usize = 8;
+                const EXPANDED_MAX: usize = 3;
+                let mut seen_keys: std::collections::HashSet<String> =
+                    results.iter().map(|entry| entry.key.clone()).collect();
+                for (cand_id, cand_score) in &superseded_candidates {
+                    if expanded_keys.len() >= EXPANDED_MAX {
+                        break;
+                    }
+                    // Старт — только реально заменённая строка: кандидат мог
+                    // выпасть из батча и по principal-фильтру; QueryReturnedNoRows
+                    // здесь — «не chain-head», прочие ошибки пробрасываются.
+                    let start: Option<String> = match conn.query_row(
+                        "SELECT superseded_by FROM memories WHERE id = ?1                          AND superseded_by IS NOT NULL",
+                        rusqlite::params![cand_id],
+                        |row| row.get(0),
+                    ) {
+                        Ok(sb) => Some(sb),
+                        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                        Err(e) => return Err(e.into()),
+                    };
+                    let Some(mut cursor) = start.map(Some) else {
+                        continue;
+                    };
+                    let mut hops = 0usize;
+                    let live_key = loop {
+                        let Some(next) = cursor else { break None };
+                        if crate::links::is_archive_sentinel(&next) || hops >= CHAIN_HOPS_MAX {
+                            break None;
+                        }
+                        hops += 1;
+                        let Some(key) = crate::links::resolve_key(&conn, &next)? else {
+                            break None;
+                        };
+                        let next_sb: Option<Option<String>> = match conn.query_row(
+                            "SELECT superseded_by FROM memories WHERE key = ?1",
+                            rusqlite::params![key],
+                            |row| row.get(0),
+                        ) {
+                            Ok(sb) => Some(sb),
+                            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                            Err(e) => return Err(e.into()),
+                        };
+                        match next_sb {
+                            Some(None) => break Some(key),
+                            Some(Some(sb)) => cursor = Some(sb),
+                            None => break None,
+                        }
+                    };
+                    let Some(live_key) = live_key else { continue };
+                    if !seen_keys.insert(live_key.clone()) {
+                        continue;
+                    }
+                    let Some(mut entry) = Self::live_entry_by_key(&conn, &live_key)? else {
+                        continue;
+                    };
+                    // Agent-scope: те же границы, что у стадий recall
+                    // (пустой allowlist = без фильтра).
+                    if let Some(allowed_ids) = agent_filter
+                        && let Some(aid) = entry.agent_id.as_deref()
+                        && !allowed_ids.iter().any(|allowed| allowed == aid)
+                    {
+                        continue;
+                    }
+                    // Session-фильтр: зеркало основного цикла (durable global
+                    // строки освобождены только при живом vector-стейдже).
+                    if let Some(filter_sid) = session_ref
+                        && entry.session_id.as_deref() != Some(filter_sid)
+                        && !(vector_live
+                            && Self::is_durable_global_row(
+                                &entry.category,
+                                entry.session_id.as_deref(),
+                            ))
+                    {
+                        continue;
+                    }
+                    // Time-window: зеркало основного цикла — расширенная
+                    // запись не выходит за запрошенное окно.
+                    if let Some(since) = since_ref
+                        && entry.timestamp.as_str() < since
+                    {
+                        continue;
+                    }
+                    if let Some(until) = until_ref
+                        && entry.timestamp.as_str() > until
+                    {
+                        continue;
+                    }
+                    entry.score = Some(f64::from(*cand_score));
+                    // Порядок: расширенные записи — второй эшелон выдачи,
+                    // намеренно после прямых попаданий батча (append, без
+                    // пересортировки): прямое свидетельство сильнее
+                    // развёрнутого по цепочке.
+                    expanded_keys.push(entry.key.clone());
+                    results.push(entry);
                 }
             }
 
@@ -1740,15 +1915,23 @@ impl SqliteMemory {
 
             if debug_decisions {
                 // Эмит ПЕРЕД truncate: returned — что вернётся вызывающему
-                // после фильтров и лимита.
+                // после фильтров и лимита. graph_expanded считает только
+                // расширенные записи, пережившие truncate: метрика EMG
+                // отражает доставленное, а не отброшенное лимитом.
+                let returned = results.len().min(limit);
+                let graph_expanded = expanded_keys
+                    .iter()
+                    .filter(|key| results[..returned].iter().any(|e| &e.key == *key))
+                    .count() as u64;
                 Self::record_recall_selection(
                     path,
                     Some(query_terms),
                     candidates,
-                    results.len().min(limit),
+                    returned,
                     rejected_window,
                     rejected_agent_scope,
                     rejected_superseded,
+                    graph_expanded,
                 );
             }
 
@@ -6512,6 +6695,273 @@ mod tests {
             hidden.superseded_by.as_deref(),
             Some(new.id.as_str()),
             "the loser records who superseded it"
+        );
+    }
+
+    #[tokio::test]
+    async fn chain_recall_expands_superseded_hit_to_live_successor() {
+        // 9-23 CAP-1: запрос матчит только старую версию факта — выдача
+        // несёт живую запись-преемник со score исходного кандидата.
+        let (_tmp, mem) = temp_sqlite();
+        let mem = mem.with_chain_recall_enabled(true);
+        mem.store(
+            "old_fact",
+            "the office is in Denver",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "new_fact",
+            "the office moved to Austin",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        let old = mem.get("old_fact").await.unwrap().expect("old row");
+        mem.supersede(std::slice::from_ref(&old.id), "new_fact")
+            .await
+            .unwrap();
+
+        let hits = mem.recall("Denver", 10, None, None, None).await.unwrap();
+        assert!(
+            hits.iter().any(|e| e.key == "new_fact"),
+            "superseded hit expands to the live successor: {hits:?}"
+        );
+        assert!(
+            hits.iter().all(|e| e.key != "old_fact"),
+            "superseded row itself stays hidden"
+        );
+        let expanded = hits.iter().find(|e| e.key == "new_fact").unwrap();
+        assert!(
+            expanded.score.is_some_and(|score| score > 0.0),
+            "expanded entry carries the rejected candidate's positive score: {:?}",
+            expanded.score
+        );
+    }
+
+    #[tokio::test]
+    async fn chain_recall_disabled_keeps_legacy_behavior() {
+        // 9-23 CAP-3: без флага — байт-в-байт прежнее: заменённая запись
+        // скрыта, преемник по словам старой версии не находится.
+        let (_tmp, mem) = temp_sqlite();
+        mem.store(
+            "old_fact",
+            "the office is in Denver",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "new_fact",
+            "the office moved to Austin",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        let old = mem.get("old_fact").await.unwrap().expect("old row");
+        mem.supersede(std::slice::from_ref(&old.id), "new_fact")
+            .await
+            .unwrap();
+
+        let hits = mem.recall("Denver", 10, None, None, None).await.unwrap();
+        assert!(
+            hits.is_empty(),
+            "flag off: no expansion, legacy empty recall: {hits:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chain_recall_walks_multi_hop_chain_and_dedups() {
+        // Цепочка A→B→C: запрос по словам A приходит к живой C; запрос,
+        // матчащий и живую запись, не дублирует её.
+        let (_tmp, mem) = temp_sqlite();
+        let mem = mem.with_chain_recall_enabled(true);
+        mem.store("fact_a", "denver office note", MemoryCategory::Core, None)
+            .await
+            .unwrap();
+        mem.store(
+            "fact_b",
+            "office relocation interim",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        mem.store("fact_c", "austin office final", MemoryCategory::Core, None)
+            .await
+            .unwrap();
+        let a = mem.get("fact_a").await.unwrap().expect("a");
+        mem.supersede(std::slice::from_ref(&a.id), "fact_b")
+            .await
+            .unwrap();
+        let b = mem.get("fact_b").await.unwrap().expect("b");
+        mem.supersede(std::slice::from_ref(&b.id), "fact_c")
+            .await
+            .unwrap();
+
+        let hits = mem.recall("denver", 10, None, None, None).await.unwrap();
+        assert!(
+            hits.iter().any(|e| e.key == "fact_c"),
+            "two-hop chain resolves to the live head: {hits:?}"
+        );
+
+        // Запрос, матчащий и C напрямую, и A через цепочку: C ровно один раз.
+        let hits = mem
+            .recall("office austin denver", 10, None, None, None)
+            .await
+            .unwrap();
+        let c_count = hits.iter().filter(|e| e.key == "fact_c").count();
+        assert_eq!(
+            c_count, 1,
+            "live hit is not duplicated by expansion: {hits:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chain_recall_respects_expanded_cap_and_terminates_on_cycle() {
+        // Bound: добавленных ≤ 3 даже при четырёх superseded-кандидатах;
+        // цикл A→B→A без живой головы не вешает recall и ничего не добавляет.
+        let (_tmp, mem) = temp_sqlite();
+        let mem = mem.with_chain_recall_enabled(true);
+        for i in 0..4 {
+            mem.store(
+                &format!("old_{i}"),
+                "sharedz token alpha",
+                MemoryCategory::Core,
+                None,
+            )
+            .await
+            .unwrap();
+            mem.store(
+                &format!("new_{i}"),
+                &format!("successor {i}"),
+                MemoryCategory::Core,
+                None,
+            )
+            .await
+            .unwrap();
+            let old = mem.get(&format!("old_{i}")).await.unwrap().expect("old");
+            mem.supersede(std::slice::from_ref(&old.id), &format!("new_{i}"))
+                .await
+                .unwrap();
+        }
+        let hits = mem.recall("sharedz", 10, None, None, None).await.unwrap();
+        let expanded = hits.iter().filter(|e| e.key.starts_with("new_")).count();
+        assert_eq!(expanded, 3, "EXPANDED_MAX caps additions: {hits:?}");
+
+        // Цикл: обе записи заменены друг другом, живой головы нет.
+        let (tmp2, mem2) = temp_sqlite();
+        let mem2 = mem2.with_chain_recall_enabled(true);
+        mem2.store("cyc_a", "cycletok note", MemoryCategory::Core, None)
+            .await
+            .unwrap();
+        mem2.store("cyc_b", "other note", MemoryCategory::Core, None)
+            .await
+            .unwrap();
+        let a = mem2.get("cyc_a").await.unwrap().expect("a");
+        mem2.supersede(std::slice::from_ref(&a.id), "cyc_b")
+            .await
+            .unwrap();
+        // Вручную замыкаем цикл: cyc_b.superseded_by = cyc_a.
+        let conn = rusqlite::Connection::open(tmp2.path().join("memory").join("brain.db")).unwrap();
+        conn.execute(
+            "UPDATE memories SET superseded_by = 'cyc_a' WHERE key = 'cyc_b'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let hits = mem2.recall("cycletok", 10, None, None, None).await.unwrap();
+        assert!(
+            hits.is_empty(),
+            "cycle without a live head expands nothing and terminates: {hits:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chain_recall_respects_session_scope_of_successor() {
+        // Скоуп-зеркало: преемник из чужой сессии не протаскивается
+        // расширением (та же граница, что у основного цикла).
+        let (_tmp, mem) = temp_sqlite();
+        let mem = mem.with_chain_recall_enabled(true);
+        mem.store(
+            "old_fact",
+            "the office is in Denver",
+            MemoryCategory::Core,
+            Some("sess-a"),
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "new_fact",
+            "the office moved to Austin",
+            MemoryCategory::Core,
+            Some("sess-b"),
+        )
+        .await
+        .unwrap();
+        let old = mem.get("old_fact").await.unwrap().expect("old row");
+        mem.supersede(std::slice::from_ref(&old.id), "new_fact")
+            .await
+            .unwrap();
+
+        let hits = mem
+            .recall("Denver", 10, Some("sess-a"), None, None)
+            .await
+            .unwrap();
+        assert!(
+            hits.iter().all(|e| e.key != "new_fact"),
+            "successor from another session is not delivered: {hits:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chain_recall_emits_graph_expanded_in_selection_event() {
+        // 9-23 CAP-2: EMG-метрика со ступени А — событие recall_selection
+        // несёт graph_expanded.
+        let (_obs_guard, _writer_guard, _hook_guard, mut rx) = crate::log_capture::install();
+        let tmp = TempDir::new().unwrap();
+        let mem = SqliteMemory::new("test", tmp.path())
+            .unwrap()
+            .with_debug_decisions(true)
+            .with_chain_recall_enabled(true);
+        mem.store(
+            "old_fact",
+            "the office is in Denver",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "new_fact",
+            "the office moved to Austin",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        let old = mem.get("old_fact").await.unwrap().expect("old row");
+        mem.supersede(std::slice::from_ref(&old.id), "new_fact")
+            .await
+            .unwrap();
+
+        let hits = mem.recall("Denver", 10, None, None, None).await.unwrap();
+        assert!(hits.iter().any(|e| e.key == "new_fact"));
+
+        let events = crate::log_capture::collect(&mut rx, "memory.recall_selection");
+        let backend: Vec<_> = events
+            .iter()
+            .filter(|event| event["attributes"]["layer"] == "backend")
+            .collect();
+        assert_eq!(backend.len(), 1, "one backend event: {events:?}");
+        assert_eq!(
+            backend[0]["attributes"]["graph_expanded"], 1,
+            "EMG counter reports the chain expansion"
         );
     }
 

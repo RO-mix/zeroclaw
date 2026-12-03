@@ -695,7 +695,8 @@ fn build_memory_with_storage(
             config.search_mode.clone(),
         )?
         .with_query_prefix(config.embedding_query_prefix.clone())
-        .with_debug_decisions(config.debug_decisions);
+        .with_debug_decisions(config.debug_decisions)
+        .with_chain_recall_enabled(config.chain_recall_enabled);
 
         if let Some(resolved_embedding) = resolved_embedding
             && has_embedder

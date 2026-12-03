@@ -43,6 +43,13 @@ optional = ["*"]
 # only, no record content). Default false — zero trace/hot-path overhead.
 debug_decisions = false
 
+# Recall step A (epic 9-23): a query matching a superseded record follows the
+# supersession chain to the live successor and returns it with the rejected
+# candidate's score (bounded: ≤8 hops, ≤3 added per recall); the
+# memory.recall_selection event carries the graph_expanded counter (EMG
+# metric). Default false — byte-identical legacy behavior.
+chain_recall_enabled = false
+
 [cost]
 enabled = false
 daily_limit_usd = 10.0
