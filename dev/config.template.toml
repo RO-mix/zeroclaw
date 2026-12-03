@@ -50,6 +50,18 @@ debug_decisions = false
 # metric). Default false — byte-identical legacy behavior.
 chain_recall_enabled = false
 
+# Preference repeat gate (epic 9-7): a single-turn style preference is not
+# promoted straight into Core; it is deferred as a pref_candidate_* Daily
+# record and promoted only on a second equivalent observation (verbatim
+# repeats count) within preference_repeat_window_days (default 30; 0 makes
+# promotion unreachable — everything stays deferred). Requires
+# memory.types.enabled (the typed consolidation prompt supplies the
+# preference subtype). Effective window is additionally capped by daily
+# retention: an archived/pruned candidate never promotes.
+# Default false — byte-identical legacy behavior.
+preference_repeat_gate_enabled = false
+preference_repeat_window_days = 30
+
 [cost]
 enabled = false
 daily_limit_usd = 10.0

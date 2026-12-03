@@ -205,8 +205,14 @@ pub async fn consolidate_turn(
         }
 
         // A: write-time near-duplicate detection.
-        let candidates = memory.recall(update, 10, None, None, None).await?;
-        let candidates = dedup::core_candidates(candidates);
+        let recalled = memory.recall(update, 10, None, None, None).await?;
+        let candidates = dedup::core_candidates(recalled.clone());
+        // epic 9-7: подтип вычисляется до dedup — гейт повторяемости ниже
+        // решает по нему; обе точки store переиспользуют значение.
+        let core_kind = memory_config
+            .types
+            .enabled
+            .then(|| classify::kind_of_core(&result));
         match dedup::dedup_gate(&candidates, update, memory_config) {
             DedupAction::Insert => {}
             DedupAction::Reject { dup_of } => {
@@ -224,12 +230,7 @@ pub async fn consolidate_turn(
                     let options = StoreOptions {
                         namespace: Some(survivor.namespace.clone()),
                         importance: merged.importance,
-                        kind: survivor.kind.clone().or_else(|| {
-                            memory_config
-                                .types
-                                .enabled
-                                .then(|| classify::kind_of_core(&result))
-                        }),
+                        kind: survivor.kind.clone().or_else(|| core_kind.clone()),
                         pinned: survivor.pinned,
                         tenant_id: survivor.tenant_id.clone(),
                     };
@@ -243,6 +244,64 @@ pub async fn consolidate_turn(
                         )
                         .await?;
                     add_ref_best_effort(memory, &survivor.key, &history_key).await;
+                    return Ok(());
+                }
+            }
+        }
+
+        // epic 9-7: гейт повторяемости preference (за флагом, default off).
+        // Одиночное стилевое предпочтение — просьба на один раз, не
+        // договорённость: без живого эквивалентного кандидата за окно
+        // повторяемости запись откладывается кандидатом в Daily и в Core
+        // не попадает; повторное наблюдение промоутит (Core-путь ниже)
+        // с ребром на кандидата и его supersede. Эквивалентность — тот же
+        // near-duplicate, что dedup_gate (jaccard-порог конфига).
+        let mut promoted_candidate: Option<MemoryEntry> = None;
+        if memory_config.preference_repeat_gate_enabled
+            && matches!(
+                core_kind,
+                Some(MemoryKind::Semantic(SemanticSubtype::Preference))
+            )
+        {
+            // Эквивалент уже живёт в Core: при dedup_on_write=false dedup_gate
+            // выше всегда отвечает Insert, поэтому гейт проверяет Core сам —
+            // иначе после промоушна каждое повторение плодило бы нового
+            // кандидата и второй Core-дубль.
+            if let Some(existing) = candidates.iter().find(|e| {
+                e.content == *update
+                    || conflict::jaccard_similarity(&e.content, update)
+                        > memory_config.dedup_jaccard_threshold
+            }) {
+                if memory_config.debug_decisions {
+                    record_consolidation_decision(
+                        "preference_already_core",
+                        "preference",
+                        &existing.key,
+                        "ok",
+                    );
+                }
+                return Ok(());
+            }
+            match find_repeat_candidate(&recalled, memory_config, update) {
+                Some(candidate) => promoted_candidate = Some(candidate),
+                None => {
+                    let cand_key = format!("pref_candidate_{}", uuid::Uuid::new_v4());
+                    let options = StoreOptions {
+                        kind: core_kind.clone(),
+                        ..StoreOptions::default()
+                    };
+                    memory
+                        .store_with_options(&cand_key, update, MemoryCategory::Daily, None, options)
+                        .await?;
+                    add_ref_best_effort(memory, &cand_key, &history_key).await;
+                    if memory_config.debug_decisions {
+                        record_consolidation_decision(
+                            "preference_deferred",
+                            "preference",
+                            &cand_key,
+                            "ok",
+                        );
+                    }
                     return Ok(());
                 }
             }
@@ -273,10 +332,7 @@ pub async fn consolidate_turn(
         // Store with importance metadata (+ kind when types are enabled).
         let options = StoreOptions {
             importance: Some(imp),
-            kind: memory_config
-                .types
-                .enabled
-                .then(|| classify::kind_of_core(&result)),
+            kind: core_kind.clone(),
             ..StoreOptions::default()
         };
         memory
@@ -285,6 +341,25 @@ pub async fn consolidate_turn(
         // epic 9-19: Core-факт знает свой источник — ребро на daily-запись
         // тёрна (проспективно, без бэкфилла).
         add_ref_best_effort(memory, &mem_key, &history_key).await;
+
+        // epic 9-7: промоушн повторённого preference — ребро на кандидата
+        // и его supersede промоутнутой записью (WORM: кандидат не удаляется,
+        // а замещается; chain recall развернёт цепочку к Core-голове).
+        if let Some(candidate) = promoted_candidate {
+            add_ref_best_effort(memory, &mem_key, &candidate.key).await;
+            let promoted = memory
+                .supersede(std::slice::from_ref(&candidate.id), &mem_key)
+                .await
+                .is_ok();
+            if memory_config.debug_decisions {
+                record_consolidation_decision(
+                    "preference_promoted",
+                    "preference",
+                    &mem_key,
+                    if promoted { "ok" } else { "skipped" },
+                );
+            }
+        }
 
         // A: reversible soft-hide of superseded rows (gated, default-on).
         // Факт разрешённого противоречия журналируется как proposal
@@ -380,6 +455,35 @@ async fn record_ratification_signals(
             );
         }
     }
+}
+
+/// epic 9-7: живой кандидат `pref_candidate_*` в Daily за окно
+/// повторяемости, эквивалентный новому preference. Работает по уже
+/// полученной выборке recall (без второго запроса). Эквивалентность —
+/// near-duplicate по jaccard строго выше конфиг-порога; дословный повтор
+/// (jaccard = 1.0) — сильнейшее повторение и тоже промоутит. Битый
+/// timestamp — fail-closed (кандидат не засчитывается повторением).
+fn find_repeat_candidate(
+    recalled: &[MemoryEntry],
+    memory_config: &MemoryConfig,
+    update: &str,
+) -> Option<MemoryEntry> {
+    let cutoff = chrono::Utc::now()
+        - chrono::Duration::days(i64::from(memory_config.preference_repeat_window_days));
+    recalled
+        .iter()
+        .find(|e| {
+            e.key.starts_with("pref_candidate_")
+                && matches!(e.category, MemoryCategory::Daily)
+                && e.superseded_by.is_none()
+                && (e.content == update
+                    || conflict::jaccard_similarity(&e.content, update)
+                        > memory_config.dedup_jaccard_threshold)
+                && chrono::DateTime::parse_from_rfc3339(&e.timestamp)
+                    .map(|ts| ts >= cutoff)
+                    .unwrap_or(false)
+        })
+        .cloned()
 }
 
 /// Provenance edge Core→source turn (epic 9-19), best-effort: потеря ребра
@@ -2096,6 +2200,250 @@ mod consolidate_turn_tests {
                 "unexpected outcome: {event}"
             );
         }
+        crate::log_capture::assert_scalar_only(&events);
+    }
+
+    // ── epic 9-7: гейт повторяемости preference-промоушна ──
+
+    fn preference_reply(update: &str) -> String {
+        serde_json::json!({
+            "history_entry": "Turn summary.",
+            "memory_update": update,
+            "kind": "preference",
+        })
+        .to_string()
+    }
+
+    fn gate_cfg() -> MemoryConfig {
+        MemoryConfig {
+            types: zeroclaw_config::schema::MemoryTypesConfig { enabled: true },
+            preference_repeat_gate_enabled: true,
+            ..MemoryConfig::default()
+        }
+    }
+
+    fn pref_candidates(conn: &rusqlite::Connection) -> Vec<(String, Option<String>)> {
+        let mut stmt = conn
+            .prepare("SELECT key, superseded_by FROM memories WHERE key LIKE 'pref_candidate_%'")
+            .unwrap();
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn preference_gate_off_promotes_single_turn() {
+        // Флаг выкл — апстрим-поведение: одиночный preference пишется в Core.
+        let tmp = TempDir::new().unwrap();
+        let memory = SqliteMemory::new("sqlite", tmp.path()).unwrap();
+        let cfg = MemoryConfig {
+            types: zeroclaw_config::schema::MemoryTypesConfig { enabled: true },
+            ..MemoryConfig::default()
+        };
+        let provider = ScriptedProvider::replying(&preference_reply("всегда пиши ответы с юмором"));
+
+        run(&provider, &memory, &cfg).await.unwrap();
+
+        assert_eq!(count(&memory, MemoryCategory::Core).await, 1);
+        let conn = open_db(tmp.path());
+        assert!(pref_candidates(&conn).is_empty(), "gate off: no candidates");
+    }
+
+    #[tokio::test]
+    async fn preference_gate_defers_single_turn() {
+        let tmp = TempDir::new().unwrap();
+        let memory = SqliteMemory::new("sqlite", tmp.path()).unwrap();
+        let provider = ScriptedProvider::replying(&preference_reply("всегда пиши ответы с юмором"));
+
+        run(&provider, &memory, &gate_cfg()).await.unwrap();
+
+        // Core пуст; Daily несёт history-запись и кандидата.
+        assert_eq!(count(&memory, MemoryCategory::Core).await, 0);
+        assert_eq!(count(&memory, MemoryCategory::Daily).await, 2);
+        let conn = open_db(tmp.path());
+        let candidates = pref_candidates(&conn);
+        assert_eq!(candidates.len(), 1, "single deferred candidate");
+        assert!(candidates[0].1.is_none(), "candidate is live");
+        // Кандидат знает свой источник: ребро на history-запись тёрна.
+        let refs: u64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM memory_refs WHERE source_key = ?1",
+                rusqlite::params![candidates[0].0],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(refs, 1, "candidate carries provenance edge to its turn");
+    }
+
+    #[tokio::test]
+    async fn preference_gate_promotes_second_equivalent_observation() {
+        let tmp = TempDir::new().unwrap();
+        let memory = SqliteMemory::new("sqlite", tmp.path()).unwrap();
+        let cfg = gate_cfg();
+
+        let first = ScriptedProvider::replying(&preference_reply("всегда пиши ответы с юмором"));
+        run(&first, &memory, &cfg).await.unwrap();
+        assert_eq!(count(&memory, MemoryCategory::Core).await, 0);
+
+        // Второе эквивалентное наблюдение (jaccard 5/6 ≈ 0.833 > 0.80) —
+        // промоушн.
+        let second =
+            ScriptedProvider::replying(&preference_reply("всегда пиши ответы с юмором пожалуйста"));
+        run(&second, &memory, &cfg).await.unwrap();
+
+        assert_eq!(count(&memory, MemoryCategory::Core).await, 1);
+        let conn = open_db(tmp.path());
+        let core_key: String = conn
+            .query_row(
+                "SELECT key FROM memories WHERE category = 'core'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let candidates = pref_candidates(&conn);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(
+            candidates[0].1.as_deref(),
+            Some(core_key.as_str()),
+            "candidate superseded by the promoted Core record"
+        );
+        // Provenance: Core ссылается и на кандидата, и на свой тёрн.
+        let refs_to_candidate: u64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM memory_refs WHERE source_key = ?1 AND target_key = ?2",
+                rusqlite::params![core_key, candidates[0].0],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(refs_to_candidate, 1, "promoted record points at candidate");
+
+        // Третий эквивалентный тёрн: эквивалент уже в Core (гейт проверяет
+        // сам, независимо от dedup_on_write) — ни кандидата, ни дубля Core.
+        let third =
+            ScriptedProvider::replying(&preference_reply("всегда пиши ответы с юмором всегда"));
+        run(&third, &memory, &cfg).await.unwrap();
+        assert_eq!(count(&memory, MemoryCategory::Core).await, 1);
+        assert_eq!(pref_candidates(&open_db(tmp.path())).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn preference_gate_verbatim_repeat_promotes() {
+        // Дословный повтор — сильнейшее повторение: промоутит, а не
+        // откладывает второго кандидата.
+        let tmp = TempDir::new().unwrap();
+        let memory = SqliteMemory::new("sqlite", tmp.path()).unwrap();
+        let cfg = gate_cfg();
+        let text = "всегда пиши ответы с юмором";
+
+        let first = ScriptedProvider::replying(&preference_reply(text));
+        run(&first, &memory, &cfg).await.unwrap();
+        assert_eq!(count(&memory, MemoryCategory::Core).await, 0);
+
+        let second = ScriptedProvider::replying(&preference_reply(text));
+        run(&second, &memory, &cfg).await.unwrap();
+
+        assert_eq!(count(&memory, MemoryCategory::Core).await, 1);
+        let candidates = pref_candidates(&open_db(tmp.path()));
+        assert_eq!(candidates.len(), 1);
+        assert!(
+            candidates[0].1.is_some(),
+            "candidate superseded on verbatim repeat"
+        );
+    }
+
+    #[tokio::test]
+    async fn preference_gate_inert_without_types() {
+        // Без types.enabled подтип не определяется — гейт не активен,
+        // поведение прежнее: одиночный preference пишется в Core.
+        let tmp = TempDir::new().unwrap();
+        let memory = SqliteMemory::new("sqlite", tmp.path()).unwrap();
+        let cfg = MemoryConfig {
+            preference_repeat_gate_enabled: true,
+            ..MemoryConfig::default()
+        };
+        let provider = ScriptedProvider::replying(&preference_reply("всегда пиши ответы с юмором"));
+
+        run(&provider, &memory, &cfg).await.unwrap();
+
+        assert_eq!(count(&memory, MemoryCategory::Core).await, 1);
+        assert!(pref_candidates(&open_db(tmp.path())).is_empty());
+    }
+
+    #[tokio::test]
+    async fn preference_gate_ignores_fact_kind() {
+        // Гейт только на preference: разовый факт пишется в Core сразу.
+        let tmp = TempDir::new().unwrap();
+        let memory = SqliteMemory::new("sqlite", tmp.path()).unwrap();
+        let reply = serde_json::json!({
+            "history_entry": "Turn summary.",
+            "memory_update": "сервер собран на 32 модулях памяти Samsung",
+            "kind": "fact",
+        })
+        .to_string();
+        let provider = ScriptedProvider::replying(&reply);
+
+        run(&provider, &memory, &gate_cfg()).await.unwrap();
+
+        assert_eq!(count(&memory, MemoryCategory::Core).await, 1);
+        assert!(pref_candidates(&open_db(tmp.path())).is_empty());
+    }
+
+    #[tokio::test]
+    async fn preference_gate_window_expired_defers_again() {
+        let tmp = TempDir::new().unwrap();
+        let memory = SqliteMemory::new("sqlite", tmp.path()).unwrap();
+        let cfg = gate_cfg();
+
+        let first = ScriptedProvider::replying(&preference_reply("всегда пиши ответы с юмором"));
+        run(&first, &memory, &cfg).await.unwrap();
+
+        // Старим кандидата за окно повторяемости (default 30 дней).
+        let conn = open_db(tmp.path());
+        conn.execute(
+            "UPDATE memories SET created_at = '2026-01-01T00:00:00+00:00', \
+             updated_at = '2026-01-01T00:00:00+00:00' WHERE key LIKE 'pref_candidate_%'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let second =
+            ScriptedProvider::replying(&preference_reply("всегда пиши ответы с юмором пожалуйста"));
+        run(&second, &memory, &cfg).await.unwrap();
+
+        // Повторение вне окна не промоутит: Core пуст, кандидатов два.
+        assert_eq!(count(&memory, MemoryCategory::Core).await, 0);
+        assert_eq!(pref_candidates(&open_db(tmp.path())).len(), 2);
+    }
+
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn preference_gate_decision_events() {
+        let (_obs_guard, _writer_guard, _hook_guard, mut rx) = crate::log_capture::install();
+        let tmp = TempDir::new().unwrap();
+        let memory = SqliteMemory::new("sqlite", tmp.path()).unwrap();
+        let cfg = MemoryConfig {
+            debug_decisions: true,
+            ..gate_cfg()
+        };
+
+        let first = ScriptedProvider::replying(&preference_reply("всегда пиши ответы с юмором"));
+        run(&first, &memory, &cfg).await.unwrap();
+        let second =
+            ScriptedProvider::replying(&preference_reply("всегда пиши ответы с юмором пожалуйста"));
+        run(&second, &memory, &cfg).await.unwrap();
+
+        let events = crate::log_capture::collect(&mut rx, "memory.consolidation_decision");
+        let has = |action: &str| {
+            events.iter().any(|e| {
+                e["attributes"]["action"] == action
+                    && e["attributes"]["kind"] == "preference"
+                    && e["attributes"]["outcome"] == "ok"
+            })
+        };
+        assert!(has("preference_deferred"), "deferred event, got {events:?}");
+        assert!(has("preference_promoted"), "promoted event, got {events:?}");
         crate::log_capture::assert_scalar_only(&events);
     }
 }

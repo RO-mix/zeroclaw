@@ -13378,6 +13378,26 @@ pub struct MemoryConfig {
     /// поведение без флага байт-в-байт прежнее.
     #[serde(default)]
     pub chain_recall_enabled: bool,
+    /// Гейт повторяемости preference-промоушна (контур RAM, epic 9-7):
+    /// одиночное стилевое предпочтение из тёрна не пишется сразу в Core,
+    /// а откладывается кандидатом (Daily, ключ `pref_candidate_*`);
+    /// промоушн в Core — только при повторном эквивалентном наблюдении
+    /// (дословный повтор тоже засчитывается) в окне
+    /// `preference_repeat_window_days`. Инцидент-основание:
+    /// first_contact 02.12 — разовая просьба «пиши с юмором» стала
+    /// постоянным поведением агента. Эффективен при `types.enabled`
+    /// (подтип preference определяет typed-промпт консолидации).
+    /// Эффективное окно ограничено сверху daily-retention гигиены:
+    /// архивированный/выпиленный кандидат не промоутит. Значение 0 у
+    /// окна = промоушн недостижим (всё deferred) — не «без окна».
+    /// Default off — поведение без флага байт-в-байт прежнее.
+    #[serde(default)]
+    pub preference_repeat_gate_enabled: bool,
+    /// Окно повторяемости гейта 9-7, дней: повторное наблюдение старше
+    /// окна не промоутит кандидата. Default 30; порог несёт условие
+    /// пересмотра (инвариант У3 концепции памяти v1.0).
+    #[serde(default = "default_preference_repeat_window_days")]
+    pub preference_repeat_window_days: u32,
     /// Жёсткий cap дистиллята образа, символов. Публикация контента сверх cap
     /// отклоняется (раздел не переписывается) и журналируется как задача
     /// консолидации. Default 2200.
@@ -14022,6 +14042,9 @@ fn default_namespace() -> String {
 fn default_conflict_threshold() -> f64 {
     0.85
 }
+fn default_preference_repeat_window_days() -> u32 {
+    30
+}
 fn default_conflict_supersede_enabled() -> bool {
     true
 }
@@ -14338,6 +14361,8 @@ impl Default for MemoryConfig {
             narrative_cap_chars: default_narrative_cap_chars(),
             debug_decisions: false,
             chain_recall_enabled: false,
+            preference_repeat_gate_enabled: false,
+            preference_repeat_window_days: default_preference_repeat_window_days(),
             archive_after_days: default_archive_after_days(),
             purge_after_days: default_purge_after_days(),
             conversation_retention_days: default_conversation_retention_days(),
@@ -57783,6 +57808,33 @@ chain_recall_enabled = true
         )
         .unwrap();
         assert!(nested.memory.chain_recall_enabled);
+    }
+
+    #[::core::prelude::v1::test]
+    fn memory_preference_repeat_gate_defaults_off_and_roundtrips() {
+        // Флаг 9-7: дефолт выкл — поведение без флага байт-в-байт прежнее.
+        assert!(!MemoryConfig::default().preference_repeat_gate_enabled);
+        assert!(!Config::default().memory.preference_repeat_gate_enabled);
+        assert_eq!(MemoryConfig::default().preference_repeat_window_days, 30);
+
+        let partial: MemoryConfig = toml::from_str("").unwrap();
+        assert!(!partial.preference_repeat_gate_enabled);
+        assert_eq!(partial.preference_repeat_window_days, 30);
+
+        let full: MemoryConfig = toml::from_str(
+            "preference_repeat_gate_enabled = true\npreference_repeat_window_days = 14",
+        )
+        .unwrap();
+        assert!(full.preference_repeat_gate_enabled);
+        assert_eq!(full.preference_repeat_window_days, 14);
+
+        let nested: Config = toml::from_str(
+            "[memory]
+preference_repeat_gate_enabled = true
+",
+        )
+        .unwrap();
+        assert!(nested.memory.preference_repeat_gate_enabled);
     }
 
     #[::core::prelude::v1::test]
