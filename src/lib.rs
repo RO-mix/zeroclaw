@@ -938,6 +938,10 @@ pub enum MemoryCommands {
         /// Memory key to explain
         key: String,
     },
+    /// Check memory link integrity: dangling memory_refs and supersession
+    /// links pointing at records that no longer exist. Exit code is nonzero
+    /// when findings exist (suitable for a cron alarm)
+    Lint,
     /// Show memory backend statistics and health
     Stats,
     /// Clear memories by category, by key, or clear all

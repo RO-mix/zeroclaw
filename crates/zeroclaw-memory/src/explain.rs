@@ -68,7 +68,9 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
 fn to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExplainedRecord> {
     let content: String = row.get(2)?;
     let superseded_by: Option<String> = row.get(5)?;
-    let archived = superseded_by.as_deref() == Some(crate::ARCHIVED_SENTINEL);
+    let archived = superseded_by
+        .as_deref()
+        .is_some_and(crate::links::is_archive_sentinel);
     let collapsed: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
     let truncated = collapsed.chars().count() > PREVIEW_CHARS;
     let mut preview: String = collapsed.chars().take(PREVIEW_CHARS).collect();
@@ -100,23 +102,14 @@ fn record_by_key(conn: &Connection, key: &str) -> Result<Option<(ExplainedRecord
     }
 }
 
-/// `superseded_by` исторически полиморфен: proposals пишут row id,
-/// консолидация — key. Резолвим оба варианта; коллизия key/id практически
-/// недостижима (uuid против префиксных ключей).
-fn record_by_key_or_id(
-    conn: &Connection,
-    id_or_key: &str,
-) -> Result<Option<(ExplainedRecord, String)>> {
-    let mut stmt = conn.prepare(&format!(
-        "{SELECT_FIELDS} WHERE key = ?1 OR id = ?1 LIMIT 1"
-    ))?;
-    let mut rows = stmt.query_map(params![id_or_key], |row| {
-        Ok((to_record(row)?, row.get::<_, String>(6)?))
-    })?;
-    match rows.next() {
-        Some(row) => Ok(Some(row?)),
-        None => Ok(None),
-    }
+/// Резолв ссылки в полную запись: правило «key | row id» живёт в общем
+/// резолвере `links` (эпик 9-21), здесь — только загрузка строки по
+/// резолвнутому ключу.
+fn record_by_link(conn: &Connection, id_or_key: &str) -> Result<Option<(ExplainedRecord, String)>> {
+    let Some(key) = crate::links::resolve_key(conn, id_or_key)? else {
+        return Ok(None);
+    };
+    record_by_key(conn, &key)
 }
 
 fn refs_where(conn: &Connection, column: &str, key: &str) -> Result<Vec<String>> {
@@ -156,10 +149,10 @@ pub fn explain_at(db_path: &Path, key: &str) -> Result<Option<MemoryExplanation>
     let mut visited: HashSet<String> = HashSet::from([record_id.clone()]);
     let mut cursor = record.superseded_by.clone();
     while let Some(next) = cursor {
-        if next == crate::ARCHIVED_SENTINEL || newer.len() >= EXPLAIN_MAX_DEPTH {
+        if crate::links::is_archive_sentinel(&next) || newer.len() >= EXPLAIN_MAX_DEPTH {
             break;
         }
-        let Some((row, row_id)) = record_by_key_or_id(&conn, &next)? else {
+        let Some((row, row_id)) = record_by_link(&conn, &next)? else {
             broken_link = Some(next);
             break;
         };

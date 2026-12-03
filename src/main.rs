@@ -1576,6 +1576,8 @@ Examples:
   zeroclaw memory list
   zeroclaw memory list --category core --limit 10
   zeroclaw memory get KEY
+  zeroclaw memory explain KEY
+  zeroclaw memory lint
   zeroclaw memory clear --category conversation --yes")]
     Memory {
         #[command(subcommand)]
@@ -8868,6 +8870,8 @@ enum MemoryCommands {
     Explain {
         key: String,
     },
+    /// Check memory link integrity: dangling refs and supersession links
+    Lint,
     /// Show memory backend statistics and health
     Stats,
     /// Clear memories by category, by key, or clear all

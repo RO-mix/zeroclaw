@@ -1924,18 +1924,11 @@ impl SqliteMemory {
     }
 }
 
-/// Resolve a memory row identifier to its `key`. Callers historically mix
-/// row `id` and `key` (recall candidates carry both; consolidation passes
-/// keys), and `memory_refs` plus the hygiene purge gate speak the `key`
-/// namespace — so both columns are probed.
+/// Resolve a memory row identifier to its `key` — thin wrapper over the
+/// single link resolver (`crate::links`, epic 9-21). Kept so the supersede
+/// call sites read unchanged; the key|id rule itself lives in one place.
 fn resolve_memory_key(conn: &rusqlite::Connection, id_or_key: &str) -> Option<String> {
-    conn.query_row(
-        "SELECT key FROM memories WHERE key = ?1 \
-         UNION SELECT key FROM memories WHERE id = ?1 LIMIT 1",
-        rusqlite::params![id_or_key],
-        |row| row.get(0),
-    )
-    .ok()
+    crate::links::resolve_key(conn, id_or_key).ok().flatten()
 }
 
 #[async_trait]

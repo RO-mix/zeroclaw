@@ -25,6 +25,8 @@ pub mod importance;
 pub mod knowledge_graph;
 #[cfg(feature = "memory-postgres")]
 pub mod knowledge_graph_pg;
+pub mod links;
+pub mod lint;
 pub mod lucid;
 pub mod markdown;
 pub mod merge;

@@ -48,6 +48,7 @@ pub async fn handle_command(command: crate::MemoryCommands, config: &Config) -> 
         } => handle_list(config, category, session, limit, offset).await,
         crate::MemoryCommands::Get { key } => handle_get(config, &key).await,
         crate::MemoryCommands::Explain { key } => handle_explain(config, &key).await,
+        crate::MemoryCommands::Lint => handle_lint(config).await,
         crate::MemoryCommands::Stats => handle_stats(config).await,
         crate::MemoryCommands::Clear { key, category, yes } => {
             handle_clear(config, key, category, yes).await
@@ -211,6 +212,87 @@ async fn handle_get(config: &Config, key: &str) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// `zeroclaw memory lint` — read-only проверка ссылочной целостности (эпик
+/// 9-21). При находках возвращает Err: main печатает её и выходит с кодом 1,
+/// что делает команду пригодной для крон-алярма конфигурацией контура.
+async fn handle_lint(config: &Config) -> Result<()> {
+    let db_path = zeroclaw_memory::receipts::brain_db_path(&config.data_dir);
+    let db_path_display = db_path.display().to_string();
+    let report =
+        tokio::task::spawn_blocking(move || zeroclaw_memory::lint::lint_at(&db_path)).await??;
+
+    // «Нечего проверять» ≠ «чисто»: для крон-алярма зелёный выход на
+    // отсутствующей базе был бы ложным негативом.
+    if !report.db_present {
+        anyhow::bail!(mt_args(
+            "cli-memory-lint-no-db",
+            &[("path", &db_path_display)],
+            "memory database not found at {path}; nothing was checked (lint supports the sqlite backend)"
+        ));
+    }
+
+    println!(
+        "{}",
+        mt_args(
+            "cli-memory-lint-checked",
+            &[
+                ("refs", &report.refs_checked.to_string()),
+                ("links", &report.superseded_checked.to_string()),
+            ],
+            "Checked: {refs} refs, {links} supersession links"
+        )
+    );
+    if report.findings_total == 0 {
+        println!(
+            "{}",
+            mt("cli-memory-lint-clean", "Link integrity OK: no findings.")
+        );
+        return Ok(());
+    }
+
+    let per_class = report
+        .counts
+        .iter()
+        .map(|(class, n)| format!("{}={n}", class.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!(
+        "{}",
+        mt_args(
+            "cli-memory-lint-findings",
+            &[
+                ("n", &report.findings_total.to_string()),
+                ("classes", &per_class),
+            ],
+            "Findings: {n} ({classes})"
+        )
+    );
+    for finding in &report.findings {
+        // i18n-exempt: machine-greppable finding line for cron/log parsing;
+        // class names and the (dangling: …) marker are the stable contract.
+        println!(
+            "- [{}] {} (dangling: {})",
+            finding.class.as_str(),
+            finding.holder,
+            finding.dangling
+        );
+    }
+    if report.truncated {
+        println!(
+            "{}",
+            mt(
+                "cli-memory-lint-truncated",
+                "List truncated; counters above are complete."
+            )
+        );
+    }
+    anyhow::bail!(mt_args(
+        "cli-memory-lint-fail",
+        &[("n", &report.findings_total.to_string())],
+        "memory integrity: {n} dangling link(s)"
+    ))
 }
 
 /// `zeroclaw memory explain <key>` — read-only объяснение записи (эпик 9-20):
@@ -867,6 +949,50 @@ mod tests {
     #[test]
     fn truncate_content_empty_string() {
         assert_eq!(truncate_content("", 10), "");
+    }
+
+    #[cfg(feature = "agent-runtime")]
+    #[tokio::test]
+    async fn lint_exit_contract_clean_ok_dangling_and_missing_db_err() {
+        // Эпик 9-21: exit-code контракт для крон-алярма — чистая база Ok,
+        // висячая ссылка Err, отсутствующая база Err (не ложное «чисто»).
+        use zeroclaw_memory::SqliteMemory;
+
+        let tmp = TempDir::new().unwrap();
+        let mut config = Config::default();
+        config.data_dir = tmp.path().to_path_buf();
+        config.memory.backend = "sqlite".into();
+
+        let seed = SqliteMemory::new("sqlite", tmp.path()).unwrap();
+        drop(seed);
+        handle_command(crate::MemoryCommands::Lint, &config)
+            .await
+            .unwrap();
+
+        let db = zeroclaw_memory::receipts::brain_db_path(tmp.path());
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute(
+            "INSERT INTO memory_refs (source_key, target_key, created_at)              VALUES ('ghost', 'phantom', '2026-12-03T00:00:00')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        assert!(
+            handle_command(crate::MemoryCommands::Lint, &config)
+                .await
+                .is_err(),
+            "dangling links must fail the command"
+        );
+
+        let tmp2 = TempDir::new().unwrap();
+        let mut config2 = Config::default();
+        config2.data_dir = tmp2.path().to_path_buf();
+        assert!(
+            handle_command(crate::MemoryCommands::Lint, &config2)
+                .await
+                .is_err(),
+            "missing database is an error, not a false clean"
+        );
     }
 
     #[cfg(feature = "agent-runtime")]
