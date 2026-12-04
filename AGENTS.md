@@ -61,6 +61,37 @@ cargo test
 
 Use `./dev/ci.sh all` for full pre-PR validation when the scope warrants it. Docs-only changes use `scripts/ci/docs_quality_gate.sh` and `scripts/ci/docs_links_gate.sh`. Bootstrap script changes add `bash -n install.sh`.
 
+## Upstream PR Gates (write it right the first time)
+
+CI enforces gates that a plain local `cargo test` does not catch. These have
+burned us repeatedly (2026-12-04 sweep: 6 PRs red on exactly these). Before
+pushing any upstream-facing PR branch:
+
+- **No em-dash (U+2014) in config schema doc-comments.** They flow into
+  generated mdbook pages and fail the xtask gate
+  `directives_emit_no_prose_em_dashes`. Use a colon, comma, semicolon, or
+  period. Fix at the source doc-comment, never in the generated page.
+- **No cross-crate `cfg(feature = "channel-*")` in crates that do not declare
+  those features** (e.g. `zeroclaw-providers` has only `default` and
+  `test-helpers`). `unexpected_cfgs` is fatal under `-D warnings`. Gate on the
+  crate's own features or drop the gate; such tests never compile otherwise.
+- **New field on a public API struct** (`ChannelMessage`, `HandlerCtx`, ...):
+  sweep every constructor in the workspace, including other channels and test
+  mocks. Feature-combination builds compile constructors your default-feature
+  build never touches. Do not assume `..Default::default()` covers it.
+- **"Rebased without conflicts" does not mean "compiles".** Semantic seams (a
+  new API field, a changed field type) surface only in feature-combination
+  builds.
+
+Pre-push validation for PR branches — all four, not just `cargo test`:
+
+```bash
+cargo check -p <touched-crate> --tests --no-default-features
+cargo check -p <touched-crate> --tests --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc -p <touched-crate> --no-deps
+cargo fmt --all -- --check
+```
+
 ## Task References
 
 The architecture map routes task-specific documentation. Consult `docs/book/src/contributing/agent-guidelines.md` only for detailed agent examples, risk and stability policy, skill discovery, and protected operational documents. Do not skip a required contract because it is no longer embedded in this bootstrap file.
