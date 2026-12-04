@@ -873,6 +873,23 @@ pub fn undelivered_packets(conn: &Connection) -> Result<Vec<String>> {
     rows.collect::<Result<Vec<String>, _>>().map_err(Into::into)
 }
 
+/// Открытые пакеты для команды «список» (req-20261203-001): (packet_id,
+/// pending-позиций), новейшие первыми — тот же порядок активности, что у
+/// active_packet, чтобы «утверждаю все» и «список» называли один пакет первым.
+pub fn open_packet_summaries(conn: &Connection) -> Result<Vec<(String, u32)>> {
+    let mut stmt = conn.prepare(
+        "SELECT packet_id, COUNT(*) FROM proposals \
+         WHERE status = ?1 AND packet_id IS NOT NULL AND delivered_at IS NOT NULL \
+         GROUP BY packet_id \
+         ORDER BY MAX(delivered_at) DESC, MAX(id) DESC \
+         LIMIT 10",
+    )?;
+    let rows = stmt.query_map(params![STATUS_PENDING], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
+    })?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
 /// Загрузить пакет по id (для доставки/retry).
 pub fn packet_by_id(conn: &Connection, packet_id: &str) -> Result<Option<Packet>> {
     let mut stmt = conn.prepare(

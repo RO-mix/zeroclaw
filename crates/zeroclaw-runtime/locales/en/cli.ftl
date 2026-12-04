@@ -712,7 +712,10 @@ cli-ratification-packet-legend =
     {"    "}• trend — a pattern the agent noticed in its own history.
 cli-ratification-packet-item = {"  "}{$position}. [{$kind}] {$payload}
 cli-ratification-packet-throttled = {"  "}Held back by weekly budget: {$count} proposal(s)
-cli-ratification-packet-outro = Reply «утверждаю [N]» to accept, «отклоняю [N]: причина» to reject.
+cli-ratification-packet-outro = Ответь: утверждаю N · утверждаю 1-3 · утверждаю все · отклоняю N: причина · повтори пакет · список
+cli-ratification-grammar-hint = Не разобрал подпись. Грамматика: утверждаю N · утверждаю 1-3 · утверждаю все · отклоняю N: причина · повтори пакет · список
+cli-ratification-open-packets-header = Открытые пакеты ратификации (новейший первый; «утверждаю все» применяется к нему):
+cli-ratification-open-packet-line = {"  "}{$packet} — {$pending} позиций ждут подписи
 cli-ratification-reply-accepted = Ratified {$accepted} item(s) from packet {$packet}. Receipt {$receipt} recorded.
 cli-ratification-reply-rejected = Rejected {$rejected} item(s) from packet {$packet}. Receipt {$receipt} recorded.
 cli-ratification-reply-partial = Packet {$packet}: ratified {$accepted}, rejected {$rejected}, {$pending} still pending.

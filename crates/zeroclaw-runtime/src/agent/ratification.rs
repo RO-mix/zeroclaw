@@ -294,6 +294,19 @@ fn parse_position(token: &str) -> Option<u32> {
         .map(|(_, n)| *n)
 }
 
+/// Отрезок позиций «a-b» (дефис или en-dash), оба конца — числа > 0.
+/// Числительные в диапазонах не поддерживаем: «первое-третье» не встречается
+/// в живых подписях, а двусмысленность дефиса в словах дороже пользы.
+fn parse_range(token: &str) -> Option<(u32, u32)> {
+    let cleaned = trim_token(token);
+    let (a, b) = cleaned
+        .split_once('-')
+        .or_else(|| cleaned.split_once('–'))?;
+    let a: u32 = a.trim().parse().ok()?;
+    let b: u32 = b.trim().parse().ok()?;
+    (a > 0 && b > 0).then_some((a, b))
+}
+
 /// Глагольная форма: «утверждаю [позиции]» / «отклоняю [позиции]: причина».
 fn parse_verb_signature(text: &str) -> Option<Signature> {
     let text = text.trim();
@@ -324,6 +337,20 @@ fn parse_verb_signature(text: &str) -> Option<Signature> {
         }
         if ALL_ITEMS_WORDS.contains(&cleaned.as_str()) {
             all_items = true;
+            continue;
+        }
+        // Диапазон «1-3» / «1–3» (req-20261203-001): все позиции отрезка
+        // внутри одного пакета. Перевёрнутый или неправдоподобно широкий
+        // отрезок — не подпись (мусор, а не «весь пакет» по недоразумению).
+        if let Some((a, b)) = parse_range(&cleaned) {
+            if b < a || b - a > 50 {
+                return None;
+            }
+            for n in a..=b {
+                if !items.contains(&n) {
+                    items.push(n);
+                }
+            }
             continue;
         }
         let Some(n) = parse_position(&cleaned) else {
@@ -398,11 +425,11 @@ pub fn intercept_operator_signature(
     // Глагольные и меню-формы — всегда; голые «да»/«нет»/«yes»/«no» —
     // только реплаем на сообщение бота (виза 01.12): разговорное
     // подтверждение в канале principal не должно поглощаться подписантом.
-    let signature = parse_signature(content).or(if in_reply_to_bot {
+    let parsed = parse_signature(content).or(if in_reply_to_bot {
         parse_bare_confirmation(content)
     } else {
         None
-    })?;
+    });
     let is_principal = !ratification.principal.is_empty()
         && (sender == ratification.principal
             || platform_sender_id == Some(ratification.principal.as_str()));
@@ -411,6 +438,12 @@ pub fn intercept_operator_signature(
         // чужой «утверждаю» не должен глотать чужой turn.
         return None;
     }
+    // req-20261203-001: нераспознанное сообщение principal — не всегда
+    // обычный turn: команды обвязки («повтори пакет», «список») и попытка
+    // подписи с нарушенной грамматикой получают эхо, а не молчание.
+    let Some(signature) = parsed else {
+        return ratification_command_or_hint(config, content);
+    };
     // Эффективный подписант для apply_signed: если совпал platform_sender_id
     // (numeric id против username), дальше по конвейеру идёт сам principal —
     // иначе apply_signed сверит username с numeric principal и откажет
@@ -542,6 +575,61 @@ pub fn intercept_operator_signature(
 
 fn refused(reason: &str) -> String {
     get_required_cli_string_with_args("cli-ratification-refused", &[("reason", reason)])
+}
+
+/// Команды обвязки и памятка грамматики для сообщений principal, не
+/// распознанных как подпись (req-20261203-001, D-2026-052). Цель — ни одна
+/// попытка подписи не уходит в молчание: оператор либо получает запрошенное
+/// («повтори пакет», «список»), либо памятку грамматики. Всё остальное —
+/// None, обычный turn агента не трогаем. Ошибки БД трактуем как «не наша
+/// забота» (None): команда обвязки не должна ломать разговорный канал.
+fn ratification_command_or_hint(config: &Config, content: &str) -> Option<String> {
+    let norm = content.trim().to_lowercase();
+    if norm.is_empty() {
+        return None;
+    }
+    let db = proposals::proposals_db_path(&config.data_dir);
+    let conn = open_db(&db)?;
+    // «повтори пакет» / «повтори» — переотправка активного пакета целиком.
+    if matches!(
+        norm.as_str(),
+        "повтори пакет" | "повтори" | "repeat" | "repeat packet"
+    ) {
+        return Some(match proposals::active_packet(&conn) {
+            Ok(Some(packet)) => render_packet(&packet),
+            _ => refused("no active packet awaiting signature"),
+        });
+    }
+    // «список» — открытые пакеты: id и число pending-позиций, новейший первый
+    // (тот же порядок, что у active_packet — «утверждаю все» бьёт по первому).
+    if matches!(norm.as_str(), "список" | "list") {
+        let summaries = proposals::open_packet_summaries(&conn).unwrap_or_default();
+        if summaries.is_empty() {
+            return Some(refused("no active packet awaiting signature"));
+        }
+        let mut out = get_required_cli_string("cli-ratification-open-packets-header");
+        for (packet_id, pending) in summaries {
+            out.push('\n');
+            out.push_str(&get_required_cli_string_with_args(
+                "cli-ratification-open-packet-line",
+                &[("packet", &packet_id), ("pending", &pending.to_string())],
+            ));
+        }
+        return Some(out);
+    }
+    // Попытка подписи с нарушенной грамматикой: первый токен — глагол
+    // подписи, но форма не разобралась («утверждаю оба с половиной»).
+    // Памятка — только при живом активном пакете: вне контекста подписи
+    // «утверждаю, что ...» — обычная речь, а не ошибка оператора.
+    let first = norm.split_whitespace().next().unwrap_or_default();
+    let first = trim_token(first);
+    if !ACCEPT_VERBS.contains(&first.as_str()) && !REJECT_VERBS.contains(&first.as_str()) {
+        return None;
+    }
+    match proposals::active_packet(&conn) {
+        Ok(Some(_)) => Some(get_required_cli_string("cli-ratification-grammar-hint")),
+        _ => None,
+    }
 }
 
 fn open_db(db: &Path) -> Option<rusqlite::Connection> {
@@ -1738,6 +1826,122 @@ mod tests {
         let config = config_with(&tmp, ratification_on());
         assert_eq!(
             intercept_operator_signature(&config, "someone-else", None, "утверждаю", false),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_signature_range_expands_positions() {
+        // req-20261203-001: диапазон внутри одного пакета.
+        let range = parse_signature("утверждаю 1-3").unwrap();
+        assert!(range.accept);
+        assert_eq!(range.items, Some(vec![1, 2, 3]));
+
+        let en_dash = parse_signature("утверждаю 1–2").unwrap();
+        assert_eq!(en_dash.items, Some(vec![1, 2]));
+
+        // Перевёрнутый отрезок — мусор, а не «весь пакет» по недоразумению.
+        assert!(parse_signature("утверждаю 3-1").is_none());
+        // Смешение диапазона и позиций.
+        let mixed = parse_signature("утверждаю 1-2, 5").unwrap();
+        assert_eq!(mixed.items, Some(vec![1, 2, 5]));
+    }
+
+    /// Пакет из двух позиций, доставленный — общая фикстура команд обвязки.
+    fn delivered_packet(tmp: &tempfile::TempDir, packet_id: &str) {
+        let conn = db_conn(tmp);
+        let mk = |payload: &str, h: &str| {
+            RatificationProposal::new("trend", payload, "normal", proposals::source_hash(&[h]))
+        };
+        let a = proposals::propose(&conn, &mk("trend A", "cmd-A"))
+            .unwrap()
+            .proposal_id;
+        let b = proposals::propose(&conn, &mk("trend B", "cmd-B"))
+            .unwrap()
+            .proposal_id;
+        proposals::assemble_packet(&conn, packet_id, &[a, b], 20, false)
+            .unwrap()
+            .unwrap();
+        proposals::mark_delivered(&conn, packet_id).unwrap();
+    }
+
+    #[test]
+    fn intercept_broken_signature_gets_grammar_hint() {
+        // req-20261203-001: попытка подписи с нарушенной грамматикой при
+        // живом пакете — памятка, а не молчание.
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config_with(&tmp, ratification_on());
+        delivered_packet(&tmp, "pkt-hint");
+
+        let hint = intercept_operator_signature(
+            &config,
+            "operator-1",
+            None,
+            "утверждаю оба с половиной",
+            false,
+        )
+        .unwrap();
+        assert!(
+            hint.contains("утверждаю все"),
+            "памятка несёт грамматику: {hint}"
+        );
+        // Пакет не тронут — памятка не подпись.
+        let conn = db_conn(&tmp);
+        let pending: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM proposals WHERE packet_id = 'pkt-hint' AND status = 'pending'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 2);
+    }
+
+    #[test]
+    fn intercept_broken_signature_without_packet_stays_silent() {
+        // Вне контекста подписи «утверждаю, что ...» — обычная речь.
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config_with(&tmp, ratification_on());
+        let _conn = db_conn(&tmp);
+        assert_eq!(
+            intercept_operator_signature(
+                &config,
+                "operator-1",
+                None,
+                "утверждаю оба с половиной",
+                false
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn intercept_repeat_command_resends_packet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config_with(&tmp, ratification_on());
+        delivered_packet(&tmp, "pkt-repeat");
+
+        let reply =
+            intercept_operator_signature(&config, "operator-1", None, "повтори пакет", false)
+                .unwrap();
+        assert!(
+            reply.contains("pkt-repeat"),
+            "переотправка несёт пакет: {reply}"
+        );
+    }
+
+    #[test]
+    fn intercept_list_command_shows_open_packets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config_with(&tmp, ratification_on());
+        delivered_packet(&tmp, "pkt-list");
+
+        let reply =
+            intercept_operator_signature(&config, "operator-1", None, "список", false).unwrap();
+        assert!(reply.contains("pkt-list"), "список называет пакет: {reply}");
+        // Чужой «список» — не команда.
+        assert_eq!(
+            intercept_operator_signature(&config, "someone-else", None, "список", false),
             None
         );
     }

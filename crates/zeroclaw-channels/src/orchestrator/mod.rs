@@ -8769,6 +8769,18 @@ async fn process_channel_message_with_delivery_id(
                     "ratification reply delivery failed"
                 );
             }
+        } else {
+            // req-20261203-001: подпись применена, а канал для эха не найден —
+            // раньше это было тихим пропуском, и оператор не видел подтверждения.
+            ::zeroclaw_log::record!(
+                WARN,
+                ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                    .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                    .with_attrs(
+                        ::serde_json::json!({"sender": msg.sender, "channel": msg.channel})
+                    ),
+                "ratification reply dropped: no channel for message"
+            );
         }
         return;
     }
