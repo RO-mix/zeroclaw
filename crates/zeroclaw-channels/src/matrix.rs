@@ -2490,7 +2490,7 @@ mod client {
 // ─── inbound ───────────────────────────────────────────────────────────────
 mod inbound {
     use std::{
-        collections::HashSet,
+        collections::{HashMap, HashSet},
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -8264,7 +8264,7 @@ mod tests {
     // event parsing → media download/save → attach_media → transcript
     // insertion, with only the homeserver and STT provider mocked at HTTP.
     mod inbound_route {
-        use std::collections::HashSet;
+        use std::collections::{HashMap, HashSet};
         use std::sync::Arc;
         use std::sync::atomic::AtomicBool;
         use std::time::Duration;
@@ -9521,6 +9521,9 @@ mod tests {
                 bot_display_name: Arc::new(TokioRwLock::new(None)),
                 initial_sync_done: Arc::new(AtomicBool::new(true)),
                 undecryptable_seen: Arc::new(TokioMutex::new(HashSet::new())),
+                client: None,
+                owner_notice_room: Arc::new(TokioMutex::new(None)),
+                owner_notice_throttle: Arc::new(std::sync::Mutex::new(HashMap::new())),
             }
         }
 
@@ -9535,12 +9538,17 @@ mod tests {
                 transcription: None,
                 workspace_dir: None,
                 tx,
-                pending_approvals: Arc::new(TokioMutex::new(HashMap::new())),
+                pending_approvals: Arc::new(TokioMutex::new(
+                    crate::matrix::approval::State::default(),
+                )),
                 threads_seen: Arc::new(TokioRwLock::new(HashSet::new())),
                 bot_user_id: user_id!("@bot:localhost").to_owned(),
                 bot_display_name: Arc::new(TokioRwLock::new(None)),
                 initial_sync_done: Arc::new(AtomicBool::new(true)),
                 undecryptable_seen: Arc::new(TokioMutex::new(HashSet::new())),
+                client: None,
+                owner_notice_room: Arc::new(TokioMutex::new(None)),
+                owner_notice_throttle: Arc::new(std::sync::Mutex::new(HashMap::new())),
             }
         }
 
@@ -15223,7 +15231,9 @@ mod tests {
                 transcription: None,
                 workspace_dir: None,
                 tx,
-                pending_approvals: Arc::new(TokioMutex::new(HashMap::new())),
+                pending_approvals: Arc::new(TokioMutex::new(
+                    crate::matrix::approval::State::default(),
+                )),
                 threads_seen: Arc::new(TokioRwLock::new(HashSet::new())),
                 bot_user_id: user_id!("@bot:localhost").to_owned(),
                 bot_display_name: Arc::new(TokioRwLock::new(None)),
