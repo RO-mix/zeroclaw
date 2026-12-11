@@ -725,6 +725,13 @@ cli-ratification-refused = Ratification refused: {$reason}
 cli-ratification-graph-mirror-header = Knowledge graph context (affected neighborhood, 1-2 hops):
 cli-ratification-graph-mirror-node = {"    "}• [{$type}] {$title}
 cli-ratification-graph-mirror-edge = {"    "}→ {$relation} {$to}
+cli-ratification-agent-brief =
+    You are relaying a ratification packet to the operator (the human you serve) in the self-correction cycle.
+    Explain below, in the operator's language, in plain words and briefly (a few short paragraphs at most):
+    what each position is, whose work it corrects, and what ratifying or refusing means.
+    The operator will answer in free form. Sign the verdicts yourself with the `ratification_review` tool
+    (actions: list / show / approve / reject; reject always needs a reason from the operator's reply).
+    Do not ask the operator to use any command grammar — you are the interface. Packet:
 cli-memory-none-to-clear = No entries to clear.
 cli-memory-found-in-scope = Found {$count} entries in '{$scope}'.
 cli-memory-aborted = Aborted.

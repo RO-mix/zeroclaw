@@ -10467,6 +10467,38 @@ async fn async_main_inner(command: clap::Command) -> Result<()> {
                 })
             },
         ));
+        // Агентская доставка пакетов ратификации (delivery_mode = "agent"):
+        // один ход агента-куратора с текстом пакета, ответ объяснения
+        // уходит оператору штатным announce-путём.
+        zeroclaw_runtime::agent::ratification::register_agent_delivery_fn(Box::new(
+            |req: zeroclaw_runtime::agent::ratification::AgentDeliveryRequest| {
+                Box::pin(async move {
+                    let reply = zeroclaw_runtime::agent::loop_::run(
+                        (*req.config).clone(),
+                        &req.agent_alias,
+                        Some(req.prompt),
+                        None,
+                        None,
+                        None,
+                        Vec::new(),
+                        false,
+                        None,
+                        None,
+                        zeroclaw_api::ingress::TurnOrigin::AgentDirect,
+                        zeroclaw_runtime::agent::loop_::AgentRunOverrides::default(),
+                    )
+                    .await?;
+                    zeroclaw_channels::orchestrator::deliver_announcement(
+                        &req.config,
+                        &req.channel,
+                        &req.target,
+                        None,
+                        &reply,
+                    )
+                    .await
+                })
+            },
+        ));
     }
 
     #[cfg(feature = "agent-runtime")]

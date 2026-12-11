@@ -13944,6 +13944,27 @@ pub struct MemoryRatificationConfig {
     /// (подпись оператора выше флага). Default off.
     #[serde(default)]
     pub manifest_proposals_enabled: bool,
+    /// Delivery mode: `"direct"` (default) delivers the rendered packet to
+    /// the principal's channel verbatim; `"agent"` hands the packet to
+    /// `delivery_agent`, which explains it to the operator in its own words
+    /// and signs verdicts via the `ratification_review` tool on the
+    /// operator's free-form replies. Unknown values behave as `"direct"`.
+    #[serde(default = "default_ratification_delivery_mode")]
+    pub delivery_mode: String,
+    /// Agent alias that receives packets in `"agent"` delivery mode.
+    /// Empty disables agent delivery even when the mode says `"agent"`.
+    #[serde(default)]
+    pub delivery_agent: String,
+}
+
+impl MemoryRatificationConfig {
+    /// Режим доставки через агента-кurator'а: mode = "agent" и агент задан.
+    /// Без зарегистрированного хука доставки (см. runtime) worker падает
+    /// обратно в прямую канальную доставку — это проверяет caller.
+    #[must_use]
+    pub fn agent_delivery_active(&self) -> bool {
+        self.delivery_mode == "agent" && !self.delivery_agent.is_empty()
+    }
 }
 
 impl Default for MemoryRatificationConfig {
@@ -13956,8 +13977,14 @@ impl Default for MemoryRatificationConfig {
             weekly_budget: default_ratification_weekly_budget(),
             min_packet: default_ratification_min_packet(),
             manifest_proposals_enabled: false,
+            delivery_mode: default_ratification_delivery_mode(),
+            delivery_agent: String::new(),
         }
     }
+}
+
+fn default_ratification_delivery_mode() -> String {
+    "direct".into()
 }
 
 fn default_ratification_principal_transport() -> String {

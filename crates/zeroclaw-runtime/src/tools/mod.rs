@@ -20,6 +20,7 @@ pub mod deliver_file;
 pub mod file_read;
 pub mod model_switch;
 pub mod param_options;
+pub mod ratification_review;
 #[cfg(feature = "plugins-wasm")]
 pub(crate) mod plugin_wake;
 pub mod read_skill;
@@ -174,6 +175,7 @@ pub use deliver_file::{
 };
 pub use file_read::FileReadTool;
 pub use model_switch::ModelSwitchTool;
+pub use ratification_review::RatificationReviewTool;
 pub use read_skill::ReadSkillTool;
 pub use schedule::ScheduleTool;
 pub use security_ops::SecurityOpsTool;
@@ -2345,6 +2347,10 @@ fn all_tools_with_runtime_on_thread(
             Arc::new(ModelSwitchTool::new(security.clone(), config.clone()))
         );
     }
+    register_tool!(
+        "ratification_review",
+        Arc::new(RatificationReviewTool::new(config.clone(), security.clone()))
+    );
     register_tool!(
         "proxy_config",
         Arc::new(ProxyConfigTool::new(config.clone(), security.clone()))

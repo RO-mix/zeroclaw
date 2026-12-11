@@ -422,6 +422,14 @@ pub fn intercept_operator_signature(
     if !ratification.enabled {
         return None;
     }
+    // Режим delivery_mode = "agent": подписи принимает тул
+    // ratification_review у агента-куратора; канальный граммат-парсер
+    // выключен целиком (иначе свободные ответы оператора агенту матчились
+    // бы подписью дважды — живой артефакт 11.12: «отклоняю» из цитаты
+    // пакета гасило чужую позицию).
+    if ratification.agent_delivery_active() {
+        return None;
+    }
     // Глагольные и меню-формы — всегда; голые «да»/«нет»/«yes»/«no» —
     // только реплаем на сообщение бота (виза 01.12): разговорное
     // подтверждение в канале principal не должно поглощаться подписантом.
@@ -505,71 +513,76 @@ pub fn intercept_operator_signature(
         Some(&config.data_dir),
         config.memory.debug_decisions,
     ) {
-        Ok(outcome) => {
-            let accepted = outcome.accepted.len().to_string();
-            let rejected = outcome.rejected.len().to_string();
-            let pending =
-                (packet.items.len() - outcome.accepted.len() - outcome.rejected.len()).to_string();
-            let packet_id = packet.packet_id.clone();
-            let receipt = outcome
-                .receipts
-                .iter()
-                .map(|receipt| receipt.id.to_string())
-                .collect::<Vec<_>>()
-                .join(",");
-            let base = if outcome.accepted.is_empty() {
-                Some(get_required_cli_string_with_args(
-                    "cli-ratification-reply-rejected",
-                    &[
-                        ("rejected", &rejected),
-                        ("packet", &packet_id),
-                        ("receipt", &receipt),
-                    ],
-                ))
-            } else if outcome.rejected.is_empty() && pending == "0" {
-                Some(get_required_cli_string_with_args(
-                    "cli-ratification-reply-accepted",
-                    &[
-                        ("accepted", &accepted),
-                        ("packet", &packet_id),
-                        ("receipt", &receipt),
-                    ],
-                ))
-            } else {
-                Some(get_required_cli_string_with_args(
-                    "cli-ratification-reply-partial",
-                    &[
-                        ("accepted", &accepted),
-                        ("rejected", &rejected),
-                        ("pending", &pending),
-                        ("packet", &packet_id),
-                    ],
-                ))
-            };
-            // epic 9-26: исход manifest-операций виден подписанту, а не
-            // только в логе — «принято, но не применено» не молчит.
-            let manifest_note = if outcome.manifest_failed > 0 {
-                let failed = outcome.manifest_failed.to_string();
-                Some(get_required_cli_string_with_args(
-                    "cli-ratification-reply-manifest-failed",
-                    &[("failed", &failed)],
-                ))
-            } else if outcome.manifest_applied > 0 {
-                let applied = outcome.manifest_applied.to_string();
-                Some(get_required_cli_string_with_args(
-                    "cli-ratification-reply-manifest-applied",
-                    &[("applied", &applied)],
-                ))
-            } else {
-                None
-            };
-            match (base, manifest_note) {
-                (Some(base), Some(note)) => Some(format!("{base}\n{note}")),
-                (base, None) => base,
-                (None, note) => note,
-            }
-        }
+        Ok(outcome) => Some(render_apply_outcome(&outcome, &packet)),
         Err(e) => Some(refused(&e.to_string())),
+    }
+}
+
+/// Текст подтверждения для подписанта (канальный перехват и тул
+/// ratification_review рендерят одинаково: accepted/rejected/partial +
+/// исход manifest-операций, epic 9-26).
+pub(crate) fn render_apply_outcome(outcome: &proposals::ApplyOutcome, packet: &Packet) -> String {
+    let accepted = outcome.accepted.len().to_string();
+    let rejected = outcome.rejected.len().to_string();
+    let pending =
+        (packet.items.len() - outcome.accepted.len() - outcome.rejected.len()).to_string();
+    let packet_id = packet.packet_id.clone();
+    let receipt = outcome
+        .receipts
+        .iter()
+        .map(|receipt| receipt.id.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let base = if outcome.accepted.is_empty() {
+        Some(get_required_cli_string_with_args(
+            "cli-ratification-reply-rejected",
+            &[
+                ("rejected", &rejected),
+                ("packet", &packet_id),
+                ("receipt", &receipt),
+            ],
+        ))
+    } else if outcome.rejected.is_empty() && pending == "0" {
+        Some(get_required_cli_string_with_args(
+            "cli-ratification-reply-accepted",
+            &[
+                ("accepted", &accepted),
+                ("packet", &packet_id),
+                ("receipt", &receipt),
+            ],
+        ))
+    } else {
+        Some(get_required_cli_string_with_args(
+            "cli-ratification-reply-partial",
+            &[
+                ("accepted", &accepted),
+                ("rejected", &rejected),
+                ("pending", &pending),
+                ("packet", &packet_id),
+            ],
+        ))
+    };
+    // epic 9-26: исход manifest-операций виден подписанту, а не
+    // только в логе — «принято, но не применено» не молчит.
+    let manifest_note = if outcome.manifest_failed > 0 {
+        let failed = outcome.manifest_failed.to_string();
+        Some(get_required_cli_string_with_args(
+            "cli-ratification-reply-manifest-failed",
+            &[("failed", &failed)],
+        ))
+    } else if outcome.manifest_applied > 0 {
+        let applied = outcome.manifest_applied.to_string();
+        Some(get_required_cli_string_with_args(
+            "cli-ratification-reply-manifest-applied",
+            &[("applied", &applied)],
+        ))
+    } else {
+        None
+    };
+    match (base, manifest_note) {
+        (Some(base), Some(note)) => format!("{base}\n{note}"),
+        (base, None) => base.unwrap_or_default(),
+        (None, note) => note.unwrap_or_default(),
     }
 }
 
@@ -935,6 +948,72 @@ pub(crate) struct PendingDelivery {
     pub channel: String,
     pub target: String,
     pub text: String,
+    /// Режим `delivery_mode = "agent"`: пакет передаётся агенту-куратору
+    /// (объясняет оператору своими словами, подписывает через тул
+    /// `ratification_review`). `None` — прямая канальная доставка.
+    pub agent_alias: Option<String>,
+}
+
+/// Запрос агентской доставки пакета (режим `delivery_mode = "agent"`).
+/// Инъекция через замыкание тем же паттерном, что DELIVERY_FN: worker не
+/// знает про оркестратор/агентный цикл; бинарь (main.rs) регистрирует
+/// реализацию «один ход агента + announce ответа оператору». Без
+/// зарегистрированного хука worker падает обратно в прямую доставку.
+#[derive(Debug, Clone)]
+pub struct AgentDeliveryRequest {
+    pub agent_alias: String,
+    /// Отрендеренный пакет (+ инструкция-бриф агенту впереди текста).
+    pub prompt: String,
+    /// Куда доставить объяснение агента (канал principal'а).
+    pub channel: String,
+    pub target: String,
+    pub packet_id: String,
+    /// Config для хода агента и announce-доставки.
+    pub config: std::sync::Arc<Config>,
+}
+
+pub type AgentDeliveryFn = Box<
+    dyn Fn(AgentDeliveryRequest) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Регистрация не first-wins, а last-wins через RwLock: тестам нужно
+/// подменять реализацию между прогонами (OnceLock этого не даёт).
+static AGENT_DELIVERY_FN: std::sync::RwLock<Option<std::sync::Arc<AgentDeliveryFn>>> =
+    std::sync::RwLock::new(None);
+
+/// Регистрация прод-реализации агентской доставки (idempotent, первый wins).
+pub fn register_agent_delivery_fn(f: AgentDeliveryFn) {
+    if let Ok(mut slot) = AGENT_DELIVERY_FN.write()
+        && slot.is_none()
+    {
+        *slot = Some(std::sync::Arc::new(f));
+    }
+}
+
+/// Зарегистрирована ли прод-реализация агентской доставки.
+#[must_use]
+pub fn agent_delivery_registered() -> bool {
+    AGENT_DELIVERY_FN.read().ok().is_some_and(|slot| slot.is_some())
+}
+
+/// Заменить/снять регистрацию (только тесты).
+#[cfg(test)]
+pub(crate) fn set_agent_delivery_fn_for_tests(f: Option<AgentDeliveryFn>) {
+    if let Ok(mut slot) = AGENT_DELIVERY_FN.write() {
+        *slot = f.map(std::sync::Arc::new);
+    }
+}
+
+/// Агентская доставка применима: режим конфига + хук зарегистрирован.
+fn agent_delivery_usable(config: &Config) -> Option<String> {
+    let ratification = &config.memory.ratification;
+    if ratification.agent_delivery_active() && agent_delivery_registered() {
+        Some(ratification.delivery_agent.clone())
+    } else {
+        None
+    }
 }
 
 /// Зеркало per-decision (9-5): для revision-позиций пакета собирает
@@ -1021,12 +1100,123 @@ fn pending_for_packet(config: &Config, packet: &Packet) -> Option<PendingDeliver
         text.push_str("\n\n");
         text.push_str(&context);
     }
+    let agent_alias = agent_delivery_usable(config);
+    if agent_alias.is_some() {
+        // Бриф агенту впереди пакета: кто адресат, как отвечать, чем
+        // подписывать. Ключ перекрывается disk-locale (русский — локально).
+        let brief = get_required_cli_string("cli-ratification-agent-brief");
+        text = format!("{brief}\n\n{text}");
+    }
     Some(PendingDelivery {
         packet_id: packet.packet_id.clone(),
         channel,
         target,
         text,
+        agent_alias,
     })
+}
+
+/// Сколько попыток доставки терпит пакет, прежде чем текст уходит без
+/// вложений (после следующей неудачи — park, см. flush_deliveries).
+/// 20 тиков × 30 с ≈ 10 минут: достаточно для транзиентных падений
+/// канала/модели, недостаточно для бесконечного спама оператору.
+const MAX_DELIVERY_ATTEMPTS: u32 = 20;
+
+/// Счётчик попыток доставки по packet_id (state-file worker'а; рядом с
+/// last_calendar_run). Транзиентные ошибки канала (обрыв сети, timeout
+/// модели у агентской доставки) лечатся retry; упорно недоставляемый
+/// пакет (битое вложение) без счётчика шлётся вечно — живой инцидент
+/// 10–11.12.2026 (фото из чужого workspace, ×2 сообщения в минуте).
+fn load_delivery_attempts(config: &Config) -> serde_json::Value {
+    let state_path = config.data_dir.join(WORKER_STATE_FILE);
+    std::fs::read_to_string(&state_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+fn save_delivery_attempts(config: &Config, mut state: serde_json::Value) {
+    let state_path = config.data_dir.join(WORKER_STATE_FILE);
+    if !state.get("delivery_attempts").is_some_and(|v| v.is_object()) {
+        state["delivery_attempts"] = serde_json::json!({});
+    }
+    if let Err(e) = std::fs::write(&state_path, state.to_string()) {
+        ::zeroclaw_log::record!(
+            DEBUG,
+            ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                .with_attrs(::serde_json::json!({"error": format!("{e}")})),
+            "ratification worker state write failed"
+        );
+    }
+}
+
+/// +1 к счётчику попыток пакета; возвращает новое значение.
+fn record_delivery_attempt(config: &Config, packet_id: &str) -> u32 {
+    let mut state = load_delivery_attempts(config);
+    if !state.get("delivery_attempts").is_some_and(|v| v.is_object()) {
+        state["delivery_attempts"] = serde_json::json!({});
+    }
+    let attempts = state
+        .pointer_mut("/delivery_attempts")
+        .and_then(|v| v.as_object_mut())
+        .map(|map| {
+            let entry = map.entry(packet_id.to_string()).or_insert(serde_json::json!(0));
+            let next = entry.as_u64().unwrap_or(0).saturating_add(1);
+            *entry = serde_json::json!(next);
+            u32::try_from(next).unwrap_or(u32::MAX)
+        })
+        .unwrap_or(1);
+    save_delivery_attempts(config, state);
+    attempts
+}
+
+fn clear_delivery_attempts(config: &Config, packet_id: &str) {
+    let mut state = load_delivery_attempts(config);
+    if let Some(map) = state.pointer_mut("/delivery_attempts").and_then(|v| v.as_object_mut()) {
+        map.remove(packet_id);
+        save_delivery_attempts(config, state);
+    }
+}
+
+/// Заменить `[Document:/IMAGE:/VIDEO: target]` на голое имя файла: текст
+/// пакета остаётся читабельным, а доставка больше не пытается открыть
+/// вложение (text-only fallback после MAX_DELIVERY_ATTEMPTS неудач).
+/// Локальная копия разбора (runtime не зависит от zeroclaw-channels).
+fn strip_attachment_markers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('[') {
+        out.push_str(&rest[..start]);
+        let Some(end) = rest[start..].find(']') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let inner = &rest[start + 1..start + end];
+        let stripped = inner
+            .split_once(':')
+            .filter(|(kind, _)| {
+                matches!(
+                    kind.trim().to_ascii_uppercase().as_str(),
+                    "DOCUMENT" | "IMAGE" | "VIDEO"
+                )
+            })
+            .map(|(_, target)| {
+                let target = target.trim();
+                Path::new(target)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(target)
+                    .to_string()
+            });
+        match stripped {
+            Some(name) => out.push_str(&name),
+            None => out.push_str(&rest[start..=start + end]),
+        }
+        rest = &rest[start + end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Отправить подготовленные доставки и отметить успешные. Неуспех оставляет
@@ -1036,9 +1226,67 @@ pub(crate) async fn flush_deliveries(
     pending: Vec<PendingDelivery>,
     deliver: &DeliverSink,
 ) {
-    for delivery in pending {
-        match deliver(&delivery.channel, &delivery.target, &delivery.text).await {
+    for mut delivery in pending {
+        // Спам-гард: после MAX_DELIVERY_ATTEMPTS неудач текст идёт без
+        // вложений; ещё одна неудача — park (пакет больше не шлётся,
+        // позиции остаются pending и попадут в следующий пакет).
+        let attempts = record_delivery_attempt(config, &delivery.packet_id);
+        if attempts == MAX_DELIVERY_ATTEMPTS {
+            delivery.text = strip_attachment_markers(&delivery.text);
+            ::zeroclaw_log::record!(
+                WARN,
+                ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                    .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                    .with_attrs(::serde_json::json!({
+                        "packet": delivery.packet_id,
+                        "attempts": attempts,
+                    })),
+                "ratification delivery falling back to text-only (attachment markers stripped)"
+            );
+        } else if attempts > MAX_DELIVERY_ATTEMPTS {
+            clear_delivery_attempts(config, &delivery.packet_id);
+            if let Err(e) = mark_packet_delivered(config, &delivery.packet_id) {
+                ::zeroclaw_log::record!(
+                    DEBUG,
+                    ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                        .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                        .with_attrs(::serde_json::json!({
+                            "packet": delivery.packet_id,
+                            "error": format!("{e}"),
+                        })),
+                    "ratification delivered-mark failed"
+                );
+            }
+            ::zeroclaw_log::record!(
+                WARN,
+                ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                    .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                    .with_attrs(::serde_json::json!({
+                        "packet": delivery.packet_id,
+                        "attempts": attempts,
+                    })),
+                "ratification packet parked after repeated delivery failures"
+            );
+            continue;
+        }
+        let hook = AGENT_DELIVERY_FN.read().ok().and_then(|slot| slot.clone());
+        let result = match (&delivery.agent_alias, hook) {
+            (Some(agent), Some(hook)) => {
+                hook(AgentDeliveryRequest {
+                    agent_alias: agent.clone(),
+                    prompt: delivery.text.clone(),
+                    channel: delivery.channel.clone(),
+                    target: delivery.target.clone(),
+                    packet_id: delivery.packet_id.clone(),
+                    config: std::sync::Arc::new(config.clone()),
+                })
+                .await
+            }
+            _ => deliver(&delivery.channel, &delivery.target, &delivery.text).await,
+        };
+        match result {
             Ok(()) => {
+                clear_delivery_attempts(config, &delivery.packet_id);
                 if let Err(e) = mark_packet_delivered(config, &delivery.packet_id) {
                     ::zeroclaw_log::record!(
                         DEBUG,
@@ -1059,6 +1307,8 @@ pub(crate) async fn flush_deliveries(
                         .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
                         .with_attrs(::serde_json::json!({
                             "packet": delivery.packet_id,
+                            "attempts": attempts,
+                            "agent": delivery.agent_alias,
                             "error": format!("{e}"),
                         })),
                     "ratification packet delivery failed; stays pending for retry"
@@ -1294,7 +1544,10 @@ fn calendar_due(config: &Config) -> bool {
     if last.as_deref() == Some(today.as_str()) {
         return false;
     }
-    let state = serde_json::json!({ "last_calendar_run": today });
+    // Мержим с существующим состоянием: delivery_attempts живут в том же
+    // файле и не должны затираться календарной меткой.
+    let mut state = load_delivery_attempts(config);
+    state["last_calendar_run"] = serde_json::json!(today);
     if let Err(e) = std::fs::write(&state_path, state.to_string()) {
         ::zeroclaw_log::record!(
             DEBUG,
@@ -2275,6 +2528,227 @@ mod tests {
         );
     }
 
+    /// Режим delivery_mode="agent": пакет уходит в хук агентской доставки
+    /// (а не в канальный sink), с брифом впереди; при успехе помечается
+    /// delivered. Без зарегистрированного хука — падение обратно в sink.
+    /// Оба сценария в одном тесте: глобальный RwLock хука не пережил бы
+    /// параллельных тестов с подменой.
+    #[tokio::test]
+    async fn agent_delivery_mode_routes_through_hook_with_direct_fallback() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = config_with(&tmp, ratification_on());
+        config.memory.ratification.principal_transport = "telegram.work".into();
+        config.memory.ratification.delivery_mode = "agent".into();
+        config.memory.ratification.delivery_agent = "demiurge".into();
+        let conn = db_conn(&tmp);
+        for n in 1..=3 {
+            let corr = RatificationProposal::new(
+                "correction",
+                format!("operator correction {n}"),
+                "highest",
+                proposals::source_hash(&["c", "agent", &n.to_string()]),
+            );
+            proposals::propose(&conn, &corr).unwrap();
+        }
+
+        let hook_hits = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let hits = hook_hits.clone();
+        set_agent_delivery_fn_for_tests(Some(Box::new(
+            move |req: AgentDeliveryRequest| -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<()>> + Send>,
+            > {
+                hits.lock().unwrap().push(req.prompt);
+                Box::pin(async { Ok(()) })
+            },
+        )));
+
+        let sink_hits = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink = recording_sink(sink_hits.clone());
+
+        // Первый тик: агентская доставка, хук принял пакет.
+        let pending = worker_tick_sync(&config, &conn).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(
+            pending[0].agent_alias.as_deref() == Some("demiurge"),
+            "agent mode marks the delivery with the curator alias"
+        );
+        flush_deliveries(&config, pending, &*sink).await;
+        {
+            let hits = hook_hits.lock().unwrap();
+            assert_eq!(hits.len(), 1, "packet routed to the agent delivery hook");
+            assert!(
+                hits[0].contains("operator correction 3"),
+                "hook prompt carries the rendered packet"
+            );
+        }
+        assert!(
+            sink_hits.lock().unwrap().is_empty(),
+            "agent mode must not double-deliver via the channel sink"
+        );
+        assert!(
+            proposals::undelivered_packets(&conn).unwrap().is_empty(),
+            "successful agent handoff marks the packet delivered"
+        );
+
+        // Второй пакет без хука: fallback в прямую канальную доставку.
+        // agent_delivery_usable() требует зарегистрированный хук — без него
+        // доставка метится прямой (agent_alias = None) и идёт в sink.
+        set_agent_delivery_fn_for_tests(None);
+        for n in 1..=3 {
+            let corr = RatificationProposal::new(
+                "correction",
+                format!("fallback correction {n}"),
+                "highest",
+                proposals::source_hash(&["c", "fallback", &n.to_string()]),
+            );
+            proposals::propose(&conn, &corr).unwrap();
+        }
+        let pending = worker_tick_sync(&config, &conn).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            pending[0].agent_alias, None,
+            "without the registered hook the delivery falls back to direct"
+        );
+        flush_deliveries(&config, pending, &*sink).await;
+        let sink_texts = sink_hits.lock().unwrap();
+        assert_eq!(
+            sink_texts.len(),
+            1,
+            "unregistered hook falls back to the direct channel sink"
+        );
+        assert!(
+            sink_texts[0].contains("fallback correction 3"),
+            "fallback text carries the packet"
+        );
+        set_agent_delivery_fn_for_tests(None);
+    }
+
+    /// В режиме agent канальный граммат-парсер подписей выключен: свободные
+    /// ответы оператора агенту не должны матчиться подписью (живой артефакт
+    /// 11.12: «отклоняю» из цитаты гасило чужую позицию).
+    #[test]
+    fn intercept_operator_signature_disabled_in_agent_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = config_with(&tmp, ratification_on());
+        config.memory.ratification.delivery_mode = "agent".into();
+        config.memory.ratification.delivery_agent = "demiurge".into();
+        let conn = db_conn(&tmp);
+        let corr = RatificationProposal::new(
+            "correction",
+            "operator correction",
+            "highest",
+            proposals::source_hash(&["c", "gate"]),
+        );
+        let id = proposals::propose(&conn, &corr).unwrap().proposal_id;
+        proposals::assemble_packet(&conn, "pkt-gate", &[id], 20, false)
+            .unwrap()
+            .unwrap();
+        proposals::mark_delivered(&conn, "pkt-gate").unwrap();
+
+        let reply = intercept_operator_signature(
+            &config,
+            "operator-1",
+            None,
+            "утверждаю",
+            false,
+        );
+        assert!(
+            reply.is_none(),
+            "agent mode: channel grammar parser must be off entirely"
+        );
+
+        // Контроль: в прямом режиме та же подпись работает.
+        config.memory.ratification.delivery_mode = "direct".into();
+        let reply = intercept_operator_signature(
+            &config,
+            "operator-1",
+            None,
+            "утверждаю",
+            false,
+        );
+        assert!(
+            reply.is_some_and(|r| r.contains("pkt-gate") || r.contains("Ratified")),
+            "direct mode: grammar signature still signs"
+        );
+    }
+
+    /// Спам-гард: упорно недоставляемый пакет после MAX_DELIVERY_ATTEMPTS
+    /// уходит text-only (без маркеров вложений), после следующей неудачи —
+    /// park (перестаёт слаться; позиции остаются pending).
+    #[tokio::test]
+    async fn spam_guard_strips_attachments_then_parks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = config_with(&tmp, ratification_on());
+        config.memory.ratification.principal_transport = "telegram.work".into();
+        let conn = db_conn(&tmp);
+        for n in 1..=3 {
+            let corr = RatificationProposal::new(
+                "correction",
+                format!("[Document: photo_{n}.jpg] C:\\ws\\telegram_files\\photo_{n}.jpg\noperator correction {n}"),
+                "highest",
+                proposals::source_hash(&["c", "spam", &n.to_string()]),
+            );
+            proposals::propose(&conn, &corr).unwrap();
+        }
+
+        let sink_hits = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink: std::sync::Arc<DeliverSink> = {
+            let sink_hits = sink_hits.clone();
+            std::sync::Arc::new(
+                move |_: &str, _: &str, text: &str| -> std::pin::Pin<
+                    Box<dyn std::future::Future<Output = Result<()>> + Send>,
+                > {
+                    sink_hits.lock().unwrap().push(text.to_string());
+                    Box::pin(async { anyhow::bail!("permanent delivery failure") })
+                },
+            )
+        };
+
+        for attempt in 1..=(MAX_DELIVERY_ATTEMPTS + 1) {
+            let pending = worker_tick_sync(&config, &conn).unwrap();
+            assert_eq!(pending.len(), 1, "packet {attempt} still undelivered");
+            flush_deliveries(&config, pending, &*sink).await;
+        }
+
+        let texts = sink_hits.lock().unwrap();
+        assert_eq!(
+            texts.len(),
+            MAX_DELIVERY_ATTEMPTS as usize,
+            "parked packet stops being sent after the cap"
+        );
+        let last = &texts[texts.len() - 1];
+        assert!(
+            !last.contains("[Document:"),
+            "text-only fallback strips attachment markers: {last}"
+        );
+        assert!(
+            last.contains("photo_3.jpg"),
+            "fallback keeps the file name readable: {last}"
+        );
+        drop(texts);
+        assert!(
+            proposals::undelivered_packets(&conn).unwrap().is_empty(),
+            "parked packet is marked delivered (positions stay pending)"
+        );
+        let status: String = conn
+            .query_row(
+                "SELECT status FROM proposals WHERE packet_id = ?1",
+                rusqlite::params![texts_packet_id(&conn).unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "pending", "parked positions await a later packet");
+    }
+
+    fn texts_packet_id(conn: &rusqlite::Connection) -> Result<String> {
+        conn.query_row(
+            "SELECT DISTINCT packet_id FROM proposals WHERE packet_id IS NOT NULL LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(Into::into)
+    }
+
     #[tokio::test]
     async fn worker_tick_calendar_phase_drains_graph_feeder() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2527,16 +3001,22 @@ mod tests {
             text.contains("2. [correction] [gpu_counsel] Operator correction: неправильно"),
             "item line carries agent attribution: {text}"
         );
-        assert!(
-            text.contains("What you are deciding"),
-            "kind legend present"
-        );
-        assert!(text.contains("correction — you overrode an agent's output"));
-        assert!(text.contains("contradiction — two stored facts conflict"));
+        // Легенда и outro локализуются (disk-locale): ассерты нейтральны к
+        // языку — виды позиций и маркеры списка — данные, не перевод.
+        for kind in ["correction", "revision", "contradiction", "expensive_episode", "trend"] {
+            assert!(
+                text.contains(kind),
+                "kind legend lists `{kind}`: {text}"
+            );
+        }
+        assert!(text.contains('•'), "legend bullets present");
         assert!(text.contains("утверждаю"), "sign instruction present");
+        // Throttled-строка локализуема (en "…budget: 1 proposal(s)", ru
+        // «…бюджетом: 1 предложений») — общий нейтральный признак: счётчик
+        // после двоеточия; в этом рендере других «: 1» нет.
         assert!(
-            text.contains("Held back by weekly budget"),
-            "throttled report present"
+            text.contains(": 1"),
+            "throttled report line present: {text}"
         );
     }
 
