@@ -1150,6 +1150,9 @@ pub fn apply_signed(
         };
         // Исход — эпизодом: accepted → Core (исход задеплоирован), rejected →
         // архивный эпизод (затухает с аудитом, direct get находит).
+        // Скоупинг — по агенту позиции (RAM 12.12): раньше всё падало под
+        // 'default', и scoped-агенты не видели своих ратифицированных уроков
+        // в recall (agent-scope фильтр). Позиция без агента — прежний default.
         let (category, superseded_by): (&str, Option<&str>) = match decision_of(item.position) {
             ItemDecision::Accept => ("core", None),
             ItemDecision::Reject => ("daily", Some(crate::ARCHIVED_SENTINEL)),
@@ -1161,8 +1164,11 @@ pub fn apply_signed(
                 superseded_by
              )
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, 'default', 0.5,
-                     (SELECT id FROM agents WHERE alias = 'default' LIMIT 1),
-                     NULL, 0, NULL, ?7)",
+                     COALESCE(
+                         (SELECT id FROM agents WHERE alias = ?7 LIMIT 1),
+                         (SELECT id FROM agents WHERE alias = 'default' LIMIT 1)
+                     ),
+                     NULL, 0, NULL, ?8)",
             params![
                 uuid::Uuid::new_v4().to_string(),
                 episode_key,
@@ -1170,6 +1176,7 @@ pub fn apply_signed(
                 category,
                 now,
                 now,
+                item.agent,
                 superseded_by,
             ],
         )?;
@@ -1541,6 +1548,63 @@ mod tests {
             .unwrap();
         assert_eq!(status, "pending");
         assert_eq!(receipts(&conn).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn apply_signed_scopes_accepted_lessons_to_the_item_agent() {
+        // RAM 12.12: исход писался всегда под 'default' — scoped-агент не
+        // видел свой урок в recall (agent-scope фильтр). Теперь эпизод
+        // падает под агента позиции; позиция без агента — прежний default.
+        let (_tmp, _db, conn) = mem_db();
+        conn.execute(
+            "INSERT INTO agents (id, alias, created_at) VALUES ('id-other', 'other', '2026-12-12')",
+            [],
+        )
+        .unwrap();
+        let rat = test_ratification();
+        let mut scoped = proposal("correction", "corr scoped", "sc");
+        scoped.agent = Some("other".into());
+        let general = proposal("correction", "corr general", "gn");
+        let a = propose(&conn, &scoped).unwrap().proposal_id;
+        let b = propose(&conn, &general).unwrap().proposal_id;
+        let packet = assemble_packet(&conn, "pkt-scope", &[a, b], 20, false)
+            .unwrap()
+            .unwrap();
+        mark_delivered(&conn, "pkt-scope").unwrap();
+
+        apply_signed(
+            &conn,
+            &rat,
+            &packet,
+            "operator-1",
+            &[(1, ItemDecision::Accept), (2, ItemDecision::Accept)],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+
+        let rows: Vec<(String, Option<String>)> = conn
+            .prepare(
+                "SELECT m.key, ag.alias FROM memories m \
+                 LEFT JOIN agents ag ON ag.id = m.agent_id \
+                 WHERE m.key LIKE 'ratification_accepted_%' ORDER BY m.key",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows.len(), 2, "one episode per accepted position");
+        let aliases: Vec<Option<String>> = rows.iter().map(|(_, alias)| alias.clone()).collect();
+        assert!(
+            aliases.contains(&Some("other".into())),
+            "scoped position lands under its agent: {aliases:?}"
+        );
+        assert!(
+            aliases.contains(&Some("default".into())),
+            "agentless position keeps the default scope: {aliases:?}"
+        );
     }
 
     #[test]
