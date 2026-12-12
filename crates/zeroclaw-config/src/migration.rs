@@ -1092,6 +1092,7 @@ const V3_AGENT_FIELDS: &[&str] = &[
     "runtime_profile",
     "skill_bundles",
     "summary_provider",
+    "teachers",
     "transcription_provider",
     "tts_provider",
     "workspace",

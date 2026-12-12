@@ -8916,6 +8916,38 @@ async fn process_channel_message_with_delivery_id(
         return;
     }
 
+    // Teacher-correction (RAM 12.12): реплика учителя агента
+    // (`agents.<alias>.teachers`) с корректирующим маркером применяется
+    // немедленно — компактная строка в `<workspace>/corrections.md` (инбокс
+    // инъектится как personality-файл) + accepted-запись в proposals без
+    // очереди и подписи: слова учителя сами есть authority. Обычный turn
+    // продолжается — агент видит коррекцию в контексте и отвечает уже с ней.
+    if zeroclaw_runtime::agent::ratification::is_teacher_correction(
+        &ctx.prompt_config,
+        &agent_alias,
+        &msg.sender,
+        msg.platform_sender_id.as_deref(),
+        &msg.content,
+        msg.in_reply_to_bot,
+    ) && let Err(e) = zeroclaw_runtime::agent::ratification::apply_teacher_correction(
+        &ctx.prompt_config,
+        &agent_alias,
+        ctx.workspace_dir.as_ref(),
+        &msg.content,
+    ) {
+        ::zeroclaw_log::record!(
+            WARN,
+            ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                .with_attrs(::serde_json::json!({
+                    "agent": agent_alias.as_str(),
+                    "sender": msg.sender,
+                    "error": format!("{e}"),
+                })),
+            "teacher correction apply failed"
+        );
+    }
+
     zeroclaw_log::scope!(
         category: "channel",
         agent_alias: agent_alias.as_str(),

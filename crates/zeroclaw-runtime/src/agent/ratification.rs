@@ -1016,6 +1016,128 @@ fn agent_delivery_usable(config: &Config) -> Option<String> {
     }
 }
 
+// ── Teacher-correction: авто-принятие уроков оператора (12.12) ──────
+
+/// Снять строки цитат (`> …`): детектор коррекций матчит маркер только по
+/// собственному тексту учителя — «не так» в процитированной чужой реплике
+/// (живой кейс 11.12: форвард Тимофея) правилом не является.
+pub(crate) fn strip_quote_lines(text: &str) -> String {
+    text.lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            !(trimmed.starts_with('>') || trimmed.starts_with('»'))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+/// Сообщение — кандидат в auto-teacher-correction: sender — учитель агента,
+/// есть reply-контекст (ответ боту или цитата) и корректирующий маркер вне
+/// цитат. Проверка обратима и дешева — caller решает, применять ли.
+#[must_use]
+pub fn is_teacher_correction(
+    config: &Config,
+    agent_alias: &str,
+    sender: &str,
+    platform_sender_id: Option<&str>,
+    content: &str,
+    in_reply_to_bot: bool,
+) -> bool {
+    if !config.memory.ratification.enabled {
+        return false;
+    }
+    if !config.is_agent_teacher(agent_alias, sender, platform_sender_id) {
+        return false;
+    }
+    let reply_context = in_reply_to_bot
+        || content
+            .lines()
+            .any(|line| line.trim_start().starts_with('>'));
+    if !reply_context {
+        return false;
+    }
+    zeroclaw_memory::conflict::detect_operator_correction(&strip_quote_lines(content))
+}
+
+/// Применить teacher-correction: компактная строка в `<workspace>/corrections.md`
+/// (инбокс правил оператора, инъектится как personality-файл) + аудит-запись
+/// proposals (accepted, без пакета). Идемпотентно по source_hash: повторная
+/// та же коррекция — Ok(false), строка не дублируется. Ошибки файла не
+/// ломают ход: WARN и продолжаем (урок живёт минимум в диалоге).
+pub fn apply_teacher_correction(
+    config: &Config,
+    agent_alias: &str,
+    workspace_dir: &Path,
+    content: &str,
+) -> Result<bool> {
+    let cleaned = strip_quote_lines(content);
+    let excerpt: String = cleaned.chars().take(200).collect();
+    let excerpt = excerpt.trim();
+    if excerpt.is_empty() {
+        anyhow::bail!("teacher correction is empty after quote stripping");
+    }
+    let source_hash = proposals::source_hash(&["teacher-correction", agent_alias, excerpt]);
+
+    let db = proposals::proposals_db_path(&config.data_dir);
+    let newly_recorded = if db.exists() {
+        let conn = rusqlite::Connection::open(&db)?;
+        conn.busy_timeout(proposals::PROPOSALS_BUSY_TIMEOUT)?;
+        proposals::record_auto_accepted(
+            &conn,
+            Some(agent_alias),
+            RatificationProposal::KIND_CORRECTION,
+            &format!("Teacher correction: {excerpt}"),
+            &source_hash,
+        )?
+    } else {
+        true
+    };
+
+    let path = workspace_dir.join(CORRECTIONS_FILE);
+    if !path.exists() {
+        let header = get_required_cli_string("cli-corrections-file-header");
+        if let Err(e) = std::fs::write(&path, format!("{header}\n\n")) {
+            ::zeroclaw_log::record!(
+                WARN,
+                ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                    .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                    .with_attrs(::serde_json::json!({
+                        "agent": agent_alias,
+                        "error": format!("{e}"),
+                    })),
+                "teacher correction file creation failed"
+            );
+            return Ok(newly_recorded);
+        }
+    }
+    if newly_recorded {
+        let line = format!(
+            "- {} | {excerpt}\n",
+            chrono::Local::now().format("%Y-%m-%d")
+        );
+        if let Err(e) = std::fs::OpenOptions::new().append(true).open(&path).and_then(
+            |mut f| std::io::Write::write_all(&mut f, line.as_bytes()),
+        ) {
+            ::zeroclaw_log::record!(
+                WARN,
+                ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                    .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                    .with_attrs(::serde_json::json!({
+                        "agent": agent_alias,
+                        "error": format!("{e}"),
+                    })),
+                "teacher correction file append failed"
+            );
+        }
+    }
+    Ok(newly_recorded)
+}
+
+/// Имя инбокса правил оператора в workspace агента.
+pub const CORRECTIONS_FILE: &str = "corrections.md";
+
 /// Зеркало per-decision (9-5): для revision-позиций пакета собирает
 /// затронутый подграф графа знаний (1–2 hops от узлов, резолвленных из
 /// target'ов операций) в mirror-данные пакета. Гейт — `knowledge.auto_capture`
@@ -2747,6 +2869,115 @@ mod tests {
             |r| r.get(0),
         )
         .map_err(Into::into)
+    }
+
+    /// Teacher-correction (12.12): гейты. Учитель + маркер + reply-контекст —
+    /// кандидат; не-учитель / маркер только в цитате / без reply-контекста /
+    /// ratification выключен — нет.
+    #[test]
+    fn teacher_correction_gates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = config_with(&tmp, ratification_on());
+        config.agents.insert(
+            "worker".to_string(),
+            zeroclaw_config::schema::AliasedAgentConfig {
+                enabled: true,
+                teachers: vec!["teacher-1".to_string()],
+                ..zeroclaw_config::schema::AliasedAgentConfig::default()
+            },
+        );
+
+        let hit = "это не так, считай сумму с НДС";
+        assert!(
+            is_teacher_correction(&config, "worker", "teacher-1", None, hit, true),
+            "teacher + marker + reply to bot"
+        );
+        assert!(
+            !is_teacher_correction(&config, "worker", "teacher-1", None, hit, false),
+            "standalone message with marker: no reply, no quote — NOT a correction"
+        );
+        assert!(
+            !is_teacher_correction(&config, "worker", "someone", None, hit, true),
+            "non-teacher never corrects"
+        );
+        let quoted = "> @worker_bot:\n> вы сказали X\n\nне так, делай Y";
+        assert!(
+            is_teacher_correction(&config, "worker", "teacher-1", None, quoted, false),
+            "quote of the bot counts as reply context"
+        );
+        let marker_in_quote = "> @user:\n> всё не так\n\nсогласен, принято";
+        assert!(
+            !is_teacher_correction(&config, "worker", "teacher-1", None, marker_in_quote, false),
+            "marker inside the quote is not a correction"
+        );
+        assert!(
+            is_teacher_correction(&config, "worker", "x", Some("teacher-1"), hit, true),
+            "platform sender id matches the teacher entry"
+        );
+
+        config.memory.ratification.enabled = false;
+        assert!(
+            !is_teacher_correction(&config, "worker", "teacher-1", None, hit, true),
+            "ratification disabled — no corrections at all"
+        );
+    }
+
+    /// Teacher-correction: apply пишет компактную строку в corrections.md
+    /// (с заголовком при первом создании) + accepted-запись в proposals;
+    /// повтор той же коррекции идемпотентен — строка не дублируется.
+    #[tokio::test]
+    async fn apply_teacher_correction_file_and_audit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = config_with(&tmp, ratification_on());
+        let conn = db_conn(&tmp);
+        drop(conn);
+        let ws = tmp.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let first = apply_teacher_correction(
+            &config,
+            "worker",
+            &ws,
+            "> @worker_bot:\n> вы сказали X\n\nэто не так, считай сумму с НДС",
+        )
+        .unwrap();
+        assert!(first, "first correction is newly recorded");
+
+        let text = std::fs::read_to_string(ws.join(CORRECTIONS_FILE)).unwrap();
+        assert!(text.starts_with('#'), "header comment present: {text}");
+        assert!(
+            text.contains("это не так, считай сумму с НДС"),
+            "compact rule line present: {text}"
+        );
+        assert!(!text.contains('>'), "quote lines stripped from the rule: {text}");
+
+        let conn = rusqlite::Connection::open(proposals::proposals_db_path(tmp.path())).unwrap();
+        let (status, agent, kind): (String, Option<String>, String) = conn
+            .query_row(
+                "SELECT status, agent, kind FROM proposals",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "accepted");
+        assert_eq!(agent.as_deref(), Some("worker"));
+        assert_eq!(kind, "correction");
+        drop(conn);
+
+        let second = apply_teacher_correction(
+            &config,
+            "worker",
+            &ws,
+            "это не так, считай сумму с НДС",
+        )
+        .unwrap();
+        assert!(!second, "same correction is not recorded twice");
+        let text = std::fs::read_to_string(ws.join(CORRECTIONS_FILE)).unwrap();
+        assert_eq!(
+            text.matches("это не так, считай сумму с НДС").count(),
+            1,
+            "no duplicate rule line: {text}"
+        );
     }
 
     #[tokio::test]

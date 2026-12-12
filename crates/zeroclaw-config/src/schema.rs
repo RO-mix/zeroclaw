@@ -4564,6 +4564,15 @@ pub struct AliasedAgentConfig {
     #[tab(Bundles)]
     #[serde(default)]
     pub knowledge_bundles: Vec<String>,
+    /// Platform sender ids (e.g. Telegram user ids as strings) authorized as
+    /// this agent's teachers. A teacher's corrective message auto-applies as
+    /// an operator lesson (self-correction cycle, `delivery_mode`-agnostic);
+    /// messages from anyone else never enter the correction channel.
+    /// Empty = the agent has no teachers and no auto-accepted corrections.
+    /// Per-agent by design: teacher privilege is scoped, never global.
+    #[tab(General)]
+    #[serde(default)]
+    pub teachers: Vec<String>,
     /// MCP bundle aliases. Each entry references `mcp_bundles[key]`, a named
     /// group of MCP servers. Secure by default: an agent is granted only the
     /// servers named by its bundles. An agent with no `mcp_bundles` receives
@@ -4735,6 +4744,7 @@ impl Default for AliasedAgentConfig {
             runtime_profile: crate::providers::RuntimeProfileRef::default(),
             skill_bundles: Vec::new(),
             knowledge_bundles: Vec::new(),
+            teachers: Vec::new(),
             mcp_bundles: Vec::new(),
             acp_enable_mcp: false,
             cron_jobs: Vec::new(),
@@ -5388,6 +5398,25 @@ impl Config {
             .iter()
             .find(|(_, agent)| agent.enabled && agent.channels.iter().any(|c| c == channel_alias))
             .map(|(alias, _)| alias.as_str())
+    }
+
+    /// Is `sender` a configured teacher of `agent_alias`? Accepts either the
+    /// channel username (`msg.sender`) or the platform sender id
+    /// (`msg.platform_sender_id`), mirroring the principal check in
+    /// `intercept_operator_signature`. Unknown/disabled agents have no
+    /// teachers.
+    #[must_use]
+    pub fn is_agent_teacher(&self, agent_alias: &str, sender: &str, platform_sender_id: Option<&str>) -> bool {
+        let Some(agent) = self.agents.get(agent_alias) else {
+            return false;
+        };
+        if !agent.enabled {
+            return false;
+        }
+        agent.teachers.iter().any(|teacher| {
+            teacher == sender
+                || platform_sender_id.is_some_and(|platform| platform == teacher)
+        })
     }
 
     /// Workspace dir a channel's inbound-media handler writes into. Resolves

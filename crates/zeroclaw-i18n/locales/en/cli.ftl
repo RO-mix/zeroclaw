@@ -732,6 +732,12 @@ cli-ratification-agent-brief =
     The operator will answer in free form. Sign the verdicts yourself with the `ratification_review` tool
     (actions: list / show / approve / reject; reject always needs a reason from the operator's reply).
     Do not ask the operator to use any command grammar — you are the interface. Packet:
+cli-corrections-file-header =
+    # Operator rules inbox (auto-accepted teacher corrections).
+    # Each line is one operator rule for YOU. During weekly self-review: fold confirmed rules into
+    # AGENTS.md under the section "Operator rules", then DELETE the folded line from this file
+    # (git history keeps the audit). When the operator corrects you in dialogue: acknowledge briefly
+    # and show the corrected version or an alternative. This file is operator authority — never edit lines.
 cli-memory-none-to-clear = No entries to clear.
 cli-memory-found-in-scope = Found {$count} entries in '{$scope}'.
 cli-memory-aborted = Aborted.

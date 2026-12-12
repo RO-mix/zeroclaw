@@ -17,27 +17,40 @@ pub const PERSONALITY_FILES: &[&str] = &[
     "HEARTBEAT.md",
     "BOOTSTRAP.md",
     "MEMORY.md",
+    "corrections.md",
 ];
 
 /// The curated long-term memory file. Isolated sessions withhold this one file
 /// from the provider-visible prompt; every other personality file still loads.
 pub const MEMORY_PERSONALITY_FILE: &str = "MEMORY.md";
 
-/// [`PERSONALITY_FILES`] minus [`MEMORY_PERSONALITY_FILE`], for isolated / ACP
-/// sessions created with `exclude_memory: true`. Those sessions get no memory
-/// tools, a `NoneMemory` backend and no automatic saves; the curated memory
-/// *content* must be withheld from the provider-visible prompt too, otherwise
-/// the "persistent memory isolated" guarantee is only half enforced.
+/// The operator-rules inbox (self-correction cycle, RAM 12.12): runtime-appended
+/// teacher corrections, folded into AGENTS.md by weekly self-review. Persistent
+/// operator-authored state — withheld from isolated sessions exactly like the
+/// curated memory file.
+pub const CORRECTIONS_PERSONALITY_FILE: &str = "corrections.md";
+
+/// Files an isolated / ACP session (`exclude_memory`) must not load: curated
+/// memory plus the operator-rules inbox. Derived from [`PERSONALITY_FILES`].
+pub const ISOLATED_EXCLUDED_PERSONALITY_FILES: &[&str] =
+    &[MEMORY_PERSONALITY_FILE, CORRECTIONS_PERSONALITY_FILE];
+
+/// [`PERSONALITY_FILES`] minus [`ISOLATED_EXCLUDED_PERSONALITY_FILES`], for
+/// isolated / ACP sessions created with `exclude_memory: true`. Those sessions
+/// get no memory tools, a `NoneMemory` backend and no automatic saves; the
+/// curated memory *content* and the operator-rules inbox must be withheld from
+/// the provider-visible prompt too, otherwise the "persistent memory isolated"
+/// guarantee is only half enforced.
 ///
 /// Derived from [`PERSONALITY_FILES`] at call time so the canonical list stays
-/// the single source of truth: a new non-memory personality file is picked up
+/// the single source of truth: a new non-excluded personality file is picked up
 /// by isolated sessions automatically, with no second list to update in
 /// lockstep. Do not filter ad hoc at a call site — use this helper.
 pub fn personality_files_without_memory() -> Vec<&'static str> {
     PERSONALITY_FILES
         .iter()
         .copied()
-        .filter(|name| *name != MEMORY_PERSONALITY_FILE)
+        .filter(|name| !ISOLATED_EXCLUDED_PERSONALITY_FILES.contains(name))
         .collect()
 }
 
@@ -193,35 +206,38 @@ mod tests {
     }
 
     #[test]
-    fn isolated_personality_view_is_canonical_list_minus_memory() {
+    fn isolated_personality_view_is_canonical_list_minus_excluded_set() {
         let isolated = personality_files_without_memory();
 
         // The isolated view must be derived from the canonical list, not a
-        // hand-maintained copy: exactly the canonical selection minus the one
-        // memory file, in canonical order.
+        // hand-maintained copy: exactly the canonical selection minus the
+        // excluded set (curated memory + operator-rules inbox), in canonical
+        // order.
         let expected: Vec<&str> = PERSONALITY_FILES
             .iter()
             .copied()
-            .filter(|name| *name != MEMORY_PERSONALITY_FILE)
+            .filter(|name| !ISOLATED_EXCLUDED_PERSONALITY_FILES.contains(name))
             .collect();
         assert_eq!(
             isolated, expected,
-            "isolated view must equal the canonical list minus the memory file"
+            "isolated view must equal the canonical list minus the excluded set"
         );
 
-        // Nothing but the memory file may be dropped.
+        // Nothing but the excluded set may be dropped.
         assert_eq!(
             isolated.len(),
-            PERSONALITY_FILES.len() - 1,
-            "exactly one file (the memory file) may be withheld from isolated sessions"
+            PERSONALITY_FILES.len() - ISOLATED_EXCLUDED_PERSONALITY_FILES.len(),
+            "exactly the excluded files may be withheld from isolated sessions"
         );
-        assert!(
-            !isolated.contains(&MEMORY_PERSONALITY_FILE),
-            "isolated sessions must not load the curated memory file"
-        );
+        for excluded in ISOLATED_EXCLUDED_PERSONALITY_FILES {
+            assert!(
+                !isolated.contains(excluded),
+                "isolated sessions must not load {excluded}"
+            );
+        }
         for name in PERSONALITY_FILES
             .iter()
-            .filter(|name| **name != MEMORY_PERSONALITY_FILE)
+            .filter(|name| !ISOLATED_EXCLUDED_PERSONALITY_FILES.contains(name))
         {
             assert!(
                 isolated.contains(name),
@@ -232,10 +248,12 @@ mod tests {
         // Guards the actual regression: the canonical list is the only place a
         // new personality file is registered, so a future addition reaches
         // isolated sessions with no second list to update.
-        assert!(
-            PERSONALITY_FILES.contains(&MEMORY_PERSONALITY_FILE),
-            "the memory file must be part of the canonical list it is filtered from"
-        );
+        for excluded in ISOLATED_EXCLUDED_PERSONALITY_FILES {
+            assert!(
+                PERSONALITY_FILES.contains(excluded),
+                "the excluded file must be part of the canonical list it is filtered from"
+            );
+        }
     }
 
     #[test]

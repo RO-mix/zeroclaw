@@ -645,6 +645,36 @@ pub fn propose_at(db_path: &Path, proposal: &RatificationProposal) -> Result<Pro
     propose(&conn, proposal)
 }
 
+/// Авто-принятое предложение (teacher-correction, контур RAM 12.12): та же
+/// строка proposals, что у очередных, но сразу `accepted` + resolved_at и
+/// без packet_id — пакет и подпись не участвуют, учительская реплика сама
+/// есть authority. Идемпотентно по source_hash: повтор `false`, первичная
+/// запись `true` (caller по этому решает, аппендить ли строку в файл).
+pub fn record_auto_accepted(
+    conn: &Connection,
+    agent: Option<&str>,
+    kind: &str,
+    payload: &str,
+    source_hash: &str,
+) -> Result<bool> {
+    let now = chrono::Local::now().to_rfc3339();
+    let changed = conn.execute(
+        "INSERT INTO proposals (agent, kind, payload, status, priority, source_hash, created_at, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+         ON CONFLICT(source_hash) DO NOTHING",
+        params![
+            agent,
+            kind,
+            payload,
+            STATUS_ACCEPTED,
+            zeroclaw_api::memory_traits::RatificationProposal::PRIORITY_HIGHEST,
+            source_hash,
+            now,
+        ],
+    )?;
+    Ok(changed > 0)
+}
+
 /// Счётчики по статусам. Таблицы нет (БД старше миграции) — нули, не ошибка.
 pub fn counts(conn: &Connection) -> Result<ProposalCounts> {
     let mut stats = ProposalCounts::default();

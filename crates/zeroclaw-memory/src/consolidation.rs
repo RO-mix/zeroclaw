@@ -411,7 +411,7 @@ pub async fn consolidate_turn(
 async fn record_ratification_signals(
     memory: &dyn Memory,
     result: &ConsolidationResult,
-    user_message: &str,
+    _user_message: &str,
     history_key: &str,
     debug_decisions: bool,
 ) {
@@ -441,20 +441,12 @@ async fn record_ratification_signals(
         }
     }
 
-    // correction: явные фразы оператора — самый сильный сигнал, priority=highest.
-    if conflict::detect_operator_correction(user_message) {
-        let excerpt: String = user_message.trim().chars().take(200).collect();
-        let proposal = conflict::operator_correction_proposal(&excerpt);
-        let queued = propose_best_effort(memory, &proposal, "operator correction").await;
-        if debug_decisions {
-            record_consolidation_decision(
-                "signals_recorded",
-                &proposal.kind,
-                history_key,
-                if queued { "ok" } else { "skipped" },
-            );
-        }
-    }
+    // correction (12.12): фразовый детектор из consolidation УБРАН — сообщения
+    // без teacher-гейта порождали ложные highest-коррекции (метки в цитатах,
+    // мета-комментарии в данных). Канал коррекций теперь живёт в оркестраторе:
+    // `ratification::is_teacher_correction` (sender ∈ agents.<alias>.teachers)
+    // → немедленный apply в corrections.md + accepted-запись, без очереди.
+    // Здесь остаются только сигналы инициированные агентами/консолидацией.
 }
 
 /// epic 9-7: живой кандидат `pref_candidate_*` в Daily за окно
@@ -2067,7 +2059,11 @@ mod consolidate_turn_tests {
     }
 
     #[tokio::test]
-    async fn enabled_operator_correction_phrase_is_proposed_highest_priority() {
+    async fn operator_correction_phrases_no_longer_propose_from_consolidation() {
+        // 12.12: фразовый детектор переехал в оркестратор с teacher-гейтом
+        // (agents.<alias>.teachers → apply в corrections.md без очереди).
+        // Consolidation от коррекций оператора не зависит: ни учителя, ни
+        // посторонние фразы здесь предложений не создают.
         let tmp = TempDir::new().unwrap();
         let memory = SqliteMemory::new("sqlite", tmp.path()).unwrap();
         let provider = ScriptedProvider::replying(r#"{"history_entry":"h","memory_update":null}"#);
@@ -2087,13 +2083,13 @@ mod consolidate_turn_tests {
 
         let db = tmp.path().join("memory").join("brain.db");
         let conn = rusqlite::Connection::open(&db).unwrap();
-        let (kind, priority): (String, String) = conn
-            .query_row("SELECT kind, priority FROM proposals", [], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
+        let count: u64 = conn
+            .query_row("SELECT COUNT(*) FROM proposals", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(kind, "correction");
-        assert_eq!(priority, "highest");
+        assert_eq!(
+            count, 0,
+            "correction proposals never originate from consolidation anymore"
+        );
     }
 
     #[tokio::test]
