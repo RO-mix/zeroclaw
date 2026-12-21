@@ -109,10 +109,12 @@ mod tests {
             draft_update_interval_ms: 1000,
             rate_limit_max_wait_secs: 60,
             typing_refresh_interval_secs: 4,
+            stream_reasoning: zeroclaw_config::schema::StreamReasoningMode::Off,
             multi_message_delay_ms: 800,
             interrupt_on_new_message: false,
             mention_only: false,
             trusted_groups: vec![],
+            trusted_dm_users: vec![],
             unauthorized_message: None,
             owner_chat_id: None,
             per_user_session: true,
@@ -126,6 +128,7 @@ mod tests {
             debounce_ms: None,
             edited_messages: false,
             rich_messages: false,
+            send_transcript: false,
         };
 
         let discord = DiscordConfig {
