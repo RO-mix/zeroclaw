@@ -6276,6 +6276,10 @@ mod reported_budget_tests {
             None,
             false,
             0,
+            &compaction::CompactionPlanner::disabled(),
+            &DisabledRouteProvider,
+            "test-provider",
+            "test-model",
             &mut false,
             retention,
         )
@@ -6304,6 +6308,10 @@ mod reported_budget_tests {
             None,
             false,
             0,
+            &compaction::CompactionPlanner::disabled(),
+            &DisabledRouteProvider,
+            "test-provider",
+            "test-model",
             &mut false,
             super::ToolContextRetention::keep_all(),
         )
@@ -6340,6 +6348,10 @@ mod reported_budget_tests {
             None,
             false,
             0,
+            &compaction::CompactionPlanner::disabled(),
+            &DisabledRouteProvider,
+            "test-provider",
+            "test-model",
             &mut crumb_present,
             retention,
         )

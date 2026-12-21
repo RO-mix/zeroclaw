@@ -666,6 +666,8 @@ pub(crate) fn collapse_tool_context_older_than(
         out.keep(row, message.clone());
     }
     out
+}
+
 /// Number of body rows [`drop_oldest_whole_turn`] would drop, without
 /// mutating. Lets compaction size its span as exactly what the breadcrumb
 /// trim would remove. `crumb_present` is the same owner record the drop

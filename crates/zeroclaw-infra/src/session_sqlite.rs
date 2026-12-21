@@ -970,6 +970,7 @@ impl SessionBackend for SqliteSessionBackend {
                 Ok(ChatMessage {
                     role: row.get(0)?,
                     content: row.get(1)?,
+                    origin: None,
                 })
             })
             .map_err(std::io::Error::other)?;

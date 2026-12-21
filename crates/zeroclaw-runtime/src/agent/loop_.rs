@@ -26004,6 +26004,7 @@ Pin 13: LED
         run_tool_call_loop(ToolLoop {
             parent_agent_alias: None,
             served_route_sink: None,
+            capability_binding: None,
             sop_reassembly: None,
             exec: ResolvedAgentExecution {
                 model_access: ResolvedModelAccess {
@@ -26030,6 +26031,7 @@ Pin 13: LED
                 strict_tool_parsing: false,
                 parallel_tools: false,
                 max_tool_result_chars: 0,
+                keep_tool_context_turns: 2,
                 context_limits: test_context_limits(context_token_budget),
                 context_limits_resolver: None,
                 receipt_generator: None,
