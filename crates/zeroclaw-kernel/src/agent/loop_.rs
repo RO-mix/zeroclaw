@@ -4708,13 +4708,11 @@ async fn process_message_inner(
                 agent.resolved.parallel_tools,
                 agent.resolved.max_tool_result_chars,
                 agent.resolved.keep_tool_context_turns,
-                config
-                    .resolved_context_limits_for_route(
-                        agent_alias,
-                        &model_provider_ref,
-                        &model_name,
-                    )
-                    .context_token_budget,
+                config.resolved_context_limits_for_route(
+                    agent_alias,
+                    &model_provider_ref,
+                    &model_name,
+                ),
                 // Cross-channel HITL: a route-only approval bridge when the
                 // profile sets `approval_route` and channels are live, else
                 // `None` (today's channel-less auto-deny). See above.

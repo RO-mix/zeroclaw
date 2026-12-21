@@ -4532,9 +4532,9 @@ async fn run_tool_call_loop_scoped<'a>(
                     crate::agent::permissions_gate::CallGate::Deny { reason } => {
                         call_prep::abandon_unexecuted_prepared_contexts(
                             &ctx,
-                            iteration,
                             &[call_idx],
                             std::slice::from_ref(&call),
+                            &[None],
                             &[],
                         )
                         .await;

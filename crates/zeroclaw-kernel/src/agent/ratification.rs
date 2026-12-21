@@ -781,9 +781,6 @@ fn character_diff_in(root: &Path, agent: &str, path: &str) -> Option<String> {
     Some(compact_diff(&snapshot, &current))
 }
 
-fn character_diff(agent: &str, path: &str) -> Option<String> {
-    character_diff_in(&snapshot_root()?, agent, path)
-}
 
 /// Записать факт успешного file_write (путь, turn-id, агент). Любая ошибка
 /// журнала — DEBUG, не роняет tool call.
@@ -916,7 +913,7 @@ fn resolve_delivery_target(config: &Config) -> Option<(String, String)> {
 
 /// Транспорт доставки пакета оператору. Инъекция через замыкание, чтобы
 /// worker_tick_sync/flush_deliveries можно было тестировать без
-/// оркестратора; прод-реализация оборачивает cron::scheduler::deliver_announcement.
+/// оркестратора; прод-реализация оборачивает announcement::deliver_announcement.
 type DeliverSink = dyn Fn(&str, &str, &str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
     + Send
     + Sync;
@@ -932,7 +929,7 @@ fn production_sink(config: &Config) -> std::sync::Arc<DeliverSink> {
         let target = target.to_string();
         let text = text.to_string();
         Box::pin(async move {
-            crate::cron::scheduler::deliver_announcement(&config, &channel, &target, None, &text)
+            crate::announcement::deliver_announcement(&config, &channel, &target, None, zeroclaw_api::channel::LinkUnfurl::default(), &text)
                 .await
         })
     })

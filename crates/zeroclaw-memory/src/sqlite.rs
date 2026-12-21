@@ -140,6 +140,9 @@ impl SqliteMemory {
     #[must_use]
     pub fn with_chain_recall_enabled(mut self, chain_recall_enabled: bool) -> Self {
         self.chain_recall_enabled = chain_recall_enabled;
+        self
+    }
+
     /// Let session-scoped recall without a live vector stage return durable
     /// global rows (`core` and `daily` rows saved without a session) alongside
     /// the session's own rows. Off by default: keyword matching alone admits

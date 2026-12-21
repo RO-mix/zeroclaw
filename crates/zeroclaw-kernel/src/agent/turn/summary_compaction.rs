@@ -535,6 +535,7 @@ async fn report_compaction(
                 tokens_before_source: Some(TokenCountSource::Estimated),
                 tokens_after_source: Some(TokenCountSource::Estimated),
                 unsatisfiable_floor: None,
+                compaction: None,
                 retained_context: Some(retained_context_snapshot(
                     injected_memory_preamble,
                     history,

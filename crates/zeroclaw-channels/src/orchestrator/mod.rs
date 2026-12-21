@@ -11583,7 +11583,7 @@ async fn process_channel_message_body(
     // (skill refresh splice, channel signal, peer map, thinking prefix). The
     // startup prompt is finalized once, but the splices above can grow it far
     // past the cap on fresh sessions; finalize is a no-op when it still fits.
-    let system_prompt = finalize_channel_system_prompt(ctx.as_ref(), system_prompt);
+    let mut system_prompt = finalize_channel_system_prompt(ctx.as_ref(), system_prompt);
 
     // Attachments are loaded before this turn begins, but appended only after
     // every host-authored channel addition so they remain a complete trailing
@@ -14837,10 +14837,10 @@ async fn run_message_dispatch_loop_until_cancelled(
                 continue;
             }
             let window = resolve_effective_debounce_window(
-                ctx.prompt_config.channels.debounce_ms,
+                &ctx.prompt_config.channels,
                 &msg.channel,
                 msg.channel_alias.as_deref(),
-                &ctx.prompt_config.channels.telegram,
+                &ctx.channels_by_name,
             );
             if !window.is_zero() {
                 let key = pending_edit_key(&msg);

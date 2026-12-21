@@ -190,7 +190,7 @@ pub async fn consolidate_turn_reporting(
             )
             .await?;
     }
-    report.daily_key = Some(history_key);
+    report.daily_key = Some(history_key.clone());
 
     // Phase 1.5: judgment-layer proposals (epic 9-4, Д0; gated, default off —
     // при выключенном флаге блок не выполняется и trend теряется, как раньше).
@@ -583,6 +583,7 @@ async fn propose_best_effort(
             false
         }
     }
+}
 
 async fn consolidation_candidates(
     memory: &dyn Memory,

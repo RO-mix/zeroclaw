@@ -28,7 +28,6 @@ pub mod knowledge_graph;
 pub mod knowledge_graph_pg;
 pub mod links;
 pub mod lint;
-pub mod lucid;
 pub mod markdown;
 pub mod merge;
 pub mod narrative;
@@ -188,14 +187,6 @@ where
     match classify_memory_backend(backend_name) {
         MemoryBackendKind::Sqlite => {
             wrap_scanned_and_audit(sqlite_builder()?, config, workspace_dir)
-        }
-        MemoryBackendKind::Lucid => {
-            let local = sqlite_builder()?;
-            wrap_scanned_and_audit(
-                LucidMemory::new("lucid", workspace_dir, local),
-                config,
-                workspace_dir,
-            )
         }
         MemoryBackendKind::Postgres => {
             anyhow::bail!(
@@ -717,7 +708,7 @@ fn build_memory_with_storage(
         )?
         .with_query_prefix(config.embedding_query_prefix.clone())
         .with_debug_decisions(config.debug_decisions)
-        .with_chain_recall_enabled(config.chain_recall_enabled);
+        .with_chain_recall_enabled(config.chain_recall_enabled)
         .with_keyword_global_reach(config.keyword_recall_includes_global_rows);
 
         if let Some(resolved_embedding) = resolved_embedding
@@ -791,20 +782,6 @@ fn build_memory_with_storage(
         {
             return build_postgres_memory(pg_cfg);
         }
-    }
-
-    if matches!(backend_kind, MemoryBackendKind::Lucid) {
-        let local = build_sqlite_memory(
-            config,
-            sqlite_open_timeout_secs,
-            workspace_dir,
-            resolved_embedding,
-        )?;
-        return wrap_scanned_and_audit(
-            build_lucid_memory(workspace_dir, local, active_storage),
-            config,
-            workspace_dir,
-        );
     }
 
     create_memory_with_builders(

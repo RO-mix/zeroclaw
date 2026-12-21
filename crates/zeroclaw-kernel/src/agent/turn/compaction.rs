@@ -503,6 +503,7 @@ pub(crate) async fn summarize_span(
                 messages: &messages,
                 tools: None,
                 thinking: None,
+            thinking_level: None,
             },
             model,
             None,

@@ -2710,11 +2710,6 @@ pub struct TelegramChannel {
     /// outlives the settle bound the task keeps the clear, ordered after the
     /// add response - see [`AckReactionState`].
     ack_reactions_in_flight: InFlightAckReactions,
-    /// Delay between polls while one update is retrying a transient failure.
-    /// Always [`Self::TRANSIENT_RETRY_DELAY_SECS`] in production; tests
-    /// shrink it so a retry-budget regression does not wait out the real
-    /// backoff.
-    transient_retry_delay: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3711,7 +3706,7 @@ impl TelegramChannel {
             ModelPickerAction::OpenCategory { provider_ref, page } => context
                 .categories
                 .iter()
-                .find(|category| category.provider_ref == *provider_ref)
+                .find(|category| category.provider_ref.as_str() == provider_ref.as_str())
                 .and_then(|category| Self::model_picker_page(category, *page))
                 .is_some(),
             ModelPickerAction::Select(option) => {
@@ -4448,7 +4443,6 @@ impl TelegramChannel {
             file_download_timeout: TELEGRAM_FILE_DOWNLOAD_TIMEOUT,
             inline_api_timeout: TELEGRAM_INLINE_API_TIMEOUT,
             ack_reactions_in_flight: Mutex::new(HashMap::new()),
-            transient_retry_delay: Duration::from_secs(Self::TRANSIENT_RETRY_DELAY_SECS),
         }
     }
 
@@ -10269,6 +10263,21 @@ Allowlist Telegram username (without '@') or numeric user ID.",
     /// owner-notice delivery can move the whole send onto a background task;
     /// both draw from the same per-token gate, so a flood window noted by
     /// the notice is honored by every later send on this token.
+    async fn send_message_honoring_rate_limit(
+        &self,
+        body: &serde_json::Value,
+    ) -> anyhow::Result<SendMessageAttempt> {
+        Self::post_bot_method_honoring_rate_limit(
+            &self.http_client(),
+            &self.api_url("sendMessage"),
+            &self.rate_limiter,
+            Duration::from_secs(self.resolve_rate_limit_max_wait_secs()),
+            body,
+        )
+        .await
+        .map_err(Into::into)
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn post_bot_method_honoring_rate_limit(
         http: &reqwest::Client,
@@ -10321,8 +10330,12 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             if status.is_success() {
                 return Ok(SendMessageAttempt::Sent);
             }
+            let bot_token = send_url
+                .rsplit_once("/bot")
+                .and_then(|(_, rest)| rest.split('/').next())
+                .unwrap_or("");
             let text = resp
-                .text_without_token(&self.bot_token)
+                .text_without_token(bot_token)
                 .await
                 .unwrap_or_default();
             let Some(wait) = telegram_retry_after(status, &text) else {
@@ -11628,51 +11641,6 @@ Allowlist Telegram username (without '@') or numeric user ID.",
         }
     }
 
-    /// Consecutive transient attempts after which a single update is
-    /// acknowledged as undeliverable instead of retried forever.
-    ///
-    /// The cap is deliberately narrow: it applies only to the voice /
-    /// transcription path, where it bounds the damage a persistently
-    /// failing endpoint (an ASR service returning 500 for one corrupted
-    /// file, a download that never completes) would otherwise do by pinning
-    /// the offset indefinitely and head-of-line blocking every later update
-    /// for the whole bot. Ten attempts bound the stall: fast-failing
-    /// endpoints hold the batch for ~30 seconds, and slow ones for at most
-    /// ten attempt durations. Giving up is loud - an ERROR with the update
-    /// id and attempt count - because acknowledging a recoverable failure
-    /// means the message is lost; the log is the explicit, observable
-    /// record the recovery policy requires.
-    ///
-    /// Attachment (photo / document) and media-group downloads never exhaust
-    /// this budget. Their transient failures retry on every poll for as long
-    /// as the outage lasts, so a temporary network or disk problem cannot
-    /// turn into permanent message loss the moment it outlives the cap.
-    const MAX_TRANSIENT_UPDATE_ATTEMPTS: u32 = 10;
-
-    /// Whether the transient-retry budget may acknowledge `update` without
-    /// delivery once exhausted. Only voice / audio updates are eligible:
-    /// they alone route through the transcription path the cap exists to
-    /// bound. Every other payload - text, photo / document attachments,
-    /// media groups - keeps retrying transient failures indefinitely, which
-    /// is the lossless behavior this gate must not take away from them.
-    fn transient_cap_applies(update: &serde_json::Value) -> bool {
-        update
-            .get("message")
-            .and_then(Self::parse_voice_metadata)
-            .is_some()
-    }
-
-    /// Whether the tracked transient attempt counter for `uid` has reached
-    /// [`Self::MAX_TRANSIENT_UPDATE_ATTEMPTS`]. Updates without an id cannot
-    /// be tracked and never exhaust the budget (Telegram always sends one).
-    fn transient_retry_exhausted(uid: Option<i64>, transient_retry: &Option<(i64, u32)>) -> bool {
-        match (uid, transient_retry) {
-            (Some(uid), Some((tracked_uid, attempts))) => {
-                *tracked_uid == uid && *attempts >= Self::MAX_TRANSIENT_UPDATE_ATTEMPTS
-            }
-            _ => false,
-        }
-    }
 
     async fn pause_for_transient_update(
         &self,

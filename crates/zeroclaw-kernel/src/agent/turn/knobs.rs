@@ -74,13 +74,7 @@ impl SummaryCompaction {
         // engine in `agent::turn::compaction` (`CompactionPlanner`), which also
         // runs on channels and inside the tool loop. Returning `None` here keeps
         // the legacy turn-end-only path from summarizing the same history twice.
-        let _unused = config.enabled.then_some(Self {
-            threshold_ratio: config.threshold_ratio,
-            summary_max_chars: config.summary_max_chars,
-            source_max_chars: config.source_max_chars,
-            timeout_secs: config.timeout_secs,
-            tool_result_chars: config.tool_result_retrim_chars,
-        });
+        let _ = config;
         None
     }
 }

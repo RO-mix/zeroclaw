@@ -10967,6 +10967,7 @@ async fn async_main_inner(command: clap::Command) -> Result<()> {
                         &req.channel,
                         &req.target,
                         None,
+                        zeroclaw_api::channel::LinkUnfurl::default(),
                         &reply,
                     )
                     .await
