@@ -798,6 +798,7 @@ mod tests {
                 attachments: Vec::new(),
             },
             executed_tool_name: Some("memory_store".into()),
+            loop_refused: false,
         }];
         settle_receipt_plans(
             &plans,
@@ -865,6 +866,7 @@ mod tests {
                 attachments: Vec::new(),
             },
             executed_tool_name: Some("memory_store".into()),
+            loop_refused: false,
         };
         let mut outcomes = vec![mk(true), mk(true)];
         settle_receipt_plans(

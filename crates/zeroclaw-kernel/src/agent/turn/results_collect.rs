@@ -582,6 +582,7 @@ mod tests {
                 name: "shell".into(),
                 arguments: serde_json::json!({"command":"ssh target hostname"}),
                 tool_call_id: None,
+                arguments_error: None,
             })
             .collect();
         let outcomes: Vec<_> = (0..4)
@@ -611,6 +612,7 @@ mod tests {
                 name: "shell".into(),
                 arguments: serde_json::json!({"command":format!("check-{index}")}),
                 tool_call_id: None,
+                arguments_error: None,
             })
             .collect();
         let outcomes: Vec<_> = (0..8)
@@ -642,6 +644,7 @@ mod tests {
             name: "file_read".into(),
             arguments: serde_json::json!({"path":"same"}),
             tool_call_id: None,
+            arguments_error: None,
         };
         let ordered: Vec<_> = (0..4)
             .map(|_| Some(("file_read".into(), None, outcome("same", true))))

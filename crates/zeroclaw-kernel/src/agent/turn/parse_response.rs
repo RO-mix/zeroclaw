@@ -757,6 +757,7 @@ mod argument_preservation_tests {
             turn_id: "argument-preservation",
             serving_provider_name: None,
             serving_model: None,
+            session_prompt_approval_required: false,
         };
         let name = spec.name.clone();
         let specs = IterationToolSpecs {

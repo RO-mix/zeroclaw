@@ -670,6 +670,7 @@ mod tests {
             model_context_window: 128_000,
             model_context_window_source: ModelContextWindowSource::Configured,
             context_token_budget,
+            budget_source: zeroclaw_config::schema::ContextBudgetSource::default(),
         }
     }
 
@@ -747,6 +748,7 @@ mod tests {
         assert_eq!(trigger_tokens(0.5, &limits(0)), Some(64_000));
         let fallback = ResolvedContextLimits {
             model_context_window_source: ModelContextWindowSource::CompatibilityFallback,
+            budget_source: zeroclaw_config::schema::ContextBudgetSource::default(),
             ..limits(0)
         };
         assert_eq!(trigger_tokens(0.5, &fallback), None);

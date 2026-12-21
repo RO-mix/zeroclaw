@@ -64905,6 +64905,7 @@ manifest_proposals_enabled = true
         assert_eq!(nested.memory.permissions.quote_min_chars, 30);
     }
 
+    #[::core::prelude::v1::test]
     fn every_listed_channel_type_answers_excluded_tools() {
         let channels = ChannelsConfig::default();
         for info in channels.channels() {

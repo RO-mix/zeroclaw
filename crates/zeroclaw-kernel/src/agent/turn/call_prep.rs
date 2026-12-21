@@ -1996,6 +1996,7 @@ mod tests {
             &mut prompt_seen,
             0,
             true,
+            None,
         )
         .await
         .expect("invalid arguments must be settled as outcomes, not abort preparation");
@@ -2082,6 +2083,7 @@ mod tests {
             &mut control_prompt_seen,
             0,
             true,
+            None,
         )
         .await
         .expect("valid delegate call prepares");

@@ -10657,6 +10657,7 @@ mod tests {
                     context_token_budget: 12_000,
                     model_context_window_source:
                         zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                    budget_source: zeroclaw_config::schema::ContextBudgetSource::default(),
                 }
             }));
             let inputs = Arc::new(Mutex::new(Vec::new()));

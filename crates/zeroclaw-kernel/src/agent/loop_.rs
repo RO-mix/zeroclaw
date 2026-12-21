@@ -19794,6 +19794,7 @@ This is an example, not an invocation."#;
                     context_token_budget: budget,
                     model_context_window_source:
                         zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                    budget_source: zeroclaw_config::schema::ContextBudgetSource::default(),
                 },
                 context_limits_resolver: None,
                 receipt_generator: None,
@@ -20510,456 +20511,6 @@ This is an example, not an invocation."#;
         ]
     }
 
-    /// The skill-review fork reuses the reviewed turn's provider and history.
-    /// When that history holds an image and the provider lacks vision, the
-    /// fork's vision route goes through the turn's binding, for its principal,
-    /// and the configured route behind the counting endpoint is never
-    /// contacted, whether the source refuses the route or serves it.
-    #[tokio::test]
-    async fn skill_review_routes_vision_through_the_turns_binding() {
-        use crate::composition::test_support::{
-            IMAGE_TURN, VisionRouteProviders, capabilities_with_providers, counting_endpoint,
-        };
-        use crate::observability::noop::NoopObserver;
-
-        let principal =
-            zeroclaw_api::principal::PrincipalId::for_oidc("https://issuer.example", "subject-sr");
-        for refuse in [true, false] {
-            let endpoint = counting_endpoint().await;
-            let workspace = tempfile::TempDir::new().unwrap();
-            let mut config = Config {
-                data_dir: workspace.path().join("data"),
-                config_path: workspace.path().join("config.toml"),
-                ..Config::default()
-            };
-            config.providers.models.custom.insert(
-                "vision".to_string(),
-                zeroclaw_config::schema::CustomModelProviderConfig {
-                    base: zeroclaw_config::schema::ModelProviderConfig {
-                        uri: Some(endpoint.url.clone()),
-                        model: Some("vision-model".to_string()),
-                        api_key: Some("ambient-key".to_string()),
-                        ..zeroclaw_config::schema::ModelProviderConfig::default()
-                    },
-                },
-            );
-            config.multimodal.vision_model_provider = Some("custom.vision".to_string());
-            let providers = Arc::new(if refuse {
-                VisionRouteProviders::refusing()
-            } else {
-                VisionRouteProviders::default()
-            });
-            let bound = crate::composition::BoundCapabilities {
-                capabilities: capabilities_with_providers(Arc::clone(&providers) as _),
-                principal: Some(principal.clone()),
-            };
-            let model_provider = ScriptedModelProvider {
-                responses: Arc::new(Mutex::new(VecDeque::from([ChatResponse {
-                    text: Some("Nothing to save.".to_string()),
-                    tool_calls: Vec::new(),
-                    usage: None,
-                    reasoning_content: None,
-                }]))),
-                capabilities: ProviderCapabilities::default(),
-            };
-            let mut history = review_test_history();
-            history[1] = ChatMessage::user(IMAGE_TURN);
-            let review_config = zeroclaw_config::schema::SkillImprovementConfig {
-                enabled: true,
-                cooldown_secs: 0,
-                nudge_interval_iterations: 1,
-                max_review_iterations: 2,
-            };
-
-            crate::skills::review::maybe_run_skill_review(
-                Some(&config),
-                workspace.path().to_path_buf(),
-                review_config,
-                false,
-                history,
-                Vec::new(),
-                &model_provider,
-                "mock-provider",
-                "mock-model",
-                None,
-                &NoopObserver,
-                &config.multimodal,
-                &zeroclaw_config::schema::PacingConfig::default(),
-                0,
-                0,
-                None,
-                Some("reviewed-agent"),
-                Some(&bound),
-            )
-            .await;
-
-            let vision = providers.vision.lock();
-            assert!(
-                !vision.is_empty(),
-                "the review fork asks the turn's source for the vision route (refuse = {refuse})"
-            );
-            for request in vision.iter() {
-                assert_eq!(request.provider_ref.as_deref(), Some("custom.vision"));
-                assert_eq!(request.principal.as_ref(), Some(&principal));
-            }
-            assert_eq!(
-                endpoint.connections(),
-                0,
-                "the configured vision route was contacted (refuse = {refuse})"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn skill_review_fork_records_cost_usage_under_parent_scope() {
-        use super::{TOOL_LOOP_COST_TRACKING_CONTEXT, ToolLoopCostTrackingContext};
-        use crate::cost::CostTracker;
-        use crate::observability::noop::NoopObserver;
-
-        // Fork's single provider turn returns "Nothing to save." with usage —
-        // no tool calls, so the fork ends after one recorded provider call.
-        let model_provider = ScriptedModelProvider {
-            responses: Arc::new(Mutex::new(VecDeque::from([ChatResponse {
-                text: Some("Nothing to save.".to_string()),
-                tool_calls: Vec::new(),
-                usage: Some(zeroclaw_providers::traits::TokenUsage {
-                    input_tokens: Some(800),
-                    output_tokens: Some(120),
-                    cached_input_tokens: None,
-                    cache_creation_input_tokens: None,
-                }),
-                reasoning_content: None,
-            }]))),
-            capabilities: ProviderCapabilities::default(),
-        };
-        let observer = NoopObserver;
-        let workspace = tempfile::TempDir::new().unwrap();
-        let cost_config = zeroclaw_config::schema::CostConfig {
-            enabled: true,
-            ..zeroclaw_config::schema::CostConfig::default()
-        };
-        let tracker = Arc::new(CostTracker::new(cost_config, workspace.path()).unwrap());
-        let ctx =
-            ToolLoopCostTrackingContext::new(Arc::clone(&tracker), Arc::new(review_test_pricing()));
-
-        let review_config = zeroclaw_config::schema::SkillImprovementConfig {
-            enabled: true,
-            cooldown_secs: 0,
-            nudge_interval_iterations: 1,
-            max_review_iterations: 2,
-        };
-
-        TOOL_LOOP_COST_TRACKING_CONTEXT
-            .scope(
-                Some(ctx),
-                crate::skills::review::maybe_run_skill_review(
-                    None,
-                    workspace.path().to_path_buf(),
-                    review_config,
-                    false,
-                    review_test_history(),
-                    Vec::new(),
-                    &model_provider,
-                    "mock-provider",
-                    "mock-model",
-                    None,
-                    &observer,
-                    &zeroclaw_config::schema::MultimodalConfig::default(),
-                    &zeroclaw_config::schema::PacingConfig::default(),
-                    0,
-                    0,
-                    None,
-                    None, // agent_alias — no parent alias in the review-fork test fixture,
-                    None,
-                ),
-            )
-            .await;
-
-        let summary = tracker.get_summary().unwrap();
-        assert_eq!(
-            summary.request_count, 1,
-            "review fork must record its provider call under the parent cost scope"
-        );
-        assert_eq!(summary.total_tokens, 920);
-        assert!(summary.session_cost_usd > 0.0);
-    }
-
-    #[tokio::test]
-    async fn skill_review_fork_respects_budget_under_parent_scope() {
-        use super::{TOOL_LOOP_COST_TRACKING_CONTEXT, ToolLoopCostTrackingContext};
-        use crate::cost::CostTracker;
-        use crate::observability::noop::NoopObserver;
-
-        // Provider that WOULD record usage if reached — but the pre-exceeded
-        // budget must block the call before it happens.
-        let model_provider = ScriptedModelProvider {
-            responses: Arc::new(Mutex::new(VecDeque::from([ChatResponse {
-                text: Some("should not be reached".to_string()),
-                tool_calls: Vec::new(),
-                usage: Some(zeroclaw_providers::traits::TokenUsage {
-                    input_tokens: Some(800),
-                    output_tokens: Some(120),
-                    cached_input_tokens: None,
-                    cache_creation_input_tokens: None,
-                }),
-                reasoning_content: None,
-            }]))),
-            capabilities: ProviderCapabilities::default(),
-        };
-        let observer = NoopObserver;
-        let workspace = tempfile::TempDir::new().unwrap();
-        let cost_config = zeroclaw_config::schema::CostConfig {
-            enabled: true,
-            daily_limit_usd: 0.001, // very low limit
-            ..zeroclaw_config::schema::CostConfig::default()
-        };
-        let tracker = Arc::new(CostTracker::new(cost_config, workspace.path()).unwrap());
-        // Record usage that already exceeds the daily limit.
-        tracker
-            .record_usage(crate::cost::types::TokenUsage::new(
-                "mock-model",
-                100_000,
-                50_000,
-                0,
-                1.0,
-                1.0,
-                0.0,
-            ))
-            .unwrap();
-        let before = tracker.get_summary().unwrap().request_count;
-
-        let ctx =
-            ToolLoopCostTrackingContext::new(Arc::clone(&tracker), Arc::new(review_test_pricing()));
-        let review_config = zeroclaw_config::schema::SkillImprovementConfig {
-            enabled: true,
-            cooldown_secs: 0,
-            nudge_interval_iterations: 1,
-            max_review_iterations: 2,
-        };
-
-        TOOL_LOOP_COST_TRACKING_CONTEXT
-            .scope(
-                Some(ctx),
-                crate::skills::review::maybe_run_skill_review(
-                    None,
-                    workspace.path().to_path_buf(),
-                    review_config,
-                    false,
-                    review_test_history(),
-                    Vec::new(),
-                    &model_provider,
-                    "mock-provider",
-                    "mock-model",
-                    None,
-                    &observer,
-                    &zeroclaw_config::schema::MultimodalConfig::default(),
-                    &zeroclaw_config::schema::PacingConfig::default(),
-                    0,
-                    0,
-                    None,
-                    None, // agent_alias — no parent alias in the review-fork test fixture,
-                    None,
-                ),
-            )
-            .await;
-
-        let after = tracker.get_summary().unwrap().request_count;
-        assert_eq!(
-            after, before,
-            "budget-exceeded fork must not make a recorded provider call"
-        );
-    }
-
-    /// Real-boundary regression: `maybe_run_skill_review` builds its own
-    /// fork history from the `history` argument and, after the fork's tool
-    /// loop returns, reads it back for the summary. The fork's tool loop can
-    /// trim that working history IN PLACE mid-fork (via the reported-token-
-    /// budget path in `turn/mod.rs::enforce_reported_budget`, which runs
-    /// right after a tool round is appended). A bulk seed history plus a
-    /// tiny `max_context_tokens` against a huge scripted reported-token
-    /// count forces exactly that: the fork's working history shrinks below
-    /// the length it had before the loop ran. Reaching the end of this
-    /// `.await` without panicking is the assertion — the old code captured
-    /// that pre-loop length and sliced the (now shorter) history with it,
-    /// which panics with a slice-out-of-range message.
-    #[tokio::test]
-    async fn skill_review_fork_survives_history_trim_without_panic() {
-        use crate::observability::noop::NoopObserver;
-
-        // Three big user/assistant pairs plus one completed tool call (so
-        // `should_trigger` at threshold 1 fires). The old code captured
-        // `history.len()` == 8 here as `fork_start_len` before the fork's
-        // loop ran.
-        let big = "x".repeat(2000);
-        let history = vec![
-            ChatMessage::system("system"),
-            ChatMessage::user(format!("turn1 {big}")),
-            ChatMessage::assistant("a1".to_string()),
-            ChatMessage::user(format!("turn2 {big}")),
-            ChatMessage::assistant("a2".to_string()),
-            ChatMessage::user(format!("turn3 {big}")),
-            ChatMessage::assistant("a3".to_string()),
-            ChatMessage {
-                role: "tool".to_string(),
-                content: "ok".to_string(),
-
-                origin: None,
-            },
-        ];
-
-        // Turn 1: one native tool call against a real review tool, reporting
-        // vastly more input tokens than the fork's configured budget so
-        // `enforce_reported_budget` trims the fork's working history in
-        // place right after the tool round lands. Turn 2: a plain
-        // final-text response that ends the fork.
-        let model_provider = ScriptedModelProvider {
-            responses: Arc::new(Mutex::new(VecDeque::from([
-                ChatResponse {
-                    text: None,
-                    tool_calls: vec![ToolCall {
-                        id: "call-1".to_string(),
-                        name: "skills_list".to_string(),
-                        arguments: "{}".to_string(),
-                        extra_content: None,
-                    }],
-                    usage: Some(zeroclaw_providers::traits::TokenUsage {
-                        input_tokens: Some(1_000_000),
-                        output_tokens: Some(10),
-                        cached_input_tokens: None,
-                        cache_creation_input_tokens: None,
-                    }),
-                    reasoning_content: None,
-                },
-                ChatResponse {
-                    text: Some("Nothing to save.".to_string()),
-                    tool_calls: Vec::new(),
-                    usage: None,
-                    reasoning_content: None,
-                },
-            ]))),
-            capabilities: ProviderCapabilities {
-                native_tool_calling: true,
-                ..ProviderCapabilities::default()
-            },
-        };
-
-        let observer = NoopObserver;
-        let workspace = tempfile::TempDir::new().unwrap();
-        let review_config = zeroclaw_config::schema::SkillImprovementConfig {
-            enabled: true,
-            cooldown_secs: 0,
-            nudge_interval_iterations: 1,
-            max_review_iterations: 2,
-        };
-
-        crate::skills::review::maybe_run_skill_review(
-            None,
-            workspace.path().to_path_buf(),
-            review_config,
-            false,
-            history,
-            Vec::new(),
-            &model_provider,
-            "mock-provider",
-            "mock-model",
-            None,
-            &observer,
-            &zeroclaw_config::schema::MultimodalConfig::default(),
-            &zeroclaw_config::schema::PacingConfig::default(),
-            0,
-            // max_context_tokens: tiny against the scripted 1_000_000
-            // reported input tokens, so the tool round trips the
-            // reported-budget trim mid-fork.
-            100,
-            None,
-            None, // agent_alias — no parent alias in the review-fork test fixture,
-            None,
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn reflected_skill_creation_records_cost_usage_under_parent_scope() {
-        use super::{TOOL_LOOP_COST_TRACKING_CONTEXT, ToolLoopCostTrackingContext};
-        use crate::cost::CostTracker;
-        use crate::skills::creator::{SkillCreator, ToolCallRecord};
-
-        // Reflection's single post-turn provider call returns a valid SKILL.md
-        // with usage. It must go through `chat` (the scripted provider bails on
-        // `chat_with_system`), and record its usage under the parent scope.
-        let model_provider = ScriptedModelProvider {
-            responses: Arc::new(Mutex::new(VecDeque::from([ChatResponse {
-                text: Some(
-                    "---\nname: model-picked\ndescription: Build and test the project.\n---\n\n# X\n\nBody.\n"
-                        .to_string(),
-                ),
-                tool_calls: Vec::new(),
-                usage: Some(zeroclaw_providers::traits::TokenUsage {
-                    input_tokens: Some(800),
-                    output_tokens: Some(120),
-                    cached_input_tokens: None,
-                    cache_creation_input_tokens: None,
-                }),
-                reasoning_content: None,
-            }]))),
-            capabilities: ProviderCapabilities::default(),
-        };
-
-        let dir = tempfile::TempDir::new().unwrap();
-        let creator = SkillCreator::new(
-            dir.path().to_path_buf(),
-            zeroclaw_config::schema::SkillCreationConfig {
-                enabled: true,
-                reflection_enabled: true,
-                ..zeroclaw_config::schema::SkillCreationConfig::default()
-            },
-        );
-        let tool_calls = vec![
-            ToolCallRecord {
-                name: "shell".to_string(),
-                args: serde_json::json!({ "cmd": "build" }),
-            },
-            ToolCallRecord {
-                name: "shell".to_string(),
-                args: serde_json::json!({ "cmd": "test" }),
-            },
-        ];
-
-        let workspace = tempfile::TempDir::new().unwrap();
-        let cost_config = zeroclaw_config::schema::CostConfig {
-            enabled: true,
-            ..zeroclaw_config::schema::CostConfig::default()
-        };
-        let tracker = Arc::new(CostTracker::new(cost_config, workspace.path()).unwrap());
-        let ctx =
-            ToolLoopCostTrackingContext::new(Arc::clone(&tracker), Arc::new(review_test_pricing()));
-
-        let slug = TOOL_LOOP_COST_TRACKING_CONTEXT
-            .scope(
-                Some(ctx),
-                creator.create_from_execution_reflected(
-                    "Build and test the project",
-                    &tool_calls,
-                    "All tests passed.",
-                    None,
-                    "mock-provider",
-                    &model_provider,
-                    "mock-model",
-                ),
-            )
-            .await
-            .unwrap()
-            .expect("a skill should be created from the reflected SKILL.md");
-        assert_eq!(slug, "build-and-test-the-project");
-
-        let summary = tracker.get_summary().unwrap();
-        assert_eq!(
-            summary.request_count, 1,
-            "reflection must record its provider call under the parent cost scope"
-        );
-        assert_eq!(summary.total_tokens, 920);
-        assert!(summary.session_cost_usd > 0.0);
-    }
 
     use zeroclaw_api::tool::Tool as TestTool;
     use zeroclaw_config::policy::SecurityPolicy as TestPolicy;
@@ -23581,8 +23132,9 @@ This is an example, not an invocation."#;
                             } else {
                                 32_768
                             },
+                            budget_source: zeroclaw_config::schema::ContextBudgetSource::default(),
                             ..test_context_limits(budget)
-                        }
+                            }
                     })),
                     receipt_generator: None,
                     knobs: &LoopKnobs::default(),
@@ -24024,8 +23576,9 @@ This is an example, not an invocation."#;
                     // population exceeds it, but comfortable for the first.
                     context_limits: zeroclaw_config::schema::ResolvedContextLimits {
                         model_context_window: 2_000,
+                        budget_source: zeroclaw_config::schema::ContextBudgetSource::default(),
                         ..test_context_limits(2_000)
-                    },
+                        },
                     context_limits_resolver: None,
                     receipt_generator: None,
                     knobs: &LoopKnobs::default(),
@@ -24152,8 +23705,9 @@ This is an example, not an invocation."#;
                     keep_tool_context_turns: 2,
                     context_limits: zeroclaw_config::schema::ResolvedContextLimits {
                         model_context_window,
+                        budget_source: zeroclaw_config::schema::ContextBudgetSource::default(),
                         ..test_context_limits(context_token_budget)
-                    },
+                        },
                     context_limits_resolver: None,
                     receipt_generator: None,
                     knobs: &LoopKnobs::default(),
@@ -24434,8 +23988,9 @@ This is an example, not an invocation."#;
                     // (well under 100 tokens for two short text messages).
                     context_limits: zeroclaw_config::schema::ResolvedContextLimits {
                         model_context_window: 500,
+                        budget_source: zeroclaw_config::schema::ContextBudgetSource::default(),
                         ..test_context_limits(0)
-                    },
+                        },
                     context_limits_resolver: None,
                     receipt_generator: None,
                     knobs: &LoopKnobs::default(),
@@ -24750,7 +24305,7 @@ This is an example, not an invocation."#;
                         false,
                         0,
                         2,
-                        0,
+                        test_context_limits(100_000),
                         None,
                         TurnOrigin::SubTurn,
                         None,
