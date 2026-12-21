@@ -218,11 +218,11 @@ pub(crate) async fn try_recover_context_overflow(
                 ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Fail)
                     .with_category(::zeroclaw_log::EventCategory::Agent)
                     .with_outcome(::zeroclaw_log::EventOutcome::Failure)
-                    .with_attrs(::serde_json::json!({
-                        "system_floor": system_floor,
-                        "budget": context_limits.context_token_budget,
-                        "error_key": "context_floor_exceeds_budget",
-                    })),
+                    .with_attrs(super::context_floor_refusal_attrs(
+                        context_limits,
+                        system_floor,
+                        context_limits.context_token_budget,
+                    )),
                 crate::agent::history::context_floor_remediation(
                     system_floor,
                     context_limits.context_token_budget,
@@ -456,6 +456,7 @@ mod tests {
             model_context_window_source:
                 zeroclaw_config::schema::ModelContextWindowSource::Configured,
             context_token_budget,
+            budget_source: zeroclaw_config::schema::ContextBudgetSource::MaxContextTokens,
         }
     }
 
@@ -912,9 +913,26 @@ mod tests {
             Some(budget as u64),
             "emitted budget must be the resolved effective budget"
         );
+        let system_floor = attrs.get("system_floor").and_then(|v| v.as_u64()).unwrap();
         assert!(
-            attrs.get("system_floor").and_then(|v| v.as_u64()).unwrap() >= budget as u64,
+            system_floor >= budget as u64,
             "system_floor must meet or exceed the resolved budget in this branch"
+        );
+        assert_eq!(
+            attrs.get("budget_source").and_then(|v| v.as_str()),
+            Some("max_context_tokens")
+        );
+        assert_eq!(
+            attrs.get("model_context_window").and_then(|v| v.as_u64()),
+            Some(32_000)
+        );
+        assert_eq!(
+            attrs.get("context_token_budget").and_then(|v| v.as_u64()),
+            Some(budget as u64)
+        );
+        assert_eq!(
+            attrs.get("overflow_tokens").and_then(|v| v.as_u64()),
+            Some(system_floor.saturating_sub(budget as u64))
         );
         // The visible message names the resolved budget and the runtime-profile
         // surface, and never the inert agent.max_context_tokens wording.

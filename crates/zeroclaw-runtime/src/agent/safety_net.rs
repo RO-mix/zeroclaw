@@ -619,6 +619,7 @@ async fn safety_net_thinking_never_leaks_into_draft_or_chunks() {
                     context_token_budget: 100_000,
                     model_context_window_source:
                         zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                    budget_source: zeroclaw_config::schema::ContextBudgetSource::MaxContextTokens,
                 },
                 context_limits_resolver: None,
                 knobs: &crate::agent::loop_::LoopKnobs::default(),
@@ -1036,6 +1037,8 @@ async fn safety_net_task_locals_probe_per_entry_path() {
                             context_token_budget: 100_000,
                             model_context_window_source:
                                 zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                            budget_source:
+                                zeroclaw_config::schema::ContextBudgetSource::MaxContextTokens,
                         },
                         context_limits_resolver: None,
                         knobs: &crate::agent::loop_::LoopKnobs::default(),

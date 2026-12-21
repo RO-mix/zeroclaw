@@ -1104,6 +1104,7 @@ fn context_window_exceeded_error(
                 "model_context_window": limits.model_context_window,
                 "model_context_window_source": format!("{:?}", limits.model_context_window_source),
                 "context_token_budget": limits.context_token_budget,
+                "budget_source": limits.budget_source.as_str(),
                 "raw_estimated_tokens": raw_estimated_tokens,
                 "system_tokens": system_tokens,
                 "tool_schema_tokens": tool_schema_tokens,
@@ -1122,6 +1123,26 @@ fn context_window_exceeded_error(
     .into()
 }
 
+/// Shared attributes for a `context_floor_exceeds_budget` refusal. `budget`
+/// is the threshold the caller compared against `system_floor` (the resolved
+/// proactive budget, or the interactive recovery budget in the CLI loop),
+/// while `context_token_budget` always reports the resolved route budget.
+pub(crate) fn context_floor_refusal_attrs(
+    limits: zeroclaw_config::schema::ResolvedContextLimits,
+    system_floor: usize,
+    budget: usize,
+) -> ::serde_json::Value {
+    ::serde_json::json!({
+        "system_floor": system_floor,
+        "budget": budget,
+        "context_token_budget": limits.context_token_budget,
+        "budget_source": limits.budget_source.as_str(),
+        "model_context_window": limits.model_context_window,
+        "overflow_tokens": system_floor.saturating_sub(budget),
+        "error_key": "context_floor_exceeds_budget",
+    })
+}
+
 /// Refuse a request whose non-droppable floor — the system messages plus the
 /// native tool definitions serialized into the same provider request —
 /// already meets or exceeds the operator's context budget. The warning event
@@ -1131,7 +1152,7 @@ fn context_window_exceeded_error(
 fn context_floor_budget_exceeded_error(
     (provider_name, model): (&str, &str),
     system_floor: usize,
-    budget: usize,
+    limits: zeroclaw_config::schema::ResolvedContextLimits,
 ) -> anyhow::Error {
     let span = ::zeroclaw_log::info_span!(
         target: "zeroclaw_log_internal_scope",
@@ -1140,6 +1161,7 @@ fn context_floor_budget_exceeded_error(
         model_provider = %provider_name,
     );
     let _guard = span.entered();
+    let budget = limits.context_token_budget;
     let error = SystemPromptFloorExceedsBudget {
         system_floor_tokens: system_floor,
         context_token_budget: budget,
@@ -1149,11 +1171,7 @@ fn context_floor_budget_exceeded_error(
         ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Reject)
             .with_category(::zeroclaw_log::EventCategory::Agent)
             .with_outcome(::zeroclaw_log::EventOutcome::Failure)
-            .with_attrs(::serde_json::json!({
-                "system_floor": system_floor,
-                "budget": budget,
-                "error_key": "context_floor_exceeds_budget",
-            })),
+            .with_attrs(context_floor_refusal_attrs(limits, system_floor, budget)),
         error.remediation()
     );
     error.into()
@@ -2257,7 +2275,10 @@ async fn run_tool_call_loop_impl<'a>(
             }
         }
 
-        preflight_history_maintenance(turn_state.history);
+        preflight_history_maintenance(
+            turn_state.history,
+            crate::agent::history_pruner::OrphanSweepSource::Preflight,
+        );
 
         // Check if model switch was requested via model_switch tool before
         // constructing this iteration's provider route.
@@ -2586,7 +2607,7 @@ async fn run_tool_call_loop_impl<'a>(
                 return Err(context_floor_budget_exceeded_error(
                     (active_model_provider_name, provider_request_model),
                     system_floor,
-                    context_token_budget,
+                    active_context_limits,
                 ));
             }
         }
@@ -9890,6 +9911,7 @@ mod sop_step_reassembly_tests {
                 context_token_budget: 100_000,
                 model_context_window_source:
                     zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                budget_source: zeroclaw_config::schema::ContextBudgetSource::MaxContextTokens,
             },
             None,
             &LoopKnobs::default(),
@@ -12054,6 +12076,11 @@ mod tool_lifecycle_abandonment_tests {
                 keep_tool_context_turns: 2,
                 context_limits: zeroclaw_config::schema::ResolvedContextLimits {
                     context_token_budget,
+                    budget_source: if context_token_budget == 0 {
+                        zeroclaw_config::schema::ContextBudgetSource::Disabled
+                    } else {
+                        zeroclaw_config::schema::ContextBudgetSource::MaxContextTokens
+                    },
                     ..zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0)
                 },
                 context_limits_resolver: None,
@@ -12520,6 +12547,219 @@ mod tool_lifecycle_abandonment_tests {
             "the refusal must report the measured floor, got {}",
             refusal.system_floor_tokens
         );
+    }
+
+    struct ClearBroadcastHookOnDrop;
+
+    impl Drop for ClearBroadcastHookOnDrop {
+        fn drop(&mut self) {
+            zeroclaw_log::clear_broadcast_hook();
+        }
+    }
+
+    #[test]
+    fn context_floor_refusal_attrs_reports_recovery_and_route_budgets() {
+        let limits = zeroclaw_config::schema::ResolvedContextLimits {
+            model_context_window: 32_000,
+            model_context_window_source:
+                zeroclaw_config::schema::ModelContextWindowSource::Configured,
+            context_token_budget: 8_192,
+            budget_source: zeroclaw_config::schema::ContextBudgetSource::HistoryPruning,
+        };
+        let attrs = super::context_floor_refusal_attrs(limits, 30_000, 28_800);
+        assert_eq!(attrs["error_key"], "context_floor_exceeds_budget");
+        assert_eq!(attrs["system_floor"], 30_000);
+        assert_eq!(attrs["budget"], 28_800);
+        assert_eq!(attrs["context_token_budget"], 8_192);
+        assert_eq!(attrs["budget_source"], "history_pruning");
+        assert_eq!(attrs["model_context_window"], 32_000);
+        assert_eq!(attrs["overflow_tokens"], 1_200);
+        assert!(attrs.get("headroom_tokens").is_none());
+    }
+
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn context_floor_refusal_logs_resolved_budget_source_window_and_overflow() {
+        let _hook_guard = zeroclaw_log::__private_test_hook_lock();
+        zeroclaw_log::try_install_capture_subscriber();
+        let _clear_hook = ClearBroadcastHookOnDrop;
+        let mut rx = zeroclaw_log::subscribe_or_install();
+
+        let mut config = zeroclaw_config::schema::Config::default();
+        let provider_cfg = config
+            .providers
+            .models
+            .ensure("custom", "floor")
+            .expect("known model provider type");
+        provider_cfg.model = Some("floor-model".to_string());
+        provider_cfg.context_window = Some(100_000);
+        config.runtime_profiles.insert(
+            "floor".to_string(),
+            zeroclaw_config::schema::RuntimeProfileConfig {
+                max_context_tokens: Some(30_000),
+                history_pruning: zeroclaw_config::scattered_types::HistoryPrunerConfig {
+                    enabled: true,
+                    max_tokens: 1_234,
+                },
+                ..zeroclaw_config::schema::RuntimeProfileConfig::default()
+            },
+        );
+        config.agents.insert(
+            "floor-agent".to_string(),
+            zeroclaw_config::schema::AliasedAgentConfig {
+                enabled: true,
+                runtime_profile: "floor".into(),
+                model_provider: "custom.floor".into(),
+                ..zeroclaw_config::schema::AliasedAgentConfig::default()
+            },
+        );
+        let config = Arc::new(config);
+        let resolver_config = Arc::clone(&config);
+        let resolver: ContextLimitsResolver = Arc::new(move |provider, model| {
+            resolver_config.resolved_context_limits_for_route("floor-agent", provider, model)
+        });
+
+        let mut history = vec![
+            ChatMessage::system(format!("text prompt {}", "s".repeat(8_000))),
+            ChatMessage::user("x".repeat(20_000)),
+        ];
+        let provider = ScriptedProvider {
+            responses: Mutex::new(vec![]),
+            calls: Mutex::new(0),
+        };
+        let registry = registry_with(Vec::new());
+        let observer = NoopObserver;
+        let pacing = zeroclaw_config::schema::PacingConfig::default();
+        let multimodal = zeroclaw_config::schema::MultimodalConfig::default();
+        let mut crumb_present = false;
+        let mut injected_preamble = None;
+
+        while rx.try_recv().is_ok() {}
+        let result = run_tool_call_loop(ToolLoop {
+            parent_agent_alias: None,
+            sop_reassembly: None,
+            capability_binding: None,
+            exec: ResolvedAgentExecution {
+                model_access: ResolvedModelAccess {
+                    model_provider: &provider,
+                    provider_name: "custom.floor",
+                    model: "floor-model",
+                    dispatch_model: "floor-model",
+                    temperature: Some(0.0),
+                },
+                tools_registry: &registry,
+                observer: &observer,
+                silent: true,
+                approval: None,
+                multimodal_config: &multimodal,
+                config: None,
+                max_tool_iterations: 1,
+                hooks: None,
+                excluded_tools: &[],
+                dedup_exempt_tools: &[],
+                activated_tools: None,
+                model_switch_callback: None,
+                pacing: &pacing,
+                strict_tool_parsing: false,
+                parallel_tools: false,
+                max_tool_result_chars: 0,
+                keep_tool_context_turns: 2,
+                context_limits: config.resolved_context_limits_for_route(
+                    "floor-agent",
+                    "custom.floor",
+                    "floor-model",
+                ),
+                context_limits_resolver: Some(resolver),
+                receipt_generator: None,
+                knobs: &LoopKnobs::default(),
+                security: None,
+            },
+            history: &mut history,
+            history_has_trim_breadcrumb: &mut crumb_present,
+            injected_memory_preamble: &mut injected_preamble,
+            channel_name: "cli",
+            channel_reply_target: None,
+            cancellation_token: None,
+            on_delta: None,
+            shared_budget: None,
+            channel: None,
+            collected_receipts: None,
+            event_tx: None,
+            steering: None,
+            new_messages_out: None,
+            image_cache: None,
+            memory: None,
+            ingress: IngressContext::sub_turn(),
+            agent_alias: Some("floor-agent"),
+            turn_id: "floor-budget-source",
+            served_route_sink: None,
+        })
+        .await;
+
+        let error = result.expect_err("the pruning-capped budget must refuse the oversized floor");
+        assert!(
+            error.chain().any(|source| source
+                .downcast_ref::<SystemPromptFloorExceedsBudget>()
+                .is_some()),
+            "refusal must stay the typed budget error: {error:#}"
+        );
+        assert_eq!(*provider.calls.lock().expect("call count lock"), 0);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let record = loop {
+            if std::time::Instant::now() >= deadline {
+                panic!("did not observe the context_floor_exceeds_budget record in time");
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            let step = remaining.min(Duration::from_millis(50));
+            match tokio::time::timeout(step, rx.recv()).await {
+                Ok(Ok(value)) => {
+                    let attrs = value.get("attributes");
+                    if attrs
+                        .and_then(|a| a.get("error_key"))
+                        .and_then(|v| v.as_str())
+                        == Some("context_floor_exceeds_budget")
+                        && attrs.and_then(|a| a.get("budget")).and_then(|v| v.as_u64())
+                            == Some(1_234)
+                    {
+                        break value;
+                    }
+                }
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
+                    panic!("broadcast closed before the record arrived")
+                }
+                Err(_elapsed) => {}
+            }
+        };
+        let attrs = record.get("attributes").expect("record carries attributes");
+        assert_eq!(
+            attrs.get("budget_source").and_then(|v| v.as_str()),
+            Some("history_pruning")
+        );
+        assert_eq!(
+            attrs.get("budget").and_then(|v| v.as_u64()),
+            Some(1_234),
+            "emitted budget must be the pruning-capped budget"
+        );
+        assert_eq!(
+            attrs.get("model_context_window").and_then(|v| v.as_u64()),
+            Some(100_000)
+        );
+        let system_floor = attrs
+            .get("system_floor")
+            .and_then(|v| v.as_u64())
+            .expect("system_floor is numeric");
+        assert!(system_floor >= 1_234);
+        assert_eq!(
+            attrs.get("context_token_budget").and_then(|v| v.as_u64()),
+            Some(1_234)
+        );
+        assert_eq!(
+            attrs.get("overflow_tokens").and_then(|v| v.as_u64()),
+            Some(system_floor.saturating_sub(1_234))
+        );
+        assert!(attrs.get("headroom_tokens").is_none());
     }
 
     #[tokio::test]

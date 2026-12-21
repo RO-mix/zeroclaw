@@ -4234,6 +4234,46 @@ pub struct ResolvedModelContextWindow {
     pub source: ModelContextWindowSource,
 }
 
+/// Which rule produced the final proactive context budget. Computed once in
+/// [`ResolvedRuntime::context_limits_for_model_window`] so diagnostics can
+/// name the winning knob without re-deriving it in runtime.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ContextBudgetSource {
+    /// `max_context_tokens = Some(0)` disabled proactive token-budget trimming.
+    Disabled,
+    /// `context_compact_ratio` scaled against the model context window.
+    ContextCompactRatio,
+    /// `max_context_tokens` set the budget (directly or as the ratio ceiling).
+    MaxContextTokens,
+    /// `history_pruning.max_tokens` capped the budget.
+    HistoryPruning,
+    /// The selected model's context window capacity capped the budget.
+    ModelContextWindow,
+    /// No explicit budget rule applied; the 32k compatibility default stands.
+    #[default]
+    LegacyDefault,
+}
+
+impl ContextBudgetSource {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::ContextCompactRatio => "context_compact_ratio",
+            Self::MaxContextTokens => "max_context_tokens",
+            Self::HistoryPruning => "history_pruning",
+            Self::ModelContextWindow => "model_context_window",
+            Self::LegacyDefault => "legacy_default",
+        }
+    }
+}
+
+impl std::fmt::Display for ContextBudgetSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Capacity and proactive-trim budget resolved together for one selected
 /// provider alias and model. This is a per-route materialized view, not a new
 /// configuration source: model capacity remains owned by provider config and
@@ -4243,6 +4283,7 @@ pub struct ResolvedContextLimits {
     pub model_context_window: usize,
     pub model_context_window_source: ModelContextWindowSource,
     pub context_token_budget: usize,
+    pub budget_source: ContextBudgetSource,
 }
 
 impl ResolvedContextLimits {
@@ -4278,10 +4319,21 @@ impl ResolvedContextLimits {
             ModelContextWindowSource::Configured => capacity.tokens,
             ModelContextWindowSource::CompatibilityFallback => capacity.tokens.max(budget),
         };
+        let (context_token_budget, budget_source) = if budget == 0 {
+            (0, ContextBudgetSource::Disabled)
+        } else if budget > model_context_window {
+            (
+                model_context_window,
+                ContextBudgetSource::ModelContextWindow,
+            )
+        } else {
+            (budget, ContextBudgetSource::LegacyDefault)
+        };
         Self {
             model_context_window,
             model_context_window_source: capacity.source,
-            context_token_budget: budget.min(model_context_window),
+            context_token_budget,
+            budget_source,
         }
     }
 
@@ -4334,36 +4386,53 @@ impl ResolvedRuntime {
                 model_context_window,
                 model_context_window_source: self.model_context_window_source,
                 context_token_budget: 0,
+                budget_source: ContextBudgetSource::Disabled,
             };
         }
 
         let ratio = self
             .context_compact_ratio
             .filter(|ratio| *ratio > 0.0 && *ratio <= 1.0);
-        let mut context_token_budget = ratio.map_or_else(
-            || {
-                self.max_context_tokens
-                    .unwrap_or(LEGACY_DEFAULT_CONTEXT_BUDGET)
+        let (mut context_token_budget, mut budget_source) = match ratio {
+            Some(ratio) => (
+                ((model_context_window as f64 * ratio) as usize).max(1),
+                ContextBudgetSource::ContextCompactRatio,
+            ),
+            None => match self.max_context_tokens {
+                Some(budget) => (budget, ContextBudgetSource::MaxContextTokens),
+                None => (
+                    LEGACY_DEFAULT_CONTEXT_BUDGET,
+                    ContextBudgetSource::LegacyDefault,
+                ),
             },
-            |ratio| ((model_context_window as f64 * ratio) as usize).max(1),
-        );
+        };
 
         // In ratio mode an explicit absolute budget remains an operator cap.
         if ratio.is_some()
             && let Some(ceiling) = self.max_context_tokens
+            && ceiling < context_token_budget
         {
-            context_token_budget = context_token_budget.min(ceiling);
+            context_token_budget = ceiling;
+            budget_source = ContextBudgetSource::MaxContextTokens;
         }
-        if self.history_pruning.enabled && self.history_pruning.max_tokens > 0 {
-            context_token_budget = context_token_budget.min(self.history_pruning.max_tokens);
+        if self.history_pruning.enabled
+            && self.history_pruning.max_tokens > 0
+            && self.history_pruning.max_tokens < context_token_budget
+        {
+            context_token_budget = self.history_pruning.max_tokens;
+            budget_source = ContextBudgetSource::HistoryPruning;
         }
         // Capacity is a hard invariant for every positive effective budget.
         // Preserve zero as the explicit proactive-trimming disable sentinel.
-        context_token_budget = context_token_budget.min(model_context_window);
+        if model_context_window < context_token_budget {
+            context_token_budget = model_context_window;
+            budget_source = ContextBudgetSource::ModelContextWindow;
+        }
         ResolvedContextLimits {
             model_context_window,
             model_context_window_source: self.model_context_window_source,
             context_token_budget,
+            budget_source,
         }
     }
 
@@ -5406,7 +5475,12 @@ impl Config {
     /// `intercept_operator_signature`. Unknown/disabled agents have no
     /// teachers.
     #[must_use]
-    pub fn is_agent_teacher(&self, agent_alias: &str, sender: &str, platform_sender_id: Option<&str>) -> bool {
+    pub fn is_agent_teacher(
+        &self,
+        agent_alias: &str,
+        sender: &str,
+        platform_sender_id: Option<&str>,
+    ) -> bool {
         let Some(agent) = self.agents.get(agent_alias) else {
             return false;
         };
@@ -5414,8 +5488,7 @@ impl Config {
             return false;
         }
         agent.teachers.iter().any(|teacher| {
-            teacher == sender
-                || platform_sender_id.is_some_and(|platform| platform == teacher)
+            teacher == sender || platform_sender_id.is_some_and(|platform| platform == teacher)
         })
     }
 
@@ -31578,6 +31651,234 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn budget_source_identifies_each_winning_constraint() {
+        use super::{ContextBudgetSource, ModelContextWindowSource, ResolvedRuntime};
+
+        let history_pruning = |max_tokens: usize| crate::scattered_types::HistoryPrunerConfig {
+            enabled: true,
+            max_tokens,
+        };
+
+        // Disabled sentinel wins over ratio, pruning, and capacity.
+        let limits = ResolvedRuntime {
+            model_context_window: 100_000,
+            max_context_tokens: Some(0),
+            context_compact_ratio: Some(0.5),
+            history_pruning: history_pruning(10_000),
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(limits.context_token_budget, 0);
+        assert_eq!(limits.budget_source, ContextBudgetSource::Disabled);
+        assert_eq!(limits.budget_source.as_str(), "disabled");
+        assert_eq!(limits.budget_source.to_string(), "disabled");
+
+        // Explicit ceiling caps the ratio-scaled budget.
+        let limits = ResolvedRuntime {
+            model_context_window: 100_000,
+            max_context_tokens: Some(30_000),
+            context_compact_ratio: Some(0.5),
+            history_pruning: history_pruning(40_000),
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(limits.context_token_budget, 30_000);
+        assert_eq!(limits.budget_source, ContextBudgetSource::MaxContextTokens);
+        assert_eq!(limits.budget_source.as_str(), "max_context_tokens");
+
+        // Ratio wins when neither the explicit ceiling nor pruning lowers it.
+        let limits = ResolvedRuntime {
+            model_context_window: 100_000,
+            max_context_tokens: Some(80_000),
+            context_compact_ratio: Some(0.5),
+            history_pruning: history_pruning(90_000),
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(limits.context_token_budget, 50_000);
+        assert_eq!(
+            limits.budget_source,
+            ContextBudgetSource::ContextCompactRatio
+        );
+        assert_eq!(limits.budget_source.as_str(), "context_compact_ratio");
+
+        // History pruning caps an explicit absolute budget.
+        let limits = ResolvedRuntime {
+            model_context_window: 262_144,
+            max_context_tokens: Some(30_000),
+            history_pruning: history_pruning(8_192),
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(limits.context_token_budget, 8_192);
+        assert_eq!(limits.budget_source, ContextBudgetSource::HistoryPruning);
+        assert_eq!(limits.budget_source.as_str(), "history_pruning");
+
+        // History pruning below a larger configured window still wins.
+        let limits = ResolvedRuntime {
+            model_context_window: 262_144,
+            model_context_window_source: ModelContextWindowSource::Configured,
+            max_context_tokens: Some(300_000),
+            history_pruning: history_pruning(180_000),
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(limits.context_token_budget, 180_000);
+        assert_eq!(limits.budget_source, ContextBudgetSource::HistoryPruning);
+
+        // Capacity clamps the budget once pruning no longer lowers it.
+        let limits = ResolvedRuntime {
+            model_context_window: 262_144,
+            model_context_window_source: ModelContextWindowSource::Configured,
+            max_context_tokens: Some(300_000),
+            history_pruning: history_pruning(300_000),
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(limits.context_token_budget, 262_144);
+        assert_eq!(
+            limits.budget_source,
+            ContextBudgetSource::ModelContextWindow
+        );
+        assert_eq!(limits.budget_source.as_str(), "model_context_window");
+
+        // Unconfigured provider capacity raises its stub window to the explicit
+        // budget while pruning still reports the winning budget rule.
+        let limits = ResolvedRuntime {
+            model_context_window: 0,
+            max_context_tokens: Some(100_000),
+            history_pruning: history_pruning(60_000),
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(limits.model_context_window, 100_000);
+        assert_eq!(
+            limits.model_context_window_source,
+            ModelContextWindowSource::CompatibilityFallback
+        );
+        assert_eq!(limits.context_token_budget, 60_000);
+        assert_eq!(limits.budget_source, ContextBudgetSource::HistoryPruning);
+
+        // Legacy default stands against a large window or clamps to a small one.
+        let large_window = ResolvedRuntime {
+            model_context_window: 200_000,
+            model_context_window_source: ModelContextWindowSource::Configured,
+            history_pruning: history_pruning(0),
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(large_window.context_token_budget, 32_000);
+        assert_eq!(
+            large_window.budget_source,
+            ContextBudgetSource::LegacyDefault
+        );
+        assert_eq!(large_window.budget_source.as_str(), "legacy_default");
+
+        let small_window = ResolvedRuntime {
+            model_context_window: 8_000,
+            model_context_window_source: ModelContextWindowSource::Configured,
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(small_window.context_token_budget, 8_000);
+        assert_eq!(
+            small_window.budget_source,
+            ContextBudgetSource::ModelContextWindow
+        );
+
+        // Exact ties keep the earlier rule in the resolution order.
+        let ratio_ceiling_tie = ResolvedRuntime {
+            model_context_window: 100_000,
+            max_context_tokens: Some(50_000),
+            context_compact_ratio: Some(0.5),
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(ratio_ceiling_tie.context_token_budget, 50_000);
+        assert_eq!(
+            ratio_ceiling_tie.budget_source,
+            ContextBudgetSource::ContextCompactRatio
+        );
+
+        let pruning_tie = ResolvedRuntime {
+            model_context_window: 100_000,
+            max_context_tokens: Some(30_000),
+            history_pruning: history_pruning(30_000),
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(pruning_tie.context_token_budget, 30_000);
+        assert_eq!(
+            pruning_tie.budget_source,
+            ContextBudgetSource::MaxContextTokens
+        );
+
+        let capacity_tie = ResolvedRuntime {
+            model_context_window: 100_000,
+            max_context_tokens: Some(100_000),
+            ..ResolvedRuntime::default()
+        }
+        .context_limits();
+        assert_eq!(capacity_tie.context_token_budget, 100_000);
+        assert_eq!(
+            capacity_tie.budget_source,
+            ContextBudgetSource::MaxContextTokens
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn resolved_route_limits_carry_budget_source_from_runtime_profile() {
+        use super::{AliasedAgentConfig, Config, RuntimeProfileConfig};
+
+        let mut cfg = Config::default();
+        let provider = cfg
+            .providers
+            .models
+            .ensure("anthropic", "clod")
+            .expect("known model provider type");
+        provider.model = Some("claude-opus-5-5".to_string());
+        provider.context_window = Some(262_144);
+        cfg.runtime_profiles.insert(
+            "pruned".to_string(),
+            RuntimeProfileConfig {
+                max_context_tokens: Some(30_000),
+                history_pruning: crate::scattered_types::HistoryPrunerConfig {
+                    enabled: true,
+                    max_tokens: 8_192,
+                },
+                ..RuntimeProfileConfig::default()
+            },
+        );
+        cfg.agents.insert(
+            "zerocode".to_string(),
+            AliasedAgentConfig {
+                enabled: true,
+                runtime_profile: "pruned".into(),
+                model_provider: "anthropic.clod".into(),
+                ..AliasedAgentConfig::default()
+            },
+        );
+
+        let limits =
+            cfg.resolved_context_limits_for_route("zerocode", "anthropic.clod", "claude-opus-5-5");
+        assert_eq!(limits.context_token_budget, 8_192);
+        assert_eq!(
+            limits.budget_source,
+            super::ContextBudgetSource::HistoryPruning
+        );
+        assert_eq!(limits.budget_source.as_str(), "history_pruning");
+
+        cfg.runtime_profiles
+            .get_mut("pruned")
+            .expect("profile exists")
+            .max_context_tokens = Some(0);
+        let limits =
+            cfg.resolved_context_limits_for_route("zerocode", "anthropic.clod", "claude-opus-5-5");
+        assert_eq!(limits.context_token_budget, 0);
+        assert_eq!(limits.budget_source, super::ContextBudgetSource::Disabled);
+    }
+
+    #[::core::prelude::v1::test]
     fn compatibility_fallback_limits_honor_explicit_budget_above_the_stub() {
         use super::{
             ModelContextWindowSource, ResolvedContextLimits, ResolvedModelContextWindow,
@@ -31587,6 +31888,7 @@ mod tests {
         // Zero stays the proactive-trimming disable sentinel.
         let limits = ResolvedContextLimits::legacy_fallback(0);
         assert_eq!(limits.context_token_budget, 0);
+        assert_eq!(limits.budget_source, super::ContextBudgetSource::Disabled);
         assert_eq!(
             limits.model_context_window,
             UNCONFIGURED_CONTEXT_WINDOW_FALLBACK
@@ -31595,6 +31897,10 @@ mod tests {
         // A budget below the stub is preserved against the stub.
         let limits = ResolvedContextLimits::legacy_fallback(16_000);
         assert_eq!(limits.context_token_budget, 16_000);
+        assert_eq!(
+            limits.budget_source,
+            super::ContextBudgetSource::LegacyDefault
+        );
         assert_eq!(
             limits.model_context_window,
             UNCONFIGURED_CONTEXT_WINDOW_FALLBACK
@@ -31605,6 +31911,10 @@ mod tests {
         let limits = ResolvedContextLimits::legacy_fallback(1_000_000);
         assert_eq!(limits.context_token_budget, 1_000_000);
         assert_eq!(limits.model_context_window, 1_000_000);
+        assert_eq!(
+            limits.budget_source,
+            super::ContextBudgetSource::LegacyDefault
+        );
         assert_eq!(
             limits.model_context_window_source,
             ModelContextWindowSource::CompatibilityFallback
@@ -31621,6 +31931,10 @@ mod tests {
         );
         assert_eq!(limits.context_token_budget, 8_000);
         assert_eq!(limits.model_context_window, 8_000);
+        assert_eq!(
+            limits.budget_source,
+            super::ContextBudgetSource::ModelContextWindow
+        );
         assert_eq!(limits.configured_model_context_window(), Some(8_000));
 
         // Binding to the compatibility stub honors the budget.
@@ -31633,6 +31947,10 @@ mod tests {
         );
         assert_eq!(limits.context_token_budget, 1_000_000);
         assert_eq!(limits.model_context_window, 1_000_000);
+        assert_eq!(
+            limits.budget_source,
+            super::ContextBudgetSource::LegacyDefault
+        );
     }
 
     /// Mirrors the reported operator setup: a provider profile that declares `model`

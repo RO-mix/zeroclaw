@@ -598,6 +598,7 @@ mod tests {
             model_context_window_source:
                 zeroclaw_config::schema::ModelContextWindowSource::Configured,
             context_token_budget: 150_000,
+            budget_source: zeroclaw_config::schema::ContextBudgetSource::MaxContextTokens,
         };
         let mut fold = TurnUsageFold::default();
         fold.apply(&usage("a.primary", "m1", None, None, None, true));

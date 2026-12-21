@@ -13319,6 +13319,7 @@ mod tests {
                 context_token_budget: 160_000,
                 model_context_window_source:
                     zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                budget_source: zeroclaw_config::schema::ContextBudgetSource::ContextCompactRatio,
             }
         }));
 
@@ -20792,6 +20793,7 @@ mod tests {
                 context_token_budget: 180_000,
                 model_context_window_source:
                     zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                budget_source: zeroclaw_config::schema::ContextBudgetSource::ContextCompactRatio,
             }
         }));
 
@@ -22458,18 +22460,23 @@ model_provider = "custom.only"
                     context_token_budget: 180_000,
                     model_context_window_source:
                         zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                    budget_source:
+                        zeroclaw_config::schema::ContextBudgetSource::ContextCompactRatio,
                 },
                 ("ollama.small", "small") => zeroclaw_config::schema::ResolvedContextLimits {
                     model_context_window: 8_000,
                     context_token_budget: 7_200,
                     model_context_window_source:
                         zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                    budget_source:
+                        zeroclaw_config::schema::ContextBudgetSource::ContextCompactRatio,
                 },
                 _ => zeroclaw_config::schema::ResolvedContextLimits {
                     model_context_window: 32_000,
                     context_token_budget: 32_000,
                     model_context_window_source:
                         zeroclaw_config::schema::ModelContextWindowSource::CompatibilityFallback,
+                    budget_source: zeroclaw_config::schema::ContextBudgetSource::LegacyDefault,
                 },
             }
         }));
@@ -22493,6 +22500,7 @@ model_provider = "custom.only"
                 context_token_budget: 7_200,
                 model_context_window_source:
                     zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                budget_source: zeroclaw_config::schema::ContextBudgetSource::ContextCompactRatio,
             },
             "provider/model and their limits must change as one session state transition"
         );

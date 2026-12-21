@@ -9,7 +9,8 @@ use crate::{SafeguardFallbackKind, SafeguardFallbackNotice};
 use std::collections::HashMap;
 use zeroclaw_api::agent::{TokenCountSource, TurnEvent};
 use zeroclaw_config::schema::{
-    ModelContextWindowSource, ResolvedContextLimits, UNCONFIGURED_CONTEXT_WINDOW_FALLBACK,
+    ContextBudgetSource, ModelContextWindowSource, ResolvedContextLimits,
+    UNCONFIGURED_CONTEXT_WINDOW_FALLBACK,
 };
 
 /// Per-provider usage snapshot in a turn's `usage_by_provider` breakdown.
@@ -259,6 +260,7 @@ pub fn done_frame_context_limits(
                 model_context_window: UNCONFIGURED_CONTEXT_WINDOW_FALLBACK,
                 context_token_budget: 0,
                 model_context_window_source: ModelContextWindowSource::CompatibilityFallback,
+                budget_source: ContextBudgetSource::Disabled,
             }),
         ),
     }
@@ -486,6 +488,7 @@ mod tests {
             model_context_window: 8_000,
             context_token_budget: 7_200,
             model_context_window_source: ModelContextWindowSource::Configured,
+            budget_source: ContextBudgetSource::ContextCompactRatio,
         };
         assert_eq!(
             done_frame_context_limits(Some(final_limits), Some(180_000), Some(200_000), None),
@@ -496,6 +499,7 @@ mod tests {
             model_context_window: UNCONFIGURED_CONTEXT_WINDOW_FALLBACK,
             context_token_budget: 16_000,
             model_context_window_source: ModelContextWindowSource::CompatibilityFallback,
+            budget_source: ContextBudgetSource::MaxContextTokens,
         };
         assert_eq!(
             resolve_done_context_limits(None, None, fallback),

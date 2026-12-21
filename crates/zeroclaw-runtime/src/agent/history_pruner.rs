@@ -40,6 +40,27 @@ impl PrunedOrphans {
     }
 }
 
+/// Stage that triggered an orphaned tool-message sweep, recorded in WARN logs
+/// so operators can tell an upstream trim/reload split from a true stray result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrphanSweepSource {
+    WholeTurnTrim,
+    ToolCollapse,
+    SessionReload,
+    Preflight,
+}
+
+impl OrphanSweepSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WholeTurnTrim => "whole_turn_trim",
+            Self::ToolCollapse => "tool_collapse",
+            Self::SessionReload => "session_reload",
+            Self::Preflight => "preflight",
+        }
+    }
+}
+
 pub fn remove_orphaned_tool_messages(messages: &mut Vec<ChatMessage>) -> PrunedOrphans {
     let mut outcome = PrunedOrphans::default();
     let mut i = 0;

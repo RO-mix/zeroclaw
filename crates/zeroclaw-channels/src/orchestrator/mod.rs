@@ -4546,8 +4546,24 @@ fn append_sender_turn(
         .unwrap_or_else(|e| e.into_inner());
     let turns = histories.get_or_insert_mut(sender_key.to_string(), Vec::new);
     turns.push(turn);
-    while turns.len() > max_history {
-        turns.remove(0);
+    let has_crumb = ctx
+        .history_crumb_flags
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&sender_key.to_string())
+        .copied()
+        .unwrap_or(false);
+    let trimmed = zeroclaw_runtime::agent::history_trim::trim_to_recent_message_cap(
+        std::mem::take(turns),
+        max_history,
+        has_crumb,
+    );
+    *turns = trimmed.history;
+    if trimmed.crumb_consumed {
+        ctx.history_crumb_flags
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .put(sender_key.to_string(), false);
     }
     Some(turns.clone())
 }
@@ -4613,8 +4629,24 @@ fn append_bound_exchange(
             .unwrap_or_else(|e| e.into_inner());
         let turns = histories.get_or_insert_mut(sender_key.to_string(), Vec::new);
         turns.extend(messages[..kept].iter().cloned());
-        while turns.len() > max_history {
-            turns.remove(0);
+        let has_crumb = ctx
+            .history_crumb_flags
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&sender_key.to_string())
+            .copied()
+            .unwrap_or(false);
+        let trimmed = zeroclaw_runtime::agent::history_trim::trim_to_recent_message_cap(
+            std::mem::take(turns),
+            max_history,
+            has_crumb,
+        );
+        *turns = trimmed.history;
+        if trimmed.crumb_consumed {
+            ctx.history_crumb_flags
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .put(sender_key.to_string(), false);
         }
     }
 
@@ -4705,7 +4737,12 @@ impl zeroclaw_api::conversation_binding::ConversationBindingOwner for ChannelCon
                     })?;
                 let cap = channel_history_cap(&self.ctx);
                 if turns.len() > cap {
-                    turns.drain(..turns.len() - cap);
+                    let trimmed = zeroclaw_runtime::agent::history_trim::trim_to_recent_message_cap(
+                        std::mem::take(&mut turns),
+                        cap,
+                        crumb_recorded,
+                    );
+                    turns = trimmed.history;
                 }
                 (turns, crumb_recorded)
             }
@@ -17857,7 +17894,12 @@ fn hydrate_session_transcript(
     });
     let truncated = msgs.len() > MAX_CHANNEL_HISTORY;
     if truncated {
-        msgs.drain(..msgs.len() - MAX_CHANNEL_HISTORY);
+        let trimmed = zeroclaw_runtime::agent::history_trim::trim_to_recent_message_cap(
+            std::mem::take(&mut msgs),
+            MAX_CHANNEL_HISTORY,
+            durable_crumb.unwrap_or(marker_present_pre_drain),
+        );
+        msgs = trimmed.history;
     }
 
     let mut orphan_closed = false;
@@ -18790,7 +18832,7 @@ pub async fn start_channels_with_authority_and_plugin_webhooks(
             let pruned =
                 zeroclaw_runtime::agent::history_pruner::remove_orphaned_tool_messages(&mut msgs);
             if !pruned.is_empty() {
-                ::zeroclaw_log::record!(WARN, ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note).with_outcome(::zeroclaw_log::EventOutcome::Unknown).with_attrs(::serde_json::json!({"category": "agent", "agent_alias": owner_agent.as_deref().unwrap_or(""), "channel": m.channel_id.as_deref().unwrap_or(""), "session_key": m.key, "removed": pruned.removed, "orphan_tool_call_ids": pruned.orphan_tool_call_ids})), "removed orphaned tool messages from restored history (tool_use/tool_result pairing inconsistency auto-healed)");
+                ::zeroclaw_log::record!(WARN, ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note).with_outcome(::zeroclaw_log::EventOutcome::Unknown).with_attrs(::serde_json::json!({"category": "agent", "agent_alias": owner_agent.as_deref().unwrap_or(""), "channel": m.channel_id.as_deref().unwrap_or(""), "session_key": m.key, "removed": pruned.removed, "orphan_tool_call_ids": pruned.orphan_tool_call_ids, "source": zeroclaw_runtime::agent::history_pruner::OrphanSweepSource::SessionReload.as_str()})), "removed orphaned tool messages from restored history (tool_use/tool_result pairing inconsistency auto-healed)");
             }
             target_ctx
                 .history_crumb_flags
@@ -26405,6 +26447,241 @@ api_key = "anthropic-key"
             MAX_CHANNEL_HISTORY,
             "the durable transcript must be truncated together with the flag, \
              so a later restart does not reload the marker this pass dropped"
+        );
+    }
+
+    #[test]
+    fn hydration_cap_drops_whole_turns_instead_of_orphaning_tool_results() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = zeroclaw_infra::session_store::SessionStore::new(tmp.path()).unwrap();
+        let sender = "chan_capped_tool_turn".to_string();
+        let call = ChatMessage::assistant(
+            r#"{"content":null,"tool_calls":[{"id":"call_1","name":"shell","arguments":"{}"},{"id":"call_2","name":"shell","arguments":"{}"}]}"#,
+        );
+        for (role, content) in [
+            ("user", "old multi-step request".to_string()),
+            ("assistant", call.content),
+            (
+                "tool",
+                r#"{"tool_call_id":"call_1","content":"first secret output"}"#.to_string(),
+            ),
+            (
+                "tool",
+                r#"{"tool_call_id":"call_2","content":"second secret output"}"#.to_string(),
+            ),
+            ("assistant", "old multi-step reply".to_string()),
+        ] {
+            store
+                .append(
+                    &sender,
+                    &ChatMessage {
+                        role: role.to_string(),
+                        content,
+                    },
+                )
+                .unwrap();
+        }
+        // 24 two-message turns bring the durable length to 53, so a raw
+        // `len - MAX_CHANNEL_HISTORY` drain cuts at index 3: the second
+        // tool result loses the assistant call that issued it.
+        for i in 0..24 {
+            store
+                .append(&sender, &ChatMessage::user(format!("turn {i}")))
+                .unwrap();
+            store
+                .append(&sender, &ChatMessage::assistant(format!("reply {i}")))
+                .unwrap();
+        }
+        store.set_session_trim_breadcrumb(&sender, false).unwrap();
+
+        let hydrated = hydrate_session_transcript(&store, &sender)
+            .expect("reconciliation must succeed")
+            .expect("session must hydrate");
+        let mut swept = hydrated.messages.clone();
+        let orphans =
+            zeroclaw_runtime::agent::history_pruner::remove_orphaned_tool_messages(&mut swept);
+
+        assert_eq!(
+            orphans.removed, 0,
+            "hydration must trim whole turns, never leaving orphaned tool results"
+        );
+        assert_eq!(
+            hydrated
+                .messages
+                .iter()
+                .map(|m| (&m.role, &m.content))
+                .collect::<Vec<_>>(),
+            swept
+                .iter()
+                .map(|m| (&m.role, &m.content))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(hydrated.messages[0].role, "user");
+    }
+
+    #[test]
+    fn channel_history_cap_keeps_multistep_tool_turn_whole_or_drops_it_whole() {
+        use zeroclaw_infra::session_backend::SessionBackend;
+        use zeroclaw_infra::session_store::SessionStore;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let backend: Arc<dyn SessionBackend> = Arc::new(SessionStore::new(tmp.path()).unwrap());
+        let sender = "chan_live_cap_tool_turn".to_string();
+        let mut ctx = test_channel_ctx_with_backend(backend);
+        Arc::get_mut(&mut ctx)
+            .expect("sole owner right after construction")
+            .agent_cfg = Arc::new({
+            let mut cfg = zeroclaw_config::schema::AliasedAgentConfig::default();
+            cfg.resolved.max_history_messages = 7;
+            cfg
+        });
+
+        let multi_step = vec![
+            ChatMessage::user("multi-step request"),
+            ChatMessage::assistant(
+                r#"{"content":null,"tool_calls":[{"id":"c1","name":"shell","arguments":"{}"},{"id":"c2","name":"shell","arguments":"{}"}]}"#,
+            ),
+            ChatMessage::tool(r#"{"tool_call_id":"c1","content":"r1"}"#),
+            ChatMessage::tool(r#"{"tool_call_id":"c2","content":"r2"}"#),
+            ChatMessage::assistant("multi-step reply"),
+        ];
+        let mut seeded = vec![
+            ChatMessage::user("first request"),
+            ChatMessage::assistant("first reply"),
+        ];
+        seeded.extend(multi_step.clone());
+        ctx.conversation_histories
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(sender.clone(), seeded);
+
+        for next in [
+            ChatMessage::user("second request"),
+            ChatMessage::assistant("second reply"),
+        ] {
+            let cached = append_sender_turn(ctx.as_ref(), &sender, next).unwrap();
+            let mut swept = cached.clone();
+            assert_eq!(
+                zeroclaw_runtime::agent::history_pruner::remove_orphaned_tool_messages(&mut swept)
+                    .removed,
+                0
+            );
+            assert!(
+                cached
+                    .windows(2)
+                    .any(|w| w[0].content.contains("\"c1\"") && w[1].content.contains("\"c1\"")),
+                "a multi-step turn must stay whole while retained: {:?}",
+                cached.iter().map(|m| &m.role).collect::<Vec<_>>()
+            );
+        }
+
+        for next in [
+            ChatMessage::user("third request"),
+            ChatMessage::assistant("third reply"),
+        ] {
+            let cached = append_sender_turn(ctx.as_ref(), &sender, next).unwrap();
+            let mut swept = cached.clone();
+            assert_eq!(
+                zeroclaw_runtime::agent::history_pruner::remove_orphaned_tool_messages(&mut swept)
+                    .removed,
+                0
+            );
+        }
+        let cached = ctx
+            .conversation_histories
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .peek(&sender)
+            .unwrap()
+            .clone();
+        assert!(
+            !cached.iter().any(|m| m.content.contains("\"c1\"")),
+            "once evicted, the multi-step turn must be dropped whole"
+        );
+    }
+
+    #[test]
+    fn append_sender_turn_clears_consumed_crumb_flag_and_keeps_later_turns_whole() {
+        use zeroclaw_infra::session_backend::SessionBackend;
+        use zeroclaw_infra::session_store::SessionStore;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let backend: Arc<dyn SessionBackend> = Arc::new(SessionStore::new(tmp.path()).unwrap());
+        let sender = "chan_live_cap_crumb_flag".to_string();
+        let mut ctx = test_channel_ctx_with_backend(backend);
+        Arc::get_mut(&mut ctx)
+            .expect("sole owner right after construction")
+            .agent_cfg = Arc::new({
+            let mut cfg = zeroclaw_config::schema::AliasedAgentConfig::default();
+            cfg.resolved.max_history_messages = 3;
+            cfg
+        });
+
+        let seeded = vec![
+            zeroclaw_runtime::agent::history_trim::breadcrumb(),
+            ChatMessage::user("huge request 1"),
+            ChatMessage::assistant("huge reply 1"),
+        ];
+        ctx.conversation_histories
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(sender.clone(), seeded);
+        ctx.history_crumb_flags
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .put(sender.clone(), true);
+
+        // The oversized retained turn drops zero whole turns, but the leading
+        // crumb is consumed to fit the cap, so the flag must clear with it.
+        let cached =
+            append_sender_turn(ctx.as_ref(), &sender, ChatMessage::user("huge request 2")).unwrap();
+        assert_eq!(
+            cached
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>(),
+            vec!["huge request 1", "huge reply 1", "huge request 2"]
+        );
+        assert_eq!(
+            ctx.history_crumb_flags
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&sender)
+                .copied(),
+            Some(false),
+            "consuming the leading crumb must clear the owner flag even when no whole turn dropped"
+        );
+
+        for msg in [
+            ChatMessage::assistant(
+                r#"{"content":null,"tool_calls":[{"id":"c1","name":"shell","arguments":"{}"},{"id":"c2","name":"shell","arguments":"{}"}]}"#,
+            ),
+            ChatMessage::tool(r#"{"tool_call_id":"c1","content":"r1"}"#),
+            ChatMessage::tool(r#"{"tool_call_id":"c2","content":"r2"}"#),
+            ChatMessage::assistant("reply 2"),
+        ] {
+            let cached = append_sender_turn(ctx.as_ref(), &sender, msg).unwrap();
+            let mut swept = cached.clone();
+            assert_eq!(
+                zeroclaw_runtime::agent::history_pruner::remove_orphaned_tool_messages(&mut swept)
+                    .removed,
+                0,
+                "later appends must drop only whole turns"
+            );
+        }
+        let cached = ctx
+            .conversation_histories
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .peek(&sender)
+            .unwrap()
+            .clone();
+        assert_eq!(cached[0].content, "huge request 2");
+        assert!(
+            cached.iter().any(|m| m.content.contains("\"c1\""))
+                && cached.iter().any(|m| m.content.contains("\"c2\"")),
+            "the retained multi-step turn keeps both calls and results: {:?}",
+            cached.iter().map(|m| &m.role).collect::<Vec<_>>()
         );
     }
 

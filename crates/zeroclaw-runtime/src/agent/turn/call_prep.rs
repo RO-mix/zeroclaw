@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use zeroclaw_api::attribution::ToolProvenance;
 use zeroclaw_api::hook::ToolCallHookContext;
+use zeroclaw_api::model_provider::ToolArgsErrorKind;
 use zeroclaw_api::turn_stop::{TurnStop, TurnStopCode};
 use zeroclaw_tool_call_parser::{ParsedToolCall, canonicalize_json_for_tool_signature};
 
@@ -213,6 +214,57 @@ pub(crate) async fn prepare_tool_calls(
     let mut retained_hook_contexts: Vec<(ToolCallHookContext, String)> = Vec::new();
 
     for (idx, call) in tool_calls.iter().enumerate() {
+        if let Some(arguments_error) = call.arguments_error {
+            let tool_name = call.name.clone();
+            let message = match arguments_error {
+                ToolArgsErrorKind::InvalidJson => format!(
+                    "Tool call '{tool_name}' rejected: arguments must be a valid JSON object, but the payload is not valid JSON. Re-issue the call with a JSON object."
+                ),
+                ToolArgsErrorKind::NotObject => format!(
+                    "Tool call '{tool_name}' rejected: arguments must be a JSON object, but a non-object JSON value was provided. Re-issue the call with a JSON object."
+                ),
+            };
+            ::zeroclaw_log::record!(
+                WARN,
+                ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Reject)
+                    .with_category(::zeroclaw_log::EventCategory::Tool)
+                    .with_outcome(::zeroclaw_log::EventOutcome::Failure)
+                    .with_attrs(::serde_json::json!({
+                        "model": ctx.model,
+                        "iteration": iteration + 1,
+                        "tool": tool_name,
+                        "tool_call_id": call.tool_call_id,
+                        "error_key": arguments_error.error_key(),
+                        "arguments_error": arguments_error,
+                        "trace_id": ctx.turn_id,
+                    })),
+                "tool_call_result"
+            );
+            if let Some(tx) = ctx.on_delta {
+                let _ = tx
+                    .send(StreamDelta::Status(format!(
+                        "\u{274c} {}: {}\n",
+                        tool_name,
+                        truncate_with_ellipsis(&scrub_credentials(&message), 200)
+                    )))
+                    .await;
+            }
+            let outcome = ToolExecutionOutcome {
+                output: message.clone(),
+                attachments: Vec::new(),
+                success: false,
+                error_reason: Some(message),
+                duration: Duration::ZERO,
+                receipt: None,
+                output_data: None,
+            };
+            if let Some(tx) = ctx.event_tx {
+                emit_tool_call_pair(tx, call, &outcome).await;
+            }
+            ordered_results[idx] = Some((call.name.clone(), call.tool_call_id.clone(), outcome));
+            continue;
+        }
+
         // ── Hook: before_tool_call (modifying) ──────────
         let mut tool_name = call.name.clone();
         let mut tool_args = call.arguments.clone();
@@ -517,6 +569,7 @@ pub(crate) async fn prepare_tool_calls(
             name: tool_name.clone(),
             arguments: tool_args.clone(),
             tool_call_id: call.tool_call_id.clone(),
+            arguments_error: None,
         });
         // Pin the resolved id onto the executable call so the pending ToolCall
         // and the terminal ToolResult (both emitted by the executor at dispatch
@@ -526,6 +579,7 @@ pub(crate) async fn prepare_tool_calls(
             name: tool_name,
             arguments: tool_args,
             tool_call_id: Some(call_id),
+            arguments_error: None,
         });
     }
 
@@ -539,7 +593,7 @@ pub(crate) async fn prepare_tool_calls(
 
 #[cfg(test)]
 mod tests {
-    use super::{PreparedToolCalls, prepare_tool_calls};
+    use super::{PreparedToolCalls, ToolArgsErrorKind, prepare_tool_calls};
     use crate::agent::tool_execution::ToolExecutionOutcome;
     use crate::agent::turn::context::TurnCtx;
     use crate::agent::turn::post_exec::record_executed_outcomes;
@@ -654,6 +708,7 @@ mod tests {
             name: tool_name.to_string(),
             arguments: serde_json::json!({"action": "run"}),
             tool_call_id: Some("call-1".to_string()),
+            arguments_error: None,
         }];
         let mut seen = HashSet::new();
         let mut prompt_seen = HashSet::new();
@@ -836,6 +891,7 @@ mod tests {
             name: name.to_string(),
             arguments,
             tool_call_id: Some(tool_call_id.to_string()),
+            arguments_error: None,
         }
     }
 
@@ -1102,6 +1158,212 @@ mod tests {
             ],
             "a denial that prevents execution abandons the context instead of leaving it pending"
         );
+    }
+
+    struct CountingTool {
+        name: String,
+        executions: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Attributable for CountingTool {
+        fn role(&self) -> zeroclaw_api::attribution::Role {
+            zeroclaw_api::attribution::Role::Tool(zeroclaw_api::attribution::ToolKind::Plugin)
+        }
+
+        fn alias(&self) -> &str {
+            &self.name
+        }
+    }
+
+    #[async_trait]
+    impl Tool for CountingTool {
+        fn name(&self) -> &str {
+            &self.name
+        }
+
+        fn description(&self) -> &str {
+            "counting test tool"
+        }
+
+        fn parameters_schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+
+        async fn execute(&self, _args: serde_json::Value) -> anyhow::Result<ToolResult> {
+            self.executions
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(ToolResult {
+                success: true,
+                output: "ok".into(),
+                error: None,
+            })
+        }
+    }
+
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn invalid_tool_arguments_rejected_before_hooks_approval_and_execution() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let _writer_guard = zeroclaw_log::__private_test_writer_lock();
+        let _hook_guard = zeroclaw_log::__private_test_hook_lock();
+        zeroclaw_log::try_install_capture_subscriber();
+        let mut rx = zeroclaw_log::subscribe_or_install();
+        while rx.try_recv().is_ok() {}
+
+        let observer = NoopObserver;
+        let pacing = PacingConfig::default();
+        let (tx, _rx) = mpsc::channel(8);
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut runner = crate::hooks::HookRunner::new();
+        runner.register(Box::new(LifecycleRecorder {
+            events: Arc::clone(&events),
+            cancel_before_for: Vec::new(),
+        }));
+        let risk_profile = zeroclaw_config::schema::RiskProfileConfig {
+            auto_approve: vec!["allowed_tool".to_string()],
+            always_ask: vec!["delegate".to_string()],
+            ..Default::default()
+        };
+        let approval =
+            crate::approval::ApprovalManager::for_non_interactive_backchannel(&risk_profile);
+        let approval_requests = Arc::new(AtomicUsize::new(0));
+        let channel = CountingDenyChannel(Arc::clone(&approval_requests));
+        let ctx = TurnCtx {
+            channel: Some(&channel),
+            channel_reply_target: Some("operator"),
+            ..lifecycle_ctx(&observer, &pacing, &tx, Some(&approval), Some(&runner))
+        };
+
+        let executions = Arc::new(AtomicUsize::new(0));
+        let mut registry: Vec<Box<dyn Tool>> = vec![Box::new(CountingTool {
+            name: "delegate".to_string(),
+            executions: Arc::clone(&executions),
+        })];
+        registry.extend(stub_tools(&["allowed_tool"]));
+
+        let mut bad_json = parsed_call("delegate", serde_json::json!({}), "call-bad-json");
+        bad_json.arguments_error = Some(ToolArgsErrorKind::InvalidJson);
+        let mut not_object = parsed_call("delegate", serde_json::json!({}), "call-not-object");
+        not_object.arguments_error = Some(ToolArgsErrorKind::NotObject);
+        let empty = parsed_call("allowed_tool", serde_json::json!({}), "call-empty");
+        let valid = parsed_call(
+            "allowed_tool",
+            serde_json::json!({"agent": "researcher"}),
+            "call-valid",
+        );
+        let calls = [bad_json, not_object, empty, valid];
+        let mut seen = HashSet::new();
+        let mut prompt_seen = HashSet::new();
+        let prepared = prepare_tool_calls(
+            &ctx,
+            &registry,
+            None,
+            &[],
+            &calls,
+            &mut seen,
+            &mut prompt_seen,
+            0,
+            true,
+        )
+        .await
+        .expect("invalid arguments must be settled as outcomes, not abort preparation");
+
+        assert_eq!(prepared.executable_indices, vec![2, 3]);
+        assert!(prepared.ordered_results[2].is_none());
+        assert!(prepared.ordered_results[3].is_none());
+        assert_eq!(executions.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                "before:allowed_tool:test-turn:0:2".to_string(),
+                "before:allowed_tool:test-turn:0:3".to_string(),
+            ],
+            "before hooks run only for valid calls; rejected delegate calls never reach hooks"
+        );
+
+        for (idx, expected_id) in [(0, "call-bad-json"), (1, "call-not-object")] {
+            let (name, tool_call_id, outcome) = prepared.ordered_results[idx]
+                .as_ref()
+                .expect("rejected call records a paired outcome");
+            assert_eq!(name, "delegate");
+            assert_eq!(tool_call_id.as_deref(), Some(expected_id));
+            assert!(!outcome.success);
+            assert_eq!(outcome.duration, Duration::ZERO);
+            assert!(outcome.output.contains("JSON object"));
+            assert_eq!(
+                outcome.error_reason.as_deref(),
+                Some(outcome.output.as_str())
+            );
+        }
+
+        let mut observed_keys = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while observed_keys.len() < 2 && std::time::Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            match tokio::time::timeout(remaining.min(Duration::from_millis(50)), rx.recv()).await {
+                Ok(Ok(value)) => {
+                    let attrs = value.get("attributes");
+                    if let Some(key) = attrs
+                        .and_then(|a| a.get("error_key"))
+                        .and_then(|v| v.as_str())
+                        .filter(|k| k.starts_with("tool_args_"))
+                    {
+                        assert!(!value.to_string().contains("secret"));
+                        observed_keys.push((
+                            key.to_string(),
+                            attrs.and_then(|a| a.get("tool_call_id")).cloned(),
+                        ));
+                    }
+                }
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                _ => break,
+            }
+        }
+        assert!(observed_keys.contains(&(
+            "tool_args_invalid_json".to_string(),
+            Some(serde_json::json!("call-bad-json"))
+        )));
+        assert!(observed_keys.contains(&(
+            "tool_args_not_object".to_string(),
+            Some(serde_json::json!("call-not-object"))
+        )));
+        assert_eq!(
+            approval_requests.load(Ordering::SeqCst),
+            0,
+            "rejected calls must be refused before the approval gate prompts"
+        );
+
+        let control = [parsed_call(
+            "delegate",
+            serde_json::json!({"agent": "researcher"}),
+            "call-valid-delegate",
+        )];
+        let mut control_seen = HashSet::new();
+        let mut control_prompt_seen = HashSet::new();
+        let control_prepared = prepare_tool_calls(
+            &ctx,
+            &registry,
+            None,
+            &[],
+            &control,
+            &mut control_seen,
+            &mut control_prompt_seen,
+            0,
+            true,
+        )
+        .await
+        .expect("valid delegate call prepares");
+        assert_eq!(
+            approval_requests.load(Ordering::SeqCst),
+            1,
+            "a valid prompt-required delegate call reaches the approval channel"
+        );
+        let (_, _, control_outcome) = control_prepared.ordered_results[0]
+            .as_ref()
+            .expect("control call records an outcome");
+        assert!(!control_outcome.success);
+        assert!(control_outcome.output.starts_with("Denied by user."));
     }
 
     #[tokio::test]

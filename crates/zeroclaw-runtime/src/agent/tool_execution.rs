@@ -2406,6 +2406,7 @@ mod tests {
             name: "configurable_failing_tool".to_string(),
             arguments: serde_json::json!({}),
             tool_call_id: Some("call-1".to_string()),
+            arguments_error: None,
         }];
         let ordered = vec![Some((
             "configurable_failing_tool".to_string(),
@@ -2501,6 +2502,7 @@ mod tests {
             name: name.to_string(),
             arguments: serde_json::json!({}),
             tool_call_id: None,
+            arguments_error: None,
         }
     }
 

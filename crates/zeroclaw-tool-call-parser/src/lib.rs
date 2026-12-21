@@ -4,6 +4,7 @@ use regex::Regex;
 use std::{collections::HashSet, sync::LazyLock};
 
 pub use zeroclaw_api::model_provider::strip_think_tags;
+use zeroclaw_api::model_provider::{ToolArgsErrorKind, validate_raw_tool_arguments};
 
 pub mod protocol_detect;
 pub mod stream_guard;
@@ -19,6 +20,7 @@ pub struct ParsedToolCall {
     pub name: String,
     pub arguments: serde_json::Value,
     pub tool_call_id: Option<String>,
+    pub arguments_error: Option<ToolArgsErrorKind>,
 }
 
 /// Internal tool protocol envelope variants that must not be treated as
@@ -33,12 +35,24 @@ pub enum ToolProtocolEnvelopeKind {
     TaggedToolCall,
 }
 
-fn parse_arguments_value(raw: Option<&serde_json::Value>) -> serde_json::Value {
+fn parse_arguments_value(
+    raw: Option<&serde_json::Value>,
+) -> (serde_json::Value, Option<ToolArgsErrorKind>) {
+    let empty = || serde_json::Value::Object(serde_json::Map::new());
     match raw {
-        Some(serde_json::Value::String(s)) => serde_json::from_str::<serde_json::Value>(s)
-            .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new())),
-        Some(value) => value.clone(),
-        None => serde_json::Value::Object(serde_json::Map::new()),
+        Some(serde_json::Value::String(s)) => match validate_raw_tool_arguments(s) {
+            Ok(arguments) => (arguments, None),
+            Err(kind) => (empty(), Some(kind)),
+        },
+        Some(value) => {
+            let error = if value.is_object() {
+                None
+            } else {
+                Some(ToolArgsErrorKind::NotObject)
+            };
+            (value.clone(), error)
+        }
+        None => (empty(), None),
     }
 }
 
@@ -148,7 +162,7 @@ fn parse_tool_call_value(value: &serde_json::Value) -> Option<ParsedToolCall> {
             .trim();
         let name = map_tool_name_alias(raw_name).to_string();
         if !name.is_empty() {
-            let arguments = parse_arguments_value(
+            let (arguments, arguments_error) = parse_arguments_value(
                 function
                     .get("arguments")
                     .or_else(|| function.get("parameters")),
@@ -157,6 +171,7 @@ fn parse_tool_call_value(value: &serde_json::Value) -> Option<ParsedToolCall> {
                 name,
                 arguments,
                 tool_call_id,
+                arguments_error,
             });
         }
     }
@@ -173,12 +188,13 @@ fn parse_tool_call_value(value: &serde_json::Value) -> Option<ParsedToolCall> {
         return None;
     }
 
-    let arguments =
+    let (arguments, arguments_error) =
         parse_arguments_value(value.get("arguments").or_else(|| value.get("parameters")));
     Some(ParsedToolCall {
         name,
         arguments,
         tool_call_id,
+        arguments_error,
     })
 }
 
@@ -941,6 +957,7 @@ fn parse_xml_tool_calls(xml_content: &str) -> Option<Vec<ParsedToolCall>> {
             name: map_tool_name_alias(&tool_name).to_string(),
             arguments: serde_json::Value::Object(args),
             tool_call_id: None,
+            arguments_error: None,
         });
     }
 
@@ -1020,6 +1037,7 @@ fn parse_minimax_invoke_calls(response: &str) -> Option<(String, Vec<ParsedToolC
             name: map_tool_name_alias(name).to_string(),
             arguments: serde_json::Value::Object(args),
             tool_call_id: None,
+            arguments_error: None,
         });
     }
 
@@ -1406,6 +1424,7 @@ fn parse_malformed_file_write_call(input: &str) -> Option<ParsedToolCall> {
         name: "file_write".to_string(),
         arguments,
         tool_call_id: None,
+        arguments_error: None,
     })
 }
 
@@ -1487,6 +1506,7 @@ fn parse_xml_attribute_tool_calls(response: &str) -> Vec<ParsedToolCall> {
                 name: map_tool_name_alias(tool_name).to_string(),
                 arguments: serde_json::Value::Object(arguments),
                 tool_call_id: None,
+                arguments_error: None,
             });
         }
     }
@@ -1647,6 +1667,7 @@ fn parse_perl_style_tool_calls(response: &str) -> Vec<ParsedToolCall> {
                 name: map_tool_name_alias(tool_name).to_string(),
                 arguments: serde_json::Value::Object(arguments),
                 tool_call_id: None,
+                arguments_error: None,
             });
         }
     }
@@ -1692,6 +1713,7 @@ fn parse_function_call_tool_calls(response: &str) -> Vec<ParsedToolCall> {
                 name: map_tool_name_alias(tool_name).to_string(),
                 arguments: serde_json::Value::Object(arguments),
                 tool_call_id: None,
+                arguments_error: None,
             });
         }
     }
@@ -1981,6 +2003,7 @@ fn parse_glm_shortened_body(body: &str) -> Option<ParsedToolCall> {
             name: tool_name.to_string(),
             arguments: serde_json::Value::Object(args),
             tool_call_id: None,
+            arguments_error: None,
         });
     }
 
@@ -2011,6 +2034,7 @@ fn parse_glm_shortened_body(body: &str) -> Option<ParsedToolCall> {
                 name: tool_name.to_string(),
                 arguments: serde_json::Value::Object(args),
                 tool_call_id: None,
+                arguments_error: None,
             });
         }
     }
@@ -2037,6 +2061,7 @@ fn parse_glm_shortened_body(body: &str) -> Option<ParsedToolCall> {
             name: tool_name.to_string(),
             arguments,
             tool_call_id: None,
+            arguments_error: None,
         });
     }
 
@@ -2661,6 +2686,7 @@ pub fn parse_tool_calls_from_text(response: &str) -> (String, Vec<ParsedToolCall
                         name: "file_write".to_string(),
                         arguments,
                         tool_call_id: None,
+                        arguments_error: None,
                     });
                 } else {
                     // Log a warning if we found a tool block but couldn't parse arguments
@@ -2672,15 +2698,19 @@ pub fn parse_tool_calls_from_text(response: &str) -> (String, Vec<ParsedToolCall
                 }
             } else {
                 for value in json_values {
-                    let arguments = if value.is_object() {
-                        value
+                    let (arguments, arguments_error) = if value.is_object() {
+                        (value, None)
                     } else {
-                        serde_json::Value::Object(serde_json::Map::new())
+                        (
+                            serde_json::Value::Object(serde_json::Map::new()),
+                            Some(ToolArgsErrorKind::NotObject),
+                        )
                     };
                     calls.push(ParsedToolCall {
                         name: map_tool_name_alias(tool_name).to_string(),
                         arguments,
                         tool_call_id: None,
+                        arguments_error,
                     });
                 }
             }
@@ -2804,6 +2834,7 @@ pub fn parse_tool_calls_from_text(response: &str) -> (String, Vec<ParsedToolCall
                     name: name.clone(),
                     arguments: args.clone(),
                     tool_call_id: None,
+                    arguments_error: None,
                 });
                 if let Some(r) = raw {
                     cleaned_text = cleaned_text.replace(r, "");
@@ -3756,6 +3787,7 @@ mod tests {
             name: "shell".into(),
             arguments: serde_json::json!({"command": "pwd"}),
             tool_call_id: Some("call_1".into()),
+            arguments_error: None,
         }];
         let result = build_native_assistant_history_from_parsed_calls("answer", &calls, None);
         let s = result.expect("Some(_) for non-empty tool_calls");
@@ -3772,7 +3804,8 @@ mod tests {
             "service": "gmail",
             "params": "{\"maxResults\":3}"
         });
-        let out = parse_arguments_value(Some(&raw));
+        let (out, err) = parse_arguments_value(Some(&raw));
+        assert_eq!(err, None);
         assert_eq!(out["service"], serde_json::json!("gmail"));
         assert_eq!(out["params"], raw["params"]);
     }
@@ -3780,7 +3813,8 @@ mod tests {
     #[test]
     fn parse_arguments_value_preserves_nested_array_string() {
         let raw = serde_json::json!({ "items": "[1,2,3]" });
-        let out = parse_arguments_value(Some(&raw));
+        let (out, err) = parse_arguments_value(Some(&raw));
+        assert_eq!(err, None);
         assert_eq!(out["items"], raw["items"]);
     }
 
@@ -3792,7 +3826,8 @@ mod tests {
             "truthy": "true",
             "broken": "{not json"
         });
-        let out = parse_arguments_value(Some(&raw));
+        let (out, err) = parse_arguments_value(Some(&raw));
+        assert_eq!(err, None);
         assert_eq!(out["greeting"], serde_json::json!("hello"));
         assert_eq!(out["answer"], serde_json::json!("42"));
         assert_eq!(out["truthy"], serde_json::json!("true"));
@@ -3803,7 +3838,8 @@ mod tests {
     fn parse_arguments_value_handles_double_encoding() {
         let inner = r#"{"params":"{\"maxResults\":3}"}"#;
         let raw = serde_json::Value::String(inner.to_string());
-        let out = parse_arguments_value(Some(&raw));
+        let (out, err) = parse_arguments_value(Some(&raw));
+        assert_eq!(err, None);
         assert_eq!(out["params"], r#"{"maxResults":3}"#);
     }
 
@@ -4945,10 +4981,11 @@ Final answer."#;
 
     #[test]
     fn parse_arguments_value_handles_null() {
-        // Recovery: null arguments are returned as-is (Value::Null)
+        // Null arguments stay Value::Null and are flagged as a non-object error.
         let value = serde_json::json!(null);
-        let result = parse_arguments_value(Some(&value));
+        let (result, err) = parse_arguments_value(Some(&value));
         assert!(result.is_null());
+        assert_eq!(err, Some(ToolArgsErrorKind::NotObject));
     }
 
     #[test]
@@ -5371,19 +5408,21 @@ Done."#;
 
     #[test]
     fn parse_arguments_value_handles_invalid_json_string() {
-        // Recovery: Invalid JSON string should return empty object
+        // Invalid JSON string returns an empty object plus an InvalidJson error.
         let value = serde_json::Value::String("not valid json".to_string());
-        let result = parse_arguments_value(Some(&value));
+        let (result, err) = parse_arguments_value(Some(&value));
         assert!(result.is_object());
         assert!(result.as_object().unwrap().is_empty());
+        assert_eq!(err, Some(ToolArgsErrorKind::InvalidJson));
     }
 
     #[test]
     fn parse_arguments_value_handles_none() {
-        // Recovery: None arguments should return empty object
-        let result = parse_arguments_value(None);
+        // Missing arguments return an empty object without an error.
+        let (result, err) = parse_arguments_value(None);
         assert!(result.is_object());
         assert!(result.as_object().unwrap().is_empty());
+        assert_eq!(err, None);
     }
 
     #[test]
@@ -5775,6 +5814,7 @@ Let me check the result."#;
             name: "shell".into(),
             arguments: serde_json::json!({"command": "pwd"}),
             tool_call_id: Some("call_2".into()),
+            arguments_error: None,
         }];
         let result = build_native_assistant_history_from_parsed_calls(
             "answer",
@@ -5794,6 +5834,7 @@ Let me check the result."#;
             name: "shell".into(),
             arguments: serde_json::json!({"command": "pwd"}),
             tool_call_id: Some("call_2".into()),
+            arguments_error: None,
         }];
         let result = build_native_assistant_history_from_parsed_calls("answer", &calls, None);
         assert!(result.is_some());
@@ -6092,5 +6133,92 @@ Let me check the result."#;
         assert_eq!(strip_trailing_terminal_markers("<eom>\n"), "");
         assert_eq!(strip_trailing_terminal_markers("<|eom|>  "), "");
         assert_eq!(strip_trailing_terminal_markers("<eom>\n<|eom|>"), "");
+    }
+
+    #[test]
+    fn parse_tool_calls_accepts_empty_missing_and_object_arguments() {
+        let cases = [
+            (
+                r#"<tool_call>{"name":"shell","arguments":""}</tool_call>"#,
+                serde_json::json!({}),
+            ),
+            (
+                r#"<tool_call>{"name":"shell","arguments":"  \n "}</tool_call>"#,
+                serde_json::json!({}),
+            ),
+            (
+                r#"<tool_call>{"name":"shell"}</tool_call>"#,
+                serde_json::json!({}),
+            ),
+            (
+                r#"<tool_call>{"name":"shell","arguments":"{\"path\":\"a.txt\"}"}</tool_call>"#,
+                serde_json::json!({"path": "a.txt"}),
+            ),
+            (
+                r#"<tool_call>{"name":"shell","arguments":{"path":"a.txt"}}</tool_call>"#,
+                serde_json::json!({"path": "a.txt"}),
+            ),
+        ];
+        for (payload, expected) in cases {
+            let (_, calls) = parse_tool_calls(payload);
+            assert_eq!(calls.len(), 1, "payload: {payload}");
+            assert_eq!(calls[0].arguments, expected, "payload: {payload}");
+            assert_eq!(calls[0].arguments_error, None, "payload: {payload}");
+        }
+    }
+
+    #[test]
+    fn parse_tool_calls_flags_broken_and_non_object_arguments() {
+        let invalid_json = [
+            r#"<tool_call>{"name":"shell","arguments":"{\"path\":"}</tool_call>"#,
+            r#"{"tool_calls":[{"id":"tc-1","function":{"name":"shell","arguments":"{\"path\":"}}]}"#,
+        ];
+        for payload in invalid_json {
+            let (_, calls) = parse_tool_calls(payload);
+            assert_eq!(calls.len(), 1, "payload: {payload}");
+            assert_eq!(
+                calls[0].arguments_error,
+                Some(ToolArgsErrorKind::InvalidJson),
+                "payload: {payload}"
+            );
+            assert_eq!(calls[0].arguments, serde_json::json!({}));
+            if payload.starts_with("{\"tool_calls\"") {
+                assert_eq!(calls[0].tool_call_id.as_deref(), Some("tc-1"));
+            }
+        }
+
+        for raw in ["null", "[]", "42", "\"x\"", "true"] {
+            let encoded = serde_json::to_string(raw).unwrap();
+            let payload =
+                format!(r#"<tool_call>{{"name":"shell","arguments":{encoded}}}</tool_call>"#);
+            let (_, calls) = parse_tool_calls(&payload);
+            assert_eq!(calls.len(), 1, "raw: {raw}");
+            assert_eq!(
+                calls[0].arguments_error,
+                Some(ToolArgsErrorKind::NotObject),
+                "raw: {raw}"
+            );
+            assert_eq!(calls[0].arguments, serde_json::json!({}));
+        }
+
+        for raw in ["null", "[]"] {
+            let payload = format!("```tool shell\n{raw}\n```");
+            let (_, calls) = parse_tool_calls(&payload);
+            assert_eq!(calls.len(), 1, "fence raw: {raw}");
+            assert_eq!(calls[0].name, "shell");
+            assert_eq!(
+                calls[0].arguments_error,
+                Some(ToolArgsErrorKind::NotObject),
+                "fence raw: {raw}"
+            );
+            assert_eq!(calls[0].arguments, serde_json::json!({}));
+        }
+
+        let (_, calls) = parse_tool_calls(
+            r#"{"tool_calls":[{"id":"tc-null","function":{"name":"shell","arguments":null}}]}"#,
+        );
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].arguments_error, Some(ToolArgsErrorKind::NotObject));
+        assert_eq!(calls[0].tool_call_id.as_deref(), Some("tc-null"));
     }
 }

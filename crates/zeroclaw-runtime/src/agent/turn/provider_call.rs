@@ -757,6 +757,7 @@ mod payload_capture_tests {
                 context_token_budget: 32_000,
                 model_context_window_source:
                     zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                budget_source: zeroclaw_config::schema::ContextBudgetSource::LegacyDefault,
             },
             temperature: None,
             approval: None,

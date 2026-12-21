@@ -98,12 +98,14 @@ pub struct TrimResult {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct TurnCountTrimResult<T> {
+pub struct TurnCountTrimResult<T> {
     pub history: Vec<T>,
     pub dropped_messages: usize,
     pub dropped_turns: usize,
     pub kept_turns: usize,
     pub trimmed: bool,
+    /// Whether a leading synthetic breadcrumb row was removed from the result.
+    pub crumb_consumed: bool,
 }
 
 fn is_conversation_system(msg: &ConversationMessage) -> bool {
@@ -150,6 +152,7 @@ pub(crate) fn trim_conversation_to_recent_turns(
             dropped_turns: 0,
             kept_turns: total_turns,
             trimmed: false,
+            crumb_consumed: false,
         };
     }
 
@@ -184,6 +187,7 @@ pub(crate) fn trim_conversation_to_recent_turns(
         dropped_turns,
         kept_turns,
         trimmed: true,
+        crumb_consumed: false,
     }
 }
 
@@ -318,6 +322,7 @@ pub(crate) fn trim_to_recent_turn_count(
             dropped_turns: 0,
             kept_turns: total_turns,
             trimmed: false,
+            crumb_consumed: false,
         };
     }
 
@@ -350,6 +355,68 @@ pub(crate) fn trim_to_recent_turn_count(
         dropped_turns,
         kept_turns,
         trimmed: true,
+        crumb_consumed: false,
+    }
+}
+
+/// Keep the newest whole turns within `max_messages` total rows, dropping the
+/// oldest whole turns from the front. Unlike a raw `drain(..len - cap)`, this
+/// never cuts at an arbitrary message index: a multi-step tool turn is either
+/// retained whole or dropped whole, so no orphaned `tool` result survives
+/// without its assistant call. Leading system messages and the newest whole
+/// turn are always kept. When `has_leading_breadcrumb` is true and the cap
+/// forces a trim, the leading synthetic breadcrumb is consumed by the trim
+/// (`crumb_consumed`) so the caller can reconcile its provenance flag.
+pub fn trim_to_recent_message_cap(
+    history: Vec<ChatMessage>,
+    max_messages: usize,
+    has_leading_breadcrumb: bool,
+) -> TurnCountTrimResult<ChatMessage> {
+    let total_turns = count_turns(&history).saturating_sub(usize::from(has_leading_breadcrumb));
+    if history.len() <= max_messages {
+        return TurnCountTrimResult {
+            history,
+            dropped_messages: 0,
+            dropped_turns: 0,
+            kept_turns: total_turns,
+            trimmed: false,
+            crumb_consumed: false,
+        };
+    }
+    let leading_system = history.iter().take_while(|m| is_system(m)).count();
+    let mut kept = history[..leading_system].to_vec();
+    let mut body = history[leading_system..].to_vec();
+    let crumb_consumed = has_leading_breadcrumb && !body.is_empty();
+    if crumb_consumed {
+        body.remove(0);
+    }
+    let boundaries: Vec<usize> = body
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| is_turn_boundary(m))
+        .map(|(i, _)| i)
+        .collect();
+    let first_kept = boundaries
+        .iter()
+        .copied()
+        .take(boundaries.len().saturating_sub(1))
+        .find(|&b| kept.len() + body.len() - b <= max_messages)
+        .or_else(|| boundaries.last().copied());
+    let (dropped_messages, dropped_turns) = match first_kept {
+        Some(b) => (b, boundaries.iter().filter(|&&x| x < b).count()),
+        None => (0, 0),
+    };
+    match first_kept {
+        Some(b) => kept.extend(body.into_iter().skip(b)),
+        None => kept.extend(body),
+    }
+    TurnCountTrimResult {
+        history: kept,
+        dropped_messages,
+        dropped_turns,
+        kept_turns: total_turns - dropped_turns,
+        trimmed: true,
+        crumb_consumed,
     }
 }
 
@@ -1854,6 +1921,153 @@ mod tests {
             Some(m) if m.role == "user" && m.content == "newest request"
         ));
     }
+
+    #[test]
+    fn multistep_turn_whole_trim_keeps_pairs_intact_for_token_and_count_caps() {
+        let big = "x".repeat(2_000);
+        let calls = asst(
+            &serde_json::json!({
+                "content": null,
+                "tool_calls": [
+                    {"id": "call_1", "name": "shell", "arguments": "{}"},
+                    {"id": "call_2", "name": "shell", "arguments": "{}"},
+                ],
+            })
+            .to_string(),
+        );
+        let old_turn = vec![
+            user(&format!("old request {big}")),
+            calls.clone(),
+            tool(r#"{"tool_call_id":"call_1","content":"first"}"#),
+            tool(r#"{"tool_call_id":"call_2","content":"second"}"#),
+            asst("old reply"),
+        ];
+        let next_turn = vec![user("next request"), asst("next reply")];
+
+        let mut by_tokens = vec![sys("system")];
+        by_tokens.extend(old_turn.clone());
+        by_tokens.extend(next_turn.clone());
+        let token_result = trim_to_recent_turns_with_crumb(by_tokens, 200, false);
+        assert!(token_result.trimmed);
+        assert_eq!(token_result.dropped_turns, 1);
+        assert_eq!(
+            token_result.history[1].content, "next request",
+            "the multi-step turn must be dropped whole"
+        );
+        let mut swept = token_result.history.clone();
+        assert_eq!(
+            crate::agent::history_pruner::remove_orphaned_tool_messages(&mut swept).removed,
+            0
+        );
+
+        let mut by_count = vec![sys("system")];
+        by_count.extend(old_turn);
+        by_count.extend(next_turn);
+        let count_result = trim_to_recent_turn_count(by_count, 1, false);
+        assert!(count_result.trimmed);
+        assert_eq!(count_result.dropped_turns, 1);
+        assert_eq!(count_result.history[1].content, "next request");
+        let mut swept = count_result.history.clone();
+        assert_eq!(
+            crate::agent::history_pruner::remove_orphaned_tool_messages(&mut swept).removed,
+            0
+        );
+    }
+
+    #[test]
+    fn message_cap_drops_whole_turns_and_consumes_leading_crumb_on_trim() {
+        let multi_step = vec![
+            user("multi-step request"),
+            asst(
+                r#"{"content":null,"tool_calls":[{"id":"c1","name":"shell","arguments":"{}"},{"id":"c2","name":"shell","arguments":"{}"}]}"#,
+            ),
+            tool(r#"{"tool_call_id":"c1","content":"r1"}"#),
+            tool(r#"{"tool_call_id":"c2","content":"r2"}"#),
+            asst("multi-step reply"),
+        ];
+        let mut h = vec![sys("system"), breadcrumb()];
+        h.extend(multi_step);
+        for i in 0..24 {
+            h.push(user(&format!("turn {i}")));
+            h.push(asst(&format!("reply {i}")));
+        }
+        let total = h.len();
+        let r = trim_to_recent_message_cap(h, total - 3, true);
+        assert!(r.trimmed);
+        assert_eq!(r.dropped_turns, 1);
+        assert_eq!(r.dropped_messages, 5);
+        assert_eq!(r.kept_turns, 24);
+        assert_eq!(r.history[0].role, "system");
+        assert_eq!(r.history[1].content, "turn 0");
+        assert_eq!(r.history.len(), total - 6);
+        assert!(r.crumb_consumed);
+        let mut swept = r.history.clone();
+        assert_eq!(
+            crate::agent::history_pruner::remove_orphaned_tool_messages(&mut swept).removed,
+            0
+        );
+    }
+
+    #[test]
+    fn message_cap_consumes_crumb_even_when_oversized_single_turn_drops_nothing() {
+        let big = "x".repeat(2_000);
+        let h = vec![
+            sys("system"),
+            breadcrumb(),
+            user(&format!("huge request {big}")),
+            asst("huge reply"),
+        ];
+        let r = trim_to_recent_message_cap(h, 2, true);
+        assert!(r.trimmed);
+        assert!(r.crumb_consumed);
+        assert_eq!(r.dropped_messages, 0);
+        assert_eq!(r.dropped_turns, 0);
+        assert_eq!(r.kept_turns, 1);
+        assert_eq!(r.history.len(), 3);
+        assert_eq!(r.history[0].role, "system");
+        assert!(r.history[1].content.starts_with("huge request"));
+        assert_eq!(r.history[2].content, "huge reply");
+    }
+
+    #[test]
+    fn retained_multistep_turn_keeps_both_calls_and_results_intact() {
+        let old_big = "old ".repeat(2_000);
+        let multi_step = vec![
+            user("multi-step request"),
+            asst(
+                r#"{"content":null,"tool_calls":[{"id":"c1","name":"shell","arguments":"{}"},{"id":"c2","name":"shell","arguments":"{}"}]}"#,
+            ),
+            tool(r#"{"tool_call_id":"c1","content":"r1"}"#),
+            tool(r#"{"tool_call_id":"c2","content":"r2"}"#),
+            asst("multi-step reply"),
+        ];
+        let mut h = vec![
+            sys("system"),
+            user(&format!("ancient {old_big}")),
+            asst("old reply"),
+        ];
+        h.extend(multi_step.clone());
+        h.push(user("newest request"));
+        h.push(asst("newest reply"));
+
+        let r = trim_to_recent_turns_with_crumb(h, 400, false);
+        assert!(r.trimmed);
+        assert_eq!(r.dropped_turns, 1);
+        let mut expected = vec![sys("system")];
+        expected.extend(multi_step);
+        expected.push(user("newest request"));
+        expected.push(asst("newest reply"));
+        assert_eq!(r.history.len(), expected.len());
+        for (kept, exp) in r.history.iter().zip(&expected) {
+            assert_eq!(kept.role, exp.role);
+            assert_eq!(kept.content, exp.content);
+        }
+        let mut swept = r.history.clone();
+        assert_eq!(
+            crate::agent::history_pruner::remove_orphaned_tool_messages(&mut swept).removed,
+            0
+        );
+    }
 }
 
 #[cfg(test)]
@@ -2229,5 +2443,49 @@ mod collapse_tests {
         }
         let c3 = collapse_tool_context_older_than(&h3, usize::MAX, false, &known());
         assert_identity(&c3, &h3);
+    }
+
+    #[test]
+    fn interrupted_old_turn_collapse_keeps_prompt_and_summary_without_orphans() {
+        let mut h = vec![user("interrupted request"), carrier(&["call_open"])];
+        h.extend(native_turn(2));
+        let c = collapse_tool_context_older_than(&h, 0, false, &known());
+        assert_eq!(c.collapsed_turns, 1);
+        assert_eq!(c.dropped_messages, 1);
+        let mut expected = vec![
+            ("user".to_string(), "interrupted request".to_string()),
+            ("assistant".to_string(), summary(1)),
+        ];
+        expected.extend(rows(&native_turn(2)));
+        assert_eq!(rows(&c.messages), expected);
+        let mut swept = c.messages.clone();
+        assert_eq!(
+            crate::agent::history_pruner::remove_orphaned_tool_messages(&mut swept).removed,
+            0
+        );
+    }
+
+    #[test]
+    fn old_turn_with_idless_tool_result_collapses_whole_without_orphans() {
+        let mut h = vec![
+            user("request 1"),
+            carrier(&["call_1"]),
+            tool(r#"{"content":"output without id"}"#),
+        ];
+        h.extend(native_turn(2));
+        let c = collapse_tool_context_older_than(&h, 0, false, &known());
+        assert_eq!(c.collapsed_turns, 1);
+        assert_eq!(c.dropped_messages, 2);
+        let mut expected = vec![
+            ("user".to_string(), "request 1".to_string()),
+            ("assistant".to_string(), summary(1)),
+        ];
+        expected.extend(rows(&native_turn(2)));
+        assert_eq!(rows(&c.messages), expected);
+        let mut swept = c.messages.clone();
+        assert_eq!(
+            crate::agent::history_pruner::remove_orphaned_tool_messages(&mut swept).removed,
+            0
+        );
     }
 }

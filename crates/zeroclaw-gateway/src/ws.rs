@@ -2763,6 +2763,7 @@ mod tests {
             context_token_budget: 180_000,
             model_context_window_source:
                 zeroclaw_config::schema::ModelContextWindowSource::Configured,
+            budget_source: zeroclaw_config::schema::ContextBudgetSource::ContextCompactRatio,
         };
         assert_eq!(
             resolve_done_context_limits(Some(7_200), Some(8_000), stale_startup_limits),
@@ -2778,6 +2779,7 @@ mod tests {
             context_token_budget: 0,
             model_context_window_source:
                 zeroclaw_config::schema::ModelContextWindowSource::Configured,
+            budget_source: zeroclaw_config::schema::ContextBudgetSource::Disabled,
         };
         assert_eq!(
             resolve_done_context_limits(None, None, active_limits),
@@ -2792,6 +2794,7 @@ mod tests {
             context_token_budget: 16_000,
             model_context_window_source:
                 zeroclaw_config::schema::ModelContextWindowSource::CompatibilityFallback,
+            budget_source: zeroclaw_config::schema::ContextBudgetSource::MaxContextTokens,
         };
         assert_eq!(
             resolve_done_context_limits(None, None, active_limits),
@@ -2809,6 +2812,7 @@ mod tests {
             context_token_budget: 7_200,
             model_context_window_source:
                 zeroclaw_config::schema::ModelContextWindowSource::Configured,
+            budget_source: zeroclaw_config::schema::ContextBudgetSource::ContextCompactRatio,
         };
         // Earlier usage-bearing text route left 180k/200k on the wire trackers.
         assert_eq!(
@@ -2827,6 +2831,7 @@ mod tests {
             context_token_budget: 180_000,
             model_context_window_source:
                 zeroclaw_config::schema::ModelContextWindowSource::Configured,
+            budget_source: zeroclaw_config::schema::ContextBudgetSource::ContextCompactRatio,
         };
         // No final route, no usage: fall back to the resolved route.
         assert_eq!(

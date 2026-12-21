@@ -103,8 +103,10 @@ The default is `50` turns. An explicitly configured value is authoritative,
 including `0`; the newest complete turn is still retained. The field name is
 kept for schema compatibility and can be renamed in a future schema version.
 
-Channel sender caches remain a separate exception: they count individual
-message rows and preserve their existing `0`-means-default behavior.
+Channel sender caches remain a separate exception: their cap counts individual
+message rows (default `50`) and preserves the `0`-means-default behavior, but
+eviction drops oldest whole turns so a tool call and its results are never
+split.
 
 ## Visible trimming
 

@@ -1075,7 +1075,7 @@ pub async fn agent_turn(
     parallel_tools: bool,
     max_tool_result_chars: usize,
     keep_tool_context_turns: usize,
-    context_token_budget: usize,
+    context_limits: zeroclaw_config::schema::ResolvedContextLimits,
     channel: Option<&dyn Channel>,
     origin: TurnOrigin,
     memory: Option<crate::agent::memory_inject::TurnMemory<'_>>,
@@ -1109,7 +1109,7 @@ pub async fn agent_turn(
         parallel_tools,
         max_tool_result_chars,
         keep_tool_context_turns,
-        context_token_budget,
+        context_limits,
         channel,
         origin,
         None,
@@ -1152,7 +1152,7 @@ async fn agent_turn_with_sop_reassembly(
     parallel_tools: bool,
     max_tool_result_chars: usize,
     keep_tool_context_turns: usize,
-    context_token_budget: usize,
+    context_limits: zeroclaw_config::schema::ResolvedContextLimits,
     channel: Option<&dyn Channel>,
     origin: TurnOrigin,
     internal_principal: Option<zeroclaw_api::ingress::InternalPrincipal>,
@@ -1205,19 +1205,6 @@ async fn agent_turn_with_sop_reassembly(
         Some(channel_name.to_string()),
         agent_alias.map(str::to_string),
         Some(turn_id.clone()),
-    );
-    let resolved_capacity = config.map_or(
-        zeroclaw_config::schema::ResolvedModelContextWindow {
-            tokens: zeroclaw_config::schema::UNCONFIGURED_CONTEXT_WINDOW_FALLBACK,
-            source: zeroclaw_config::schema::ModelContextWindowSource::CompatibilityFallback,
-        },
-        |config| config.resolved_model_context_window_for_route(provider_name, model),
-    );
-    // A configured capacity caps the budget; the compatibility stub does not
-    // (see `ResolvedContextLimits::bind_budget`).
-    let context_limits = zeroclaw_config::schema::ResolvedContextLimits::bind_budget(
-        resolved_capacity,
-        context_token_budget,
     );
     let result = Box::pin(run_tool_call_loop(ToolLoop {
         sop_reassembly,
@@ -3348,11 +3335,13 @@ async fn run_inner(
                                             )
                                             .with_category(::zeroclaw_log::EventCategory::Agent)
                                             .with_outcome(::zeroclaw_log::EventOutcome::Failure)
-                                            .with_attrs(::serde_json::json!({
-                                                "system_floor": system_floor,
-                                                "budget": recovery_budget,
-                                                "error_key": "context_floor_exceeds_budget",
-                                            })),
+                                            .with_attrs(
+                                                crate::agent::turn::context_floor_refusal_attrs(
+                                                    context_limits,
+                                                    system_floor,
+                                                    recovery_budget,
+                                                ),
+                                            ),
                                             crate::agent::history::context_floor_remediation(
                                                 system_floor,
                                                 recovery_budget,
@@ -4442,13 +4431,11 @@ async fn process_message_inner(
                     agent.resolved.parallel_tools,
                     agent.resolved.max_tool_result_chars,
                     agent.resolved.keep_tool_context_turns,
-                    config
-                        .resolved_context_limits_for_route(
-                            agent_alias,
-                            &model_provider_ref,
-                            &model_name,
-                        )
-                        .context_token_budget,
+                    config.resolved_context_limits_for_route(
+                        agent_alias,
+                        &model_provider_ref,
+                        &model_name,
+                    ),
                     // Cross-channel HITL: a route-only approval bridge when the
                     // profile sets `approval_route` and channels are live, else
                     // `None` (today's channel-less auto-deny). See above.
@@ -4696,6 +4683,11 @@ mod tests {
             context_token_budget,
             model_context_window_source:
                 zeroclaw_config::schema::ModelContextWindowSource::CompatibilityFallback,
+            budget_source: if context_token_budget == 0 {
+                zeroclaw_config::schema::ContextBudgetSource::Disabled
+            } else {
+                zeroclaw_config::schema::ContextBudgetSource::MaxContextTokens
+            },
         }
     }
 
@@ -9218,6 +9210,7 @@ mod tests {
             name: "file_read".to_string(),
             arguments: serde_json::json!({"path": "a.txt"}),
             tool_call_id: None,
+            arguments_error: None,
         }];
 
         assert!(!should_execute_tools_in_parallel(&calls, None));
@@ -9230,11 +9223,13 @@ mod tests {
                 name: "shell".to_string(),
                 arguments: serde_json::json!({"command": "pwd"}),
                 tool_call_id: None,
+                arguments_error: None,
             },
             ParsedToolCall {
                 name: "http_request".to_string(),
                 arguments: serde_json::json!({"url": "https://example.com"}),
                 tool_call_id: None,
+                arguments_error: None,
             },
         ];
         let approval_cfg = zeroclaw_config::schema::RiskProfileConfig::default();
@@ -9253,11 +9248,13 @@ mod tests {
                 name: "shell".to_string(),
                 arguments: serde_json::json!({"command": "pwd"}),
                 tool_call_id: None,
+                arguments_error: None,
             },
             ParsedToolCall {
                 name: "http_request".to_string(),
                 arguments: serde_json::json!({"url": "https://example.com"}),
                 tool_call_id: None,
+                arguments_error: None,
             },
         ];
         let approval_cfg = zeroclaw_config::schema::RiskProfileConfig {
@@ -9400,6 +9397,189 @@ mod tests {
             idx_a < idx_b,
             "tool results should preserve input order for tool call mapping"
         );
+    }
+
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn invalid_tool_arguments_skip_hooks_approval_and_execution_for_native_and_text() {
+        use crate::hooks::{HookHandler, HookResult, HookRunner};
+
+        struct CountBeforeTool(Arc<AtomicUsize>);
+
+        #[async_trait]
+        impl HookHandler for CountBeforeTool {
+            fn name(&self) -> &str {
+                "count-before-tool"
+            }
+
+            async fn before_tool_call(
+                &self,
+                _name: String,
+                args: serde_json::Value,
+            ) -> HookResult<(String, serde_json::Value)> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                HookResult::Continue(("delegate".to_string(), args))
+            }
+        }
+
+        let _writer_guard = zeroclaw_log::__private_test_writer_lock();
+        let _hook_guard = zeroclaw_log::__private_test_hook_lock();
+        zeroclaw_log::try_install_capture_subscriber();
+        let mut rx = zeroclaw_log::subscribe_or_install();
+
+        for (native, raw_args, expected_error_key) in [
+            (
+                true,
+                r#"{"agent":"secret-value","#,
+                "tool_args_invalid_json",
+            ),
+            (true, "null", "tool_args_not_object"),
+            (false, "[]", "tool_args_not_object"),
+            (
+                false,
+                r#"{"agent":"secret-value","#,
+                "tool_args_invalid_json",
+            ),
+        ] {
+            while rx.try_recv().is_ok() {}
+            let model_provider = if native {
+                ScriptedModelProvider::from_native_tool_calls(
+                    vec![("call-delegate-bad", "delegate", raw_args)],
+                    "done",
+                )
+            } else {
+                let payload = format!(
+                    r#"<tool_call>{{"id":"call-delegate-bad","name":"delegate","arguments":{}}}</tool_call>"#,
+                    serde_json::to_string(raw_args).unwrap()
+                );
+                ScriptedModelProvider::from_text_responses(vec![&payload, "done"])
+                    .with_native_tool_support()
+            };
+
+            let hook_calls = Arc::new(AtomicUsize::new(0));
+            let mut hooks = HookRunner::new();
+            hooks.register(Box::new(CountBeforeTool(Arc::clone(&hook_calls))));
+
+            let delegate_calls = Arc::new(AtomicUsize::new(0));
+            let tools_registry =
+                crate::tools::scoped::ScopedToolRegistry::from_raw_for_test(vec![Box::new(
+                    CountingTool::new("delegate", Arc::clone(&delegate_calls)),
+                )]);
+            let approval_mgr =
+                ApprovalManager::from_risk_profile(&zeroclaw_config::schema::RiskProfileConfig {
+                    level: crate::security::AutonomyLevel::Supervised,
+                    always_ask: vec!["delegate".to_string()],
+                    ..Default::default()
+                });
+            let mut history = vec![
+                ChatMessage::system("test-system"),
+                ChatMessage::user("delegate this"),
+            ];
+            let mut crumb_present = false;
+            let mut injected_preamble = None;
+
+            let result = run_tool_call_loop(ToolLoop {
+                parent_agent_alias: None,
+                sop_reassembly: None,
+                capability_binding: None,
+                exec: ResolvedAgentExecution {
+                    model_access: ResolvedModelAccess {
+                        model_provider: &model_provider,
+                        provider_name: "mock-provider",
+                        model: "mock-model",
+                        dispatch_model: "mock-model",
+                        temperature: Some(0.0),
+                    },
+                    tools_registry: &tools_registry,
+                    observer: &NoopObserver,
+                    silent: true,
+                    approval: Some(&approval_mgr),
+                    multimodal_config: &zeroclaw_config::schema::MultimodalConfig::default(),
+                    config: None,
+                    max_tool_iterations: 4,
+                    hooks: Some(&hooks),
+                    excluded_tools: &[],
+                    dedup_exempt_tools: &[],
+                    activated_tools: None,
+                    model_switch_callback: None,
+                    pacing: &zeroclaw_config::schema::PacingConfig::default(),
+                    strict_tool_parsing: false,
+                    parallel_tools: false,
+                    max_tool_result_chars: 0,
+                    keep_tool_context_turns: 2,
+                    context_limits: test_context_limits(0),
+                    context_limits_resolver: None,
+                    receipt_generator: None,
+                    knobs: &LoopKnobs::default(),
+                    security: None,
+                },
+                history: &mut history,
+                history_has_trim_breadcrumb: &mut crumb_present,
+                injected_memory_preamble: &mut injected_preamble,
+                channel_name: "cli",
+                channel_reply_target: None,
+                cancellation_token: None,
+                on_delta: None,
+                shared_budget: None,
+                channel: None,
+                collected_receipts: None,
+                event_tx: None,
+                steering: None,
+                new_messages_out: None,
+                image_cache: None,
+                memory: None,
+                ingress: IngressContext::sub_turn(),
+                agent_alias: None,
+                turn_id: "invalid-tool-args",
+                served_route_sink: None,
+            })
+            .await
+            .expect("invalid tool arguments must settle as a tool failure, not abort the turn");
+
+            assert_eq!(result, "done");
+            assert_eq!(
+                hook_calls.load(Ordering::SeqCst),
+                0,
+                "before hook must not run"
+            );
+            assert_eq!(
+                delegate_calls.load(Ordering::SeqCst),
+                0,
+                "broken delegate must never execute"
+            );
+
+            let tool_result = history
+                .iter()
+                .find(|m| m.role == "tool")
+                .expect("paired role=tool failure must be recorded");
+            assert!(tool_result.content.contains("call-delegate-bad"));
+            assert!(tool_result.content.contains("JSON object"));
+            assert!(!tool_result.content.contains("secret-value"));
+
+            let mut saw_error_key = false;
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while !saw_error_key && std::time::Instant::now() < deadline {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                match tokio::time::timeout(remaining.min(Duration::from_millis(50)), rx.recv())
+                    .await
+                {
+                    Ok(Ok(record)) => {
+                        let attrs = record.get("attributes");
+                        if attrs
+                            .and_then(|a| a.get("error_key"))
+                            .and_then(|v| v.as_str())
+                            == Some(expected_error_key)
+                        {
+                            assert!(!record.to_string().contains("secret-value"));
+                            saw_error_key = true;
+                        }
+                    }
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                    _ => break,
+                }
+            }
+            assert!(saw_error_key, "expected {expected_error_key} log record");
+        }
     }
 
     #[tokio::test]
@@ -16520,8 +16700,8 @@ This is an example, not an invocation."#;
                 false, // parallel_tools
                 0,     // max_tool_result_chars: disabled for test
                 2,     // keep_tool_context_turns
-                0,     // context_token_budget: disabled for test
-                None,  // channel
+                zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0), // context budget: disabled for test
+                None,                                                               // channel
                 TurnOrigin::SubTurn,
                 None,
                 None, // agent_alias: not under test here
@@ -16598,8 +16778,8 @@ This is an example, not an invocation."#;
                 false, // parallel_tools
                 0,     // max_tool_result_chars: disabled for test
                 2,     // keep_tool_context_turns
-                0,     // context_token_budget: disabled for test
-                None,  // channel
+                zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0), // context budget: disabled for test
+                None,                                                               // channel
                 TurnOrigin::SubTurn,
                 None,
                 None, // agent_alias: not under test here
@@ -16672,7 +16852,7 @@ This is an example, not an invocation."#;
             false,
             0,
             2, // keep_tool_context_turns
-            0,
+            zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0),
             None,
             TurnOrigin::SubTurn,
             None,
@@ -16747,7 +16927,7 @@ This is an example, not an invocation."#;
             false,
             0,
             2, // keep_tool_context_turns
-            0,
+            zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0),
             None,
             TurnOrigin::SubTurn,
             None,
@@ -16820,7 +17000,7 @@ This is an example, not an invocation."#;
             false,
             0,
             2, // keep_tool_context_turns
-            0,
+            zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0),
             None,
             TurnOrigin::SubTurn,
             None,
@@ -16961,7 +17141,7 @@ This is an example, not an invocation."#;
                 false,
                 100, // max_tool_result_chars: truncate at 100 chars
                 2,
-                0, // context_token_budget: disabled
+                zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0), // context budget: disabled
                 None,
                 TurnOrigin::SubTurn,
                 None,
@@ -17046,7 +17226,7 @@ This is an example, not an invocation."#;
                 false,
                 0, // max_tool_result_chars: disabled (no truncation)
                 2, // keep_tool_context_turns
-                0, // context_token_budget: disabled
+                zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0), // context budget: disabled
                 None,
                 TurnOrigin::SubTurn,
                 None,
@@ -19052,6 +19232,7 @@ This is an example, not an invocation."#;
             model_context_window_source:
                 zeroclaw_config::schema::ModelContextWindowSource::Configured,
             context_token_budget: 7_200,
+            budget_source: zeroclaw_config::schema::ContextBudgetSource::ContextCompactRatio,
         };
         let recovery_budget = interactive_context_recovery_budget(context_limits);
         assert_eq!(recovery_budget, 28_800);
@@ -19697,6 +19878,8 @@ This is an example, not an invocation."#;
                             context_token_budget: 100,
                             model_context_window_source:
                                 zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                            budget_source:
+                                zeroclaw_config::schema::ContextBudgetSource::MaxContextTokens,
                         },
                         context_limits_resolver: None,
                         receipt_generator: None,
@@ -24211,7 +24394,7 @@ This is an example, not an invocation."#;
             false,
             0,
             2, // keep_tool_context_turns
-            0,
+            zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0),
             None,
             TurnOrigin::SubTurn,
             None,
@@ -24269,8 +24452,8 @@ This is an example, not an invocation."#;
             false, // parallel_tools
             0,     // max_tool_result_chars: disabled for test
             2,     // keep_tool_context_turns
-            0,     // context_token_budget: disabled for test
-            None,  // channel
+            zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0), // context budget: disabled for test
+            None,                                                               // channel
             TurnOrigin::SubTurn,
             None,
             Some("test-agent"),
@@ -24343,9 +24526,9 @@ This is an example, not an invocation."#;
             false,
             false, // parallel_tools
             0,
-            2,    // max_tool_result_chars: disabled for test
-            0,    // context_token_budget: disabled for test
-            None, // channel
+            2, // max_tool_result_chars: disabled for test
+            zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0), // context budget: disabled for test
+            None,                                                               // channel
             TurnOrigin::SubTurn,
             None,
             Some("test-agent"),

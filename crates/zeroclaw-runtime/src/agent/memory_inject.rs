@@ -11,7 +11,8 @@
 //! wires this module (uniform rigour: a per-path difference is an error
 //! unless documented).
 //!
-//! Pipeline: recall (per session, key-deduped) -> time decay OR the gated
+//! Pipeline: recall (per-turn deduplicated session scopes, then key-deduped)
+//! -> time decay OR the gated
 //! rerank stage (`rerank_enabled`: over-fetched candidate pool, then
 //! recency/importance blend + duplicate collapse + optional MMR + trim,
 //! replacing decay on that arm) -> relevance filter -> skip set (autosave
@@ -19,12 +20,15 @@
 //! blocks, optional Conversation-category exclusion) -> budget caps (entry
 //! count, per-entry chars, total chars) -> `[Memory context]` wrapper.
 //! Exactly one `MemoryRecall` observer event is emitted per render,
-//! covering all recalls.
+//! covering all recalls, alongside one structured `memory_recall` log event
+//! carrying hashed `scope_ids`, recalled/duplicate/failed scope counts, and
+//! recalled vs. rendered entry counts.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::time::Instant;
 
+use sha2::{Digest, Sha256};
 use zeroclaw_api::ingress::TurnOrigin;
 use zeroclaw_memory::{
     self, MEMORY_CONTEXT_CLOSE, MEMORY_CONTEXT_OPEN, Memory, MemoryCategory, MemoryEntry, decay,
@@ -267,6 +271,16 @@ fn stored_on(timestamp: &str) -> Option<&str> {
     ok.then_some(date)
 }
 
+/// Safe identifier for a recall scope in logs: session ids can embed chat and
+/// user numbers, so only the first 12 hex characters of the SHA-256 digest are
+/// emitted; an unscoped recall is reported as `"unscoped"`.
+fn scope_id(session_id: Option<&str>) -> String {
+    match session_id {
+        Some(id) => hex::encode(&Sha256::digest(id.as_bytes())[..6]),
+        None => "unscoped".to_string(),
+    }
+}
+
 pub async fn render_memory_context(
     mem: &dyn Memory,
     observer: &dyn Observer,
@@ -302,7 +316,17 @@ pub async fn render_memory_context(
     } else {
         sessions
     };
+    let mut seen_scopes: HashSet<Option<&str>> = HashSet::new();
+    let mut recalled_scope_ids: Vec<String> = Vec::new();
+    let mut failed_scope_ids: Vec<String> = Vec::new();
+    let mut duplicate_scopes = 0usize;
     for session_id in scopes {
+        if !seen_scopes.insert(*session_id) {
+            duplicate_scopes += 1;
+            continue;
+        }
+        let safe_scope_id = scope_id(*session_id);
+        recalled_scope_ids.push(safe_scope_id.clone());
         match mem
             .recall(user_msg, recall_limit, *session_id, None, None)
             .await
@@ -316,17 +340,21 @@ pub async fn render_memory_context(
                 }
             }
             Err(_) => {
+                failed_scope_ids.push(safe_scope_id);
                 // Swallowed: memory failure must not fail the turn.
             }
         }
     }
+    let recalled_scopes = seen_scopes.len();
+    let failed_scopes = failed_scope_ids.len();
+    let recalled_entries = entries.len();
     let duration = start.elapsed();
 
     observer.record_event(&ObserverEvent::MemoryRecall {
         query_summary,
         duration,
         num_entries: entries.len(),
-        backend,
+        backend: backend.clone(),
         success: any_ok,
         channel: Some(turn.channel_name.to_string()),
         agent_alias: turn.agent_alias.map(str::to_string),
@@ -407,6 +435,38 @@ pub async fn render_memory_context(
         context.push_str("\n\n");
     }
 
+    let mut log_attrs = ::serde_json::json!({
+        "backend": backend,
+        "trace_id": turn.turn_id,
+        "agent_alias": turn.agent_alias,
+        "parent_agent_alias": turn.parent_agent_alias,
+        "channel": turn.channel_name,
+        "scope_ids": recalled_scope_ids,
+        "failed_scope_ids": failed_scope_ids,
+        "recalled_scopes": recalled_scopes,
+        "duplicate_scopes": duplicate_scopes,
+        "failed_scopes": failed_scopes,
+        "recalled_entries": recalled_entries,
+        "rendered_entries": included,
+        "success": any_ok,
+    });
+    if let [single_scope] = recalled_scope_ids.as_slice() {
+        log_attrs["scope_id"] = ::serde_json::Value::String(single_scope.clone());
+    }
+    ::zeroclaw_log::record!(
+        INFO,
+        ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Read)
+            .with_category(::zeroclaw_log::EventCategory::Memory)
+            .with_outcome(if any_ok {
+                ::zeroclaw_log::EventOutcome::Success
+            } else {
+                ::zeroclaw_log::EventOutcome::Failure
+            })
+            .with_duration(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+            .with_attrs(log_attrs),
+        "memory_recall"
+    );
+
     context
 }
 
@@ -474,8 +534,10 @@ mod tests {
     struct FixtureMemory {
         by_session: HashMap<Option<String>, Vec<MemoryEntry>>,
         fail: bool,
+        fail_sessions: Vec<Option<String>>,
         recalls: std::sync::atomic::AtomicUsize,
         recorded_limits: Mutex<Vec<usize>>,
+        recorded_sessions: Mutex<Vec<Option<String>>>,
     }
 
     impl FixtureMemory {
@@ -489,17 +551,17 @@ mod tests {
             Self {
                 by_session,
                 fail: false,
+                fail_sessions: Vec::new(),
                 recalls: std::sync::atomic::AtomicUsize::new(0),
                 recorded_limits: Mutex::new(Vec::new()),
+                recorded_sessions: Mutex::new(Vec::new()),
             }
         }
 
         fn failing() -> Self {
             Self {
-                by_session: HashMap::new(),
                 fail: true,
-                recalls: std::sync::atomic::AtomicUsize::new(0),
-                recorded_limits: Mutex::new(Vec::new()),
+                ..Self::with_sessions(HashMap::new())
             }
         }
     }
@@ -527,7 +589,15 @@ mod tests {
             self.recalls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.recorded_limits.lock().push(limit);
-            if self.fail {
+            self.recorded_sessions
+                .lock()
+                .push(session_id.map(str::to_string));
+            if self.fail
+                || self
+                    .fail_sessions
+                    .iter()
+                    .any(|s| s.as_deref() == session_id)
+            {
                 anyhow::bail!("backend down");
             }
             Ok(self
@@ -1161,6 +1231,417 @@ mod tests {
         assert!(context.contains("only_first: h"));
         assert!(context.contains("only_sender: s"));
         assert_eq!(observer.recalls.lock().as_slice(), &[(3, true)]);
+        assert_eq!(
+            mem.recorded_sessions.lock().as_slice(),
+            &[Some("history".into()), Some("sender".into())]
+        );
+    }
+
+    fn test_turn_meta<'a>() -> TurnMeta<'a> {
+        TurnMeta {
+            parent_agent_alias: None,
+            agent_alias: None,
+            turn_id: "t-scope",
+            channel_name: "test",
+        }
+    }
+
+    #[test]
+    fn scope_id_hashes_session_ids_and_marks_unscoped() {
+        assert_eq!(scope_id(None), "unscoped");
+        assert_eq!(scope_id(Some("a")), "ca978112ca1b");
+        assert_eq!(scope_id(Some("chat-433553630")), "3da0397ba96c");
+        assert_eq!(scope_id(Some("")), "e3b0c44298fc");
+        assert_ne!(scope_id(Some("")), scope_id(None));
+        assert_ne!(scope_id(Some("a")), scope_id(Some("b")));
+    }
+
+    #[tokio::test]
+    async fn duplicate_scope_recalls_once_per_turn() {
+        let mut by_session = HashMap::new();
+        by_session.insert(
+            Some("a".into()),
+            vec![entry("fact", "from a", MemoryCategory::Core, None)],
+        );
+        let mem = FixtureMemory::with_sessions(by_session);
+
+        let context = render_memory_context(
+            &mem,
+            &RecordingObserver::default(),
+            "query",
+            &[Some("a"), Some("a")],
+            &MemoryInjectConfig::default(),
+            false,
+            test_turn_meta(),
+        )
+        .await;
+
+        assert!(context.contains("fact: from a"));
+        assert_eq!(mem.recorded_sessions.lock().as_slice(), &[Some("a".into())]);
+        assert_eq!(mem.recalls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn distinct_scopes_recall_in_first_appearance_order_and_isolate_errors() {
+        let mut by_session = HashMap::new();
+        by_session.insert(
+            Some("a".into()),
+            vec![
+                entry("shared", "from a scope", MemoryCategory::Core, None),
+                entry("only_a", "a-only", MemoryCategory::Core, None),
+            ],
+        );
+        by_session.insert(
+            Some("b".into()),
+            vec![
+                entry("shared", "from b scope", MemoryCategory::Core, None),
+                entry("only_b", "b-only", MemoryCategory::Core, None),
+            ],
+        );
+
+        let mem = FixtureMemory::with_sessions(by_session);
+        let context = render_memory_context(
+            &mem,
+            &RecordingObserver::default(),
+            "query",
+            &[Some("a"), Some("b"), Some("a")],
+            &MemoryInjectConfig::default(),
+            false,
+            test_turn_meta(),
+        )
+        .await;
+
+        assert_eq!(
+            mem.recorded_sessions.lock().as_slice(),
+            &[Some("a".into()), Some("b".into())],
+            "each distinct scope recalls once in first-appearance order"
+        );
+        assert!(context.contains("shared: from a scope"));
+        assert!(!context.contains("from b scope"));
+        assert!(context.contains("only_a: a-only"));
+        assert!(context.contains("only_b: b-only"));
+
+        // A failure in the first scope must neither abort the second scope nor
+        // cause the duplicate first scope to be retried.
+        let mut failing_first = FixtureMemory::with_sessions(
+            mem.by_session
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        );
+        failing_first.fail_sessions = vec![Some("a".into())];
+        let context = render_memory_context(
+            &failing_first,
+            &RecordingObserver::default(),
+            "query",
+            &[Some("a"), Some("b"), Some("a")],
+            &MemoryInjectConfig::default(),
+            false,
+            test_turn_meta(),
+        )
+        .await;
+
+        assert_eq!(
+            failing_first.recorded_sessions.lock().as_slice(),
+            &[Some("a".into()), Some("b".into())]
+        );
+        assert!(!context.contains("a-only"));
+        assert!(context.contains("shared: from b scope"));
+        assert!(context.contains("only_b: b-only"));
+    }
+
+    #[tokio::test]
+    async fn empty_sessions_recalls_once_unscoped() {
+        let mem = FixtureMemory::with(vec![entry("fact", "unscoped", MemoryCategory::Core, None)]);
+
+        let context = render_memory_context(
+            &mem,
+            &RecordingObserver::default(),
+            "query",
+            &[],
+            &MemoryInjectConfig::default(),
+            false,
+            test_turn_meta(),
+        )
+        .await;
+
+        assert!(context.contains("fact: unscoped"));
+        assert_eq!(mem.recorded_sessions.lock().as_slice(), &[None]);
+    }
+
+    #[tokio::test]
+    async fn repeated_none_scopes_recall_once_unscoped() {
+        let mem = FixtureMemory::with(vec![entry("fact", "unscoped", MemoryCategory::Core, None)]);
+
+        let context = render_memory_context(
+            &mem,
+            &RecordingObserver::default(),
+            "query",
+            &[None, None],
+            &MemoryInjectConfig::default(),
+            false,
+            test_turn_meta(),
+        )
+        .await;
+
+        assert!(context.contains("fact: unscoped"));
+        assert_eq!(mem.recorded_sessions.lock().as_slice(), &[None]);
+    }
+
+    #[tokio::test]
+    async fn mixed_none_and_scoped_sessions_recall_unscoped_then_scoped() {
+        let mut by_session = HashMap::new();
+        by_session.insert(
+            None,
+            vec![entry("global_fact", "global", MemoryCategory::Core, None)],
+        );
+        by_session.insert(
+            Some("a".into()),
+            vec![entry("scoped_fact", "scoped", MemoryCategory::Core, None)],
+        );
+        let mem = FixtureMemory::with_sessions(by_session);
+
+        let context = render_memory_context(
+            &mem,
+            &RecordingObserver::default(),
+            "query",
+            &[None, Some("a"), None],
+            &MemoryInjectConfig::default(),
+            false,
+            test_turn_meta(),
+        )
+        .await;
+
+        assert!(context.contains("global_fact: global"));
+        assert!(context.contains("scoped_fact: scoped"));
+        assert_eq!(
+            mem.recorded_sessions.lock().as_slice(),
+            &[None, Some("a".into())]
+        );
+    }
+
+    struct ClearBroadcastHookOnDrop;
+
+    impl Drop for ClearBroadcastHookOnDrop {
+        fn drop(&mut self) {
+            zeroclaw_log::clear_broadcast_hook();
+        }
+    }
+
+    fn take_memory_recall_log(
+        rx: &mut tokio::sync::broadcast::Receiver<serde_json::Value>,
+        turn_id: &str,
+    ) -> serde_json::Value {
+        // `record!` forwards to the broadcast hook synchronously.
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .find(|v| {
+                v.get("message").and_then(|m| m.as_str()) == Some("memory_recall")
+                    && v.get("trace_id").and_then(|t| t.as_str()) == Some(turn_id)
+            })
+            .expect("render_memory_context must emit a memory_recall log event")
+    }
+
+    #[tokio::test]
+    async fn memory_recall_log_records_safe_scope_id_and_counts() {
+        let _writer_guard = zeroclaw_log::__private_test_writer_lock();
+        let _hook_guard = zeroclaw_log::__private_test_hook_lock();
+        let _clear_hook = ClearBroadcastHookOnDrop;
+        zeroclaw_log::try_install_capture_subscriber();
+        let mut rx = zeroclaw_log::subscribe_or_install();
+        while rx.try_recv().is_ok() {}
+
+        let mut by_session = HashMap::new();
+        by_session.insert(
+            Some("chat-433553630".into()),
+            vec![entry(
+                "fact",
+                "private memory body",
+                MemoryCategory::Core,
+                None,
+            )],
+        );
+        let mem = FixtureMemory::with_sessions(by_session);
+        render_memory_context(
+            &mem,
+            &RecordingObserver::default(),
+            "sensitive query text",
+            &[Some("chat-433553630"), Some("chat-433553630")],
+            &MemoryInjectConfig::default(),
+            false,
+            TurnMeta {
+                parent_agent_alias: Some("scope-log-parent"),
+                agent_alias: Some("scope-log-agent"),
+                turn_id: "turn-scope-log",
+                channel_name: "test",
+            },
+        )
+        .await;
+
+        let logged = take_memory_recall_log(&mut rx, "turn-scope-log");
+        assert_eq!(logged["event"]["category"], "memory");
+        assert_eq!(logged["event"]["action"], "read");
+        assert_eq!(logged["event"]["outcome"], "success");
+        let attrs = &logged["attributes"];
+        assert_eq!(attrs["scope_id"], "3da0397ba96c");
+        assert_eq!(attrs["scope_ids"], serde_json::json!(["3da0397ba96c"]));
+        assert_eq!(attrs["failed_scope_ids"], serde_json::json!([]));
+        assert_eq!(attrs["recalled_scopes"], 1);
+        assert_eq!(attrs["duplicate_scopes"], 1);
+        assert_eq!(attrs["failed_scopes"], 0);
+        assert_eq!(attrs["recalled_entries"], 1);
+        assert_eq!(attrs["rendered_entries"], 1);
+        assert_eq!(attrs["parent_agent_alias"], "scope-log-parent");
+
+        let serialized = logged.to_string();
+        for forbidden in [
+            "chat-433553630",
+            "433553630",
+            "sensitive query text",
+            "private memory body",
+        ] {
+            assert!(
+                !serialized.contains(forbidden),
+                "log event must not leak {forbidden}: {serialized}"
+            );
+        }
+
+        // Multi-scope with a duplicate: ordered scope_ids, no singular scope_id,
+        // and raw vs. rendered entry counts after the relevance filter.
+        let mut multi_sessions = HashMap::new();
+        multi_sessions.insert(
+            Some("a".into()),
+            vec![
+                entry("kept", "high score", MemoryCategory::Core, Some(0.9)),
+                entry("dropped", "low score", MemoryCategory::Core, Some(0.1)),
+            ],
+        );
+        multi_sessions.insert(
+            Some("b".into()),
+            vec![entry("unscored", "keyword hit", MemoryCategory::Core, None)],
+        );
+        let multi_mem = FixtureMemory::with_sessions(multi_sessions);
+        let cfg = MemoryInjectConfig {
+            min_relevance_score: 0.5,
+            ..Default::default()
+        };
+        render_memory_context(
+            &multi_mem,
+            &RecordingObserver::default(),
+            "query",
+            &[Some("a"), Some("b"), Some("a")],
+            &cfg,
+            false,
+            TurnMeta {
+                turn_id: "turn-scope-multi",
+                ..test_turn_meta()
+            },
+        )
+        .await;
+
+        let logged = take_memory_recall_log(&mut rx, "turn-scope-multi");
+        assert_eq!(logged["event"]["outcome"], "success");
+        let attrs = &logged["attributes"];
+        assert!(attrs.get("scope_id").is_none());
+        assert_eq!(
+            attrs["scope_ids"],
+            serde_json::json!([scope_id(Some("a")), scope_id(Some("b"))])
+        );
+        assert_eq!(attrs["recalled_scopes"], 2);
+        assert_eq!(attrs["duplicate_scopes"], 1);
+        assert_eq!(attrs["failed_scopes"], 0);
+        assert_eq!(attrs["recalled_entries"], 3);
+        assert_eq!(attrs["rendered_entries"], 2);
+        assert_eq!(attrs["parent_agent_alias"], serde_json::Value::Null);
+
+        // Partial failure: one scope fails, the other still renders.
+        let mut partial_mem = FixtureMemory::with_sessions(multi_mem.by_session);
+        partial_mem.fail_sessions = vec![Some("a".into())];
+        render_memory_context(
+            &partial_mem,
+            &RecordingObserver::default(),
+            "query",
+            &[Some("a"), Some("b"), Some("a")],
+            &MemoryInjectConfig::default(),
+            false,
+            TurnMeta {
+                turn_id: "turn-scope-partial",
+                ..test_turn_meta()
+            },
+        )
+        .await;
+
+        let logged = take_memory_recall_log(&mut rx, "turn-scope-partial");
+        assert_eq!(logged["event"]["outcome"], "success");
+        let attrs = &logged["attributes"];
+        assert_eq!(attrs["success"], true);
+        assert_eq!(attrs["failed_scopes"], 1);
+        assert_eq!(
+            attrs["failed_scope_ids"],
+            serde_json::json!([scope_id(Some("a"))])
+        );
+        assert_eq!(attrs["recalled_entries"], 1);
+        assert_eq!(attrs["rendered_entries"], 1);
+
+        // All scopes failed: failure outcome and success=false.
+        let failing_mem = FixtureMemory::failing();
+        render_memory_context(
+            &failing_mem,
+            &RecordingObserver::default(),
+            "query",
+            &[Some("a"), Some("a")],
+            &MemoryInjectConfig::default(),
+            false,
+            TurnMeta {
+                turn_id: "turn-scope-fail",
+                ..test_turn_meta()
+            },
+        )
+        .await;
+
+        let logged = take_memory_recall_log(&mut rx, "turn-scope-fail");
+        assert_eq!(logged["event"]["outcome"], "failure");
+        let attrs = &logged["attributes"];
+        assert_eq!(attrs["success"], false);
+        assert_eq!(attrs["scope_id"], scope_id(Some("a")));
+        assert_eq!(attrs["recalled_scopes"], 1);
+        assert_eq!(attrs["duplicate_scopes"], 1);
+        assert_eq!(attrs["failed_scopes"], 1);
+        assert_eq!(
+            attrs["failed_scope_ids"],
+            serde_json::json!([scope_id(Some("a"))])
+        );
+        assert_eq!(attrs["rendered_entries"], 0);
+
+        // Empty sessions list: one unscoped recall.
+        let unscoped_mem = FixtureMemory::with(vec![entry(
+            "global",
+            "unscoped",
+            MemoryCategory::Core,
+            None,
+        )]);
+        render_memory_context(
+            &unscoped_mem,
+            &RecordingObserver::default(),
+            "query",
+            &[],
+            &MemoryInjectConfig::default(),
+            false,
+            TurnMeta {
+                turn_id: "turn-scope-unscoped",
+                ..test_turn_meta()
+            },
+        )
+        .await;
+
+        let logged = take_memory_recall_log(&mut rx, "turn-scope-unscoped");
+        assert_eq!(logged["event"]["outcome"], "success");
+        let attrs = &logged["attributes"];
+        assert_eq!(attrs["scope_id"], "unscoped");
+        assert_eq!(attrs["scope_ids"], serde_json::json!(["unscoped"]));
+        assert_eq!(attrs["recalled_scopes"], 1);
+        assert_eq!(attrs["duplicate_scopes"], 0);
+        assert_eq!(attrs["failed_scopes"], 0);
+        assert_eq!(attrs["rendered_entries"], 1);
     }
 
     /// Injection-path smoke for the retrieval decorator: when the turn's

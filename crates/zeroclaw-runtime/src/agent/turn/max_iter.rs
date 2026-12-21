@@ -132,16 +132,17 @@ pub(crate) async fn finish_after_max_iterations(
     );
     let tool_calls_stripped =
         crate::agent::history_pruner::strip_orphaned_tool_calls_from_assistants(history);
-    let tool_messages_removed =
-        crate::agent::history_pruner::remove_orphaned_tool_messages(history).removed;
-    if tool_calls_stripped > 0 || tool_messages_removed > 0 {
+    let pruned = crate::agent::history_pruner::remove_orphaned_tool_messages(history);
+    if tool_calls_stripped > 0 || !pruned.is_empty() {
         ::zeroclaw_log::record!(
             WARN,
             ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
                 .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
                 .with_attrs(::serde_json::json!({
                     "tool_calls_stripped": tool_calls_stripped,
-                    "tool_messages_removed": tool_messages_removed,
+                    "tool_messages_removed": pruned.removed,
+                    "orphan_tool_call_ids": pruned.orphan_tool_call_ids,
+                    "source": crate::agent::history_pruner::OrphanSweepSource::ToolCollapse.as_str(),
                 })),
             "Sanitised orphaned tool_use/tool_result pairing before graceful shutdown"
         );

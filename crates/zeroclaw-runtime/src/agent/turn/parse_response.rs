@@ -14,6 +14,7 @@ use crate::agent::loop_::capture_llm_messages;
 use crate::observability::ObserverEvent;
 use std::time::Instant;
 use zeroclaw_api::agent::TurnEvent;
+use zeroclaw_api::model_provider::validate_raw_tool_arguments;
 use zeroclaw_providers::{ChatMessage, ChatResponse, ToolCall};
 use zeroclaw_tool_call_parser::{
     ParsedToolCall, build_native_assistant_history_from_parsed_calls,
@@ -214,11 +215,21 @@ pub(crate) async fn interpret_chat_response(
     } else {
         resp.tool_calls
             .iter()
-            .map(|call| ParsedToolCall {
-                name: call.name.clone(),
-                arguments: serde_json::from_str::<serde_json::Value>(&call.arguments)
-                    .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new())),
-                tool_call_id: Some(call.id.clone()),
+            .map(|call| {
+                let (arguments, arguments_error) =
+                    match validate_raw_tool_arguments(&call.arguments) {
+                        Ok(arguments) => (arguments, None),
+                        Err(kind) => (
+                            serde_json::Value::Object(serde_json::Map::new()),
+                            Some(kind),
+                        ),
+                    };
+                ParsedToolCall {
+                    name: call.name.clone(),
+                    arguments,
+                    tool_call_id: Some(call.id.clone()),
+                    arguments_error,
+                }
             })
             .collect()
     };
@@ -245,6 +256,9 @@ pub(crate) async fn interpret_chat_response(
     }
 
     for call in &mut calls {
+        if call.arguments_error.is_some() {
+            continue;
+        }
         if let Some(spec) = specs.tool_specs.iter().find(|spec| spec.name == call.name) {
             recover_structured_arguments(&mut call.arguments, &spec.parameters, 0);
         }
@@ -662,6 +676,110 @@ mod argument_preservation_tests {
         .await
     }
 
+    async fn interpret_native_raw(spec: ToolSpec, raw_arguments: &str) -> InterpretedResponse {
+        let pacing = zeroclaw_config::schema::PacingConfig::default();
+        let ctx = TurnCtx {
+            parent_agent_alias: None,
+            observer: &crate::observability::NoopObserver,
+            provider_name: "test.provider",
+            model: "test-model",
+            context_limits: zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0),
+            temperature: None,
+            approval: None,
+            channel_name: "",
+            channel_reply_target: None,
+            cancellation_token: None,
+            on_delta: None,
+            event_tx: None,
+            hooks: None,
+            dedup_exempt_tools: &[],
+            pacing: &pacing,
+            strict_tool_parsing: false,
+            channel: None,
+            agent_alias: None,
+            draft_reasoning: zeroclaw_config::schema::StreamReasoningMode::Status,
+            turn_id: "argument-preservation",
+            serving_provider_name: None,
+            serving_model: None,
+        };
+        let name = spec.name.clone();
+        let specs = IterationToolSpecs {
+            known_tool_names: HashSet::from([name.clone()]),
+            tool_specs: vec![spec],
+            exposed_tool_specs: None,
+            use_native_tools: true,
+        };
+        let resp = ChatResponse {
+            text: None,
+            tool_calls: vec![ToolCall {
+                id: "call-native-raw".into(),
+                name,
+                arguments: raw_arguments.to_string(),
+                extra_content: None,
+            }],
+            usage: None,
+            reasoning_content: None,
+        };
+        interpret_chat_response(
+            &ctx,
+            "test.provider",
+            "test-model",
+            resp,
+            &[],
+            &specs,
+            false,
+            0,
+            false,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn native_raw_arguments_map_validation_errors_and_skip_recovery() {
+        use zeroclaw_api::model_provider::ToolArgsErrorKind;
+
+        let spec = ToolSpec::new(
+            "calendar",
+            "calendar events",
+            json!({"type": "object", "properties": {
+                "params": {"type": "object"},
+                "items": {"type": "array", "items": {"type": "string"}}
+            }}),
+        );
+
+        for (raw, expected_error) in [
+            ("", None),
+            ("  \n ", None),
+            ("{}", None),
+            (r#"{"params":{"limit":3}}"#, None),
+            (r#"{"params":"#, Some(ToolArgsErrorKind::InvalidJson)),
+            ("null", Some(ToolArgsErrorKind::NotObject)),
+            ("[]", Some(ToolArgsErrorKind::NotObject)),
+            ("42", Some(ToolArgsErrorKind::NotObject)),
+            ("\"x\"", Some(ToolArgsErrorKind::NotObject)),
+            ("true", Some(ToolArgsErrorKind::NotObject)),
+        ] {
+            let interpreted = interpret_native_raw(spec.clone(), raw).await;
+            assert!(!interpreted.parse_issue_detected, "raw: {raw:?}");
+            assert_eq!(interpreted.tool_calls.len(), 1, "raw: {raw:?}");
+            let call = &interpreted.tool_calls[0];
+            assert_eq!(call.name, "calendar");
+            assert_eq!(call.tool_call_id.as_deref(), Some("call-native-raw"));
+            assert_eq!(call.arguments_error, expected_error, "raw: {raw:?}");
+            if expected_error.is_some() {
+                assert_eq!(
+                    call.arguments,
+                    json!({}),
+                    "rejected raw must stay an empty object and skip recovery: {raw:?}"
+                );
+            } else if raw.trim().is_empty() || raw.trim() == "{}" {
+                assert_eq!(call.arguments, json!({}));
+            } else {
+                assert_eq!(call.arguments, json!({"params": {"limit": 3}}));
+            }
+        }
+    }
+
     #[tokio::test]
     async fn deferred_builtin_text_calls_recover_structured_arguments_before_selection() {
         let interpreted = interpret_with_exposure(
@@ -826,12 +944,12 @@ mod argument_preservation_tests {
                     ..SecurityPolicy::default()
                 }),
             );
-            let encoded = json!(expected.to_string());
-            // Fallback parsing consumes one layer before runtime recovery.
+            // Native history carries a JSON object string; fallback JSON
+            // envelopes carry it as a string field.
             let arguments = if native {
-                encoded
+                expected.clone()
             } else {
-                json!(encoded.to_string())
+                json!(expected.to_string())
             };
             let interpreted = interpret(tool.spec(), arguments, native, true).await;
             assert!(!interpreted.parse_issue_detected);
@@ -989,6 +1107,7 @@ mod cost_usd_regression_tests {
                 context_token_budget: 32_000,
                 model_context_window_source:
                     zeroclaw_config::schema::ModelContextWindowSource::Configured,
+                budget_source: zeroclaw_config::schema::ContextBudgetSource::LegacyDefault,
             },
             temperature: None,
             approval: None,

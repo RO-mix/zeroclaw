@@ -157,6 +157,38 @@ pub struct ToolCall {
     pub extra_content: Option<serde_json::Value>,
 }
 
+/// Structured classification of malformed raw tool-call arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolArgsErrorKind {
+    InvalidJson,
+    NotObject,
+}
+
+impl ToolArgsErrorKind {
+    pub const fn error_key(self) -> &'static str {
+        match self {
+            Self::InvalidJson => "tool_args_invalid_json",
+            Self::NotObject => "tool_args_not_object",
+        }
+    }
+}
+
+/// Validate raw tool-call arguments before inbound normalization can erase a
+/// malformed payload. Empty or whitespace-only input is a valid empty object;
+/// a JSON object passes through; malformed JSON and non-object JSON values
+/// return a structured error without echoing the raw payload.
+pub fn validate_raw_tool_arguments(raw: &str) -> Result<serde_json::Value, ToolArgsErrorKind> {
+    if raw.trim().is_empty() {
+        return Ok(serde_json::Value::Object(serde_json::Map::new()));
+    }
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(value @ serde_json::Value::Object(_)) => Ok(value),
+        Ok(_) => Err(ToolArgsErrorKind::NotObject),
+        Err(_) => Err(ToolArgsErrorKind::InvalidJson),
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TokenUsage {
     /// Total prompt size: uncached + cached input tokens (including the
@@ -1903,6 +1935,56 @@ mod thinking_display_tests {
         assert!(
             !json.contains("display"),
             "expected display field to be omitted, got: {json}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tool_args_validation_tests {
+    use super::{ToolArgsErrorKind, validate_raw_tool_arguments};
+
+    #[test]
+    fn empty_and_whitespace_arguments_are_empty_objects() {
+        for raw in ["", "   \n\t  "] {
+            assert_eq!(validate_raw_tool_arguments(raw), Ok(serde_json::json!({})));
+        }
+    }
+
+    #[test]
+    fn json_objects_pass_through() {
+        let raw = r#"{"path":"a.txt","nested":{"n":1}}"#;
+        assert_eq!(
+            validate_raw_tool_arguments(raw),
+            Ok(serde_json::json!({"path": "a.txt", "nested": {"n": 1}}))
+        );
+    }
+
+    #[test]
+    fn malformed_json_is_invalid_json() {
+        for raw in [r#"{"path":"#, r#"{"x":1}garbage"#, "not json"] {
+            assert_eq!(
+                validate_raw_tool_arguments(raw),
+                Err(ToolArgsErrorKind::InvalidJson)
+            );
+        }
+        assert_eq!(
+            ToolArgsErrorKind::InvalidJson.error_key(),
+            "tool_args_invalid_json"
+        );
+    }
+
+    #[test]
+    fn non_object_json_values_are_not_object() {
+        for raw in ["null", "[]", "[1, 2]", "42", r#""x""#, "true", "false"] {
+            assert_eq!(
+                validate_raw_tool_arguments(raw),
+                Err(ToolArgsErrorKind::NotObject),
+                "input {raw:?} must be rejected as a non-object"
+            );
+        }
+        assert_eq!(
+            ToolArgsErrorKind::NotObject.error_key(),
+            "tool_args_not_object"
         );
     }
 }

@@ -1,4 +1,6 @@
-use crate::agent::history_pruner::remove_orphaned_tool_messages;
+use crate::agent::history_pruner::{
+    OrphanSweepSource, PrunedOrphans, remove_orphaned_tool_messages,
+};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -6,6 +8,24 @@ use zeroclaw_providers::ChatMessage;
 use zeroclaw_providers::multimodal::ImageMarkerDisposition;
 use zeroclaw_providers::multimodal::image_marker_dispositions;
 use zeroclaw_providers::multimodal::message_image_summary;
+
+fn log_pruned_orphans(pruned: &PrunedOrphans, source: OrphanSweepSource) {
+    if pruned.is_empty() {
+        return;
+    }
+    ::zeroclaw_log::record!(
+        WARN,
+        ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Delete)
+            .with_category(::zeroclaw_log::EventCategory::Agent)
+            .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+            .with_attrs(::serde_json::json!({
+                "removed": pruned.removed,
+                "orphan_tool_call_ids": pruned.orphan_tool_call_ids,
+                "source": source.as_str(),
+            })),
+        "remove_orphaned_tool_messages swept orphaned tool results"
+    );
+}
 
 /// Default complete-turn retention limit. Prefer passing the config-driven
 /// value via `run_tool_call_loop`; this constant is only used when callers omit
@@ -223,11 +243,13 @@ pub fn trim_history(
         dropped_turns,
         kept_turns,
         trimmed,
+        ..
     } = result;
     let messages_before = trimmed_history.len().saturating_add(dropped_messages);
     *history = trimmed_history;
     if trimmed {
-        remove_orphaned_tool_messages(history);
+        let pruned = remove_orphaned_tool_messages(history);
+        log_pruned_orphans(&pruned, OrphanSweepSource::WholeTurnTrim);
         normalize_system_messages(history);
         ::zeroclaw_log::record!(
             WARN,
@@ -326,7 +348,8 @@ pub fn load_interactive_session_history_with_crumb(
         state.history.insert(0, ChatMessage::system(system_prompt));
     }
 
-    remove_orphaned_tool_messages(&mut state.history);
+    let pruned = remove_orphaned_tool_messages(&mut state.history);
+    log_pruned_orphans(&pruned, OrphanSweepSource::SessionReload);
 
     // Migration: only legacy v1 files lack explicit provenance. v2 records
     // carry an explicit `history_has_trim_breadcrumb` (true or false) — a
