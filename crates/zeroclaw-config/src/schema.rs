@@ -6234,7 +6234,9 @@ impl Config {
     ///
     /// `MemoryConfig.backend` is a dotted reference (`<backend>.<alias>`) into
     /// `Config.storage.<backend>.<alias>`. Bare backend names are interpreted
-    /// as `<backend>.default` for back-compat.
+    /// as `<backend>.default` for back-compat. `plugin.<name>` is not a
+    /// storage alias: it names a WASM memory plugin package and resolves to
+    /// [`ActiveStorage::Plugin`].
     ///
     /// Returns `ActiveStorage::None` when no backend is configured, when the
     /// backend is `"none"`, or when the dotted alias does not resolve to a
@@ -6270,6 +6272,7 @@ impl Config {
                 .get(alias)
                 .map(ActiveStorage::Markdown)
                 .unwrap_or(ActiveStorage::None),
+            "plugin" => ActiveStorage::Plugin(alias),
             _ => ActiveStorage::None,
         }
     }
@@ -6291,6 +6294,10 @@ pub enum ActiveStorage<'a> {
     Qdrant(&'a QdrantStorageConfig),
     /// Markdown directory storage instance.
     Markdown(&'a MarkdownStorageConfig),
+    /// WASM memory plugin selected by package name (`memory.backend =
+    /// "plugin.<name>"`). Carries only the name: the plugin instance
+    /// resolves from `plugins.entries` at runtime.
+    Plugin(&'a str),
 }
 
 impl ActiveStorage<'_> {
@@ -6303,6 +6310,7 @@ impl ActiveStorage<'_> {
             ActiveStorage::Postgres(_) => "postgres",
             ActiveStorage::Qdrant(_) => "qdrant",
             ActiveStorage::Markdown(_) => "markdown",
+            ActiveStorage::Plugin(_) => "plugin",
         }
     }
 }
@@ -14210,7 +14218,10 @@ pub struct MemoryConfig {
     /// (e.g. `"sqlite.default"`, `"postgres.work"`). Resolves through
     /// `Config.storage.<backend>.<alias>` at runtime. Bare backend names
     /// (`"sqlite"`) are treated as `"<backend>.default"`. Set to `"none"` to
-    /// disable persistence entirely.
+    /// disable persistence entirely. `plugin.<name>` instead selects a WASM
+    /// memory plugin package: config validation checks the name (against
+    /// `[[plugins.entries]]` when any are declared); the runtime memory
+    /// factory resolves the installed package.
     #[serde(default = "default_memory_backend")]
     pub backend: String,
     /// Auto-save each conversation turn into memory: what *you* tell ZeroClaw is kept as conversation history, and after each turn a model call summarises your message and the agent's reply into a daily note and may record durable facts. Messages under 20 characters are skipped. Turn off if you want memory to only hold things you explicitly record via the memory tool.
@@ -27976,6 +27987,46 @@ impl Config {
             );
         }
 
+        // `plugin.<name>` selects a WASM memory plugin package. The name is
+        // validated here; whether the package is installed is the runtime
+        // memory factory's check (the package may be installed after the
+        // config is written).
+        {
+            let backend = self.memory.backend.trim();
+            let kind = backend.split_once('.').map_or(backend, |(kind, _)| kind);
+            if kind.trim().eq_ignore_ascii_case("plugin") {
+                let name = backend.split_once('.').map_or("", |(_, name)| name);
+                if name.is_empty() {
+                    validation_bail!(
+                        RequiredFieldEmpty,
+                        "memory.backend",
+                        "memory.backend = {:?} selects a WASM memory plugin but has no package \
+                         name; use \"plugin.<name>\"",
+                        self.memory.backend
+                    );
+                }
+                if let Err(error) = zeroclaw_api::plugin::validate_plugin_package_name(name) {
+                    validation_bail!(
+                        InvalidFormat,
+                        "memory.backend",
+                        "memory.backend = {:?} is not a valid plugin package name: {error}",
+                        self.memory.backend
+                    );
+                }
+                if !self.plugins.entries.is_empty()
+                    && !self.plugins.entries.iter().any(|entry| entry.name == name)
+                {
+                    validation_bail!(
+                        DanglingReference,
+                        "memory.backend",
+                        "memory.backend = {:?} names plugin package {name:?}, which is not \
+                         declared under [[plugins.entries]]",
+                        self.memory.backend
+                    );
+                }
+            }
+        }
+
         // Reply-pacing bounds — both `reply_min_interval_secs` and
         // `reply_queue_depth_max` walk through one entry list so adding
         // a new paced channel only requires extending `reply_pacing_entries`.
@@ -41247,6 +41298,128 @@ connect_timeout_secs = 12
                 .validate()
                 .unwrap_or_else(|err| panic!("{live:?} must validate: {err:#}"));
         }
+    }
+
+    /// 10.3.1: `memory.backend = "plugin.<name>"` resolves to the plugin
+    /// variant carrying the package name; built-in backends keep resolving
+    /// exactly as before.
+    #[test]
+    async fn resolve_active_storage_recognizes_plugin_backend() {
+        let mut config = Config::default();
+        config.memory.backend = "plugin.v2-fixture".to_string();
+        match config.resolve_active_storage() {
+            ActiveStorage::Plugin(name) => assert_eq!(name, "v2-fixture"),
+            other => panic!("expected ActiveStorage::Plugin, got {other:?}"),
+        }
+        assert_eq!(config.resolve_active_storage().kind(), "plugin");
+
+        config.memory.backend = "none".to_string();
+        assert!(matches!(
+            config.resolve_active_storage(),
+            ActiveStorage::None
+        ));
+        config.memory.backend = "sqlite".to_string();
+        assert!(
+            matches!(config.resolve_active_storage(), ActiveStorage::None),
+            "sqlite without a storage entry resolves to None, as before"
+        );
+        config.storage.sqlite.insert(
+            "default".to_string(),
+            SqliteStorageConfig {
+                path: Some("brain.db".to_string()),
+                ..SqliteStorageConfig::default()
+            },
+        );
+        assert!(matches!(
+            config.resolve_active_storage(),
+            ActiveStorage::Sqlite(sqlite) if sqlite.path.as_deref() == Some("brain.db")
+        ));
+    }
+
+    /// 10.3.1: `plugin` and `plugin.` carry no package name and fail
+    /// validation with a message naming the expected shape.
+    #[test]
+    async fn validate_plugin_backend_requires_a_package_name() {
+        for bad in ["plugin", "plugin.", "Plugin", "PLUGIN."] {
+            let mut config = Config::default();
+            config.memory.backend = bad.to_string();
+            let error = config
+                .validate()
+                .expect_err("a plugin backend without a package name must fail validation");
+            let structured = error
+                .downcast_ref::<crate::api_error::ConfigApiError>()
+                .unwrap_or_else(|| panic!("{bad:?}: not a structured error: {error:#}"));
+            assert_eq!(
+                structured.path.as_deref(),
+                Some("memory.backend"),
+                "{bad:?}"
+            );
+            assert_eq!(
+                structured.code,
+                crate::api_error::ConfigApiCode::RequiredFieldEmpty,
+                "{bad:?}"
+            );
+            assert!(
+                structured.message.contains("plugin.<name>"),
+                "{bad:?}: {}",
+                structured.message
+            );
+        }
+    }
+
+    /// 10.3.1: a plugin package name must match the shared package-name
+    /// grammar; with declared `[[plugins.entries]]` it must also name one of
+    /// them. Without entries, a grammar-valid name passes: installation is
+    /// the runtime factory's check, not config validation's.
+    #[test]
+    async fn validate_plugin_backend_checks_name_grammar_and_declared_entries() {
+        let mut config = Config::default();
+        config.memory.backend = "plugin.Not A Name".to_string();
+        let error = config
+            .validate()
+            .expect_err("an invalid plugin package name must fail validation");
+        let structured = error
+            .downcast_ref::<crate::api_error::ConfigApiError>()
+            .expect("structured error");
+        assert_eq!(structured.path.as_deref(), Some("memory.backend"));
+        assert_eq!(
+            structured.code,
+            crate::api_error::ConfigApiCode::InvalidFormat
+        );
+
+        let mut config = Config::default();
+        config.memory.backend = "plugin.v2-fixture".to_string();
+        config.validate().unwrap_or_else(|err| {
+            panic!("grammar-valid name without entries must validate: {err:#}")
+        });
+
+        let mut config = Config::default();
+        config.memory.backend = "plugin.v2-fixture".to_string();
+        config.plugins.entries.push(PluginEntryConfig {
+            name: "v2-fixture".to_string(),
+            ..PluginEntryConfig::default()
+        });
+        config
+            .validate()
+            .unwrap_or_else(|err| panic!("declared name must validate: {err:#}"));
+
+        let mut config = Config::default();
+        config.memory.backend = "plugin.other".to_string();
+        config.plugins.entries.push(PluginEntryConfig {
+            name: "v2-fixture".to_string(),
+            ..PluginEntryConfig::default()
+        });
+        let error = config
+            .validate()
+            .expect_err("an undeclared plugin package must fail validation");
+        let structured = error
+            .downcast_ref::<crate::api_error::ConfigApiError>()
+            .expect("structured error");
+        assert_eq!(structured.path.as_deref(), Some("memory.backend"));
+        assert_eq!(
+            structured.code,
+            crate::api_error::ConfigApiCode::DanglingReference
+        );
     }
 
     /// `[storage.lucid.<alias>]` is no longer a schema section: dashboards
