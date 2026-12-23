@@ -17,3 +17,16 @@ serde_json = { version = "1.0", default-features = false, features = ["std"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wit-bindgen = "0.51"
+
+# T-case harness (story 10-4-4): прогон одного датасета на ядре v2 (rlib,
+# тот же код, что в WASM-госте) и на прод-движке sqlite за трейтом Memory.
+# zeroclaw-memory тащит tokio/tempfile; rusqlite нужен read-only для
+# приборных предикатов §4 против тестового brain.db.
+[dev-dependencies]
+zeroclaw-api.workspace = true
+zeroclaw-config.workspace = true
+zeroclaw-memory = { path = "../../crates/zeroclaw-memory" }
+zeroclaw-providers = { path = "../../crates/zeroclaw-providers" }
+tokio = { version = "1.50", features = ["rt-multi-thread", "macros"] }
+tempfile = "3.26"
+rusqlite = { version = "0.41", features = ["bundled"] }

@@ -14945,9 +14945,16 @@ dependencies = [
 name = "zeroclaw-memory-v2"
 version = "0.1.0"
 dependencies = [
+ "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
  "wit-bindgen 0.51.0",
+ "zeroclaw-api",
+ "zeroclaw-config",
+ "zeroclaw-memory",
+ "zeroclaw-providers",
 ]
 
 [[package]]
