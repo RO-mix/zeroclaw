@@ -421,6 +421,9 @@ mod tests {
         assert_eq!(cfg.search_mode, Some(crate::schema::SearchMode::Bm25));
         let cfg: AgentMemoryConfig = toml::from_str("search_mode = \"embedding\"").unwrap();
         assert_eq!(cfg.search_mode, Some(crate::schema::SearchMode::Embedding));
+        // 10-2-2: chain recall strategy behind the flag parses like the rest.
+        let cfg: AgentMemoryConfig = toml::from_str("search_mode = \"chain\"").unwrap();
+        assert_eq!(cfg.search_mode, Some(crate::schema::SearchMode::Chain));
         let cfg: AgentMemoryConfig = toml::from_str("backend = \"sqlite\"").unwrap();
         assert_eq!(cfg.search_mode, None);
         let cfg: AgentMemoryConfig = toml::from_str("").unwrap();

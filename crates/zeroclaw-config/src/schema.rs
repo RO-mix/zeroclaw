@@ -14188,6 +14188,12 @@ pub enum SearchMode {
     /// Weighted combination of keyword + vector (default)
     #[default]
     Hybrid,
+    /// Hybrid keyword + vector retrieval plus supersession-chain expansion
+    /// (recall ступень А, 9-23). The expansion itself is gated by
+    /// `memory.chain_recall_enabled` (default off): with the flag off this
+    /// mode retrieves exactly like `hybrid`. SQLite backend only; other
+    /// backends ignore it, as they ignore the other search modes.
+    Chain,
 }
 
 /// Memory backend configuration (`[memory]` section).
@@ -27327,7 +27333,7 @@ impl Config {
         }
         if !matches!(
             &self.memory.search_mode,
-            SearchMode::Embedding | SearchMode::Hybrid
+            SearchMode::Embedding | SearchMode::Hybrid | SearchMode::Chain
         ) {
             return;
         }
@@ -27339,6 +27345,7 @@ impl Config {
             SearchMode::Bm25 => "bm25",
             SearchMode::Embedding => "embedding",
             SearchMode::Hybrid => "hybrid",
+            SearchMode::Chain => "chain",
         };
         warnings.push(crate::validation_warnings::ValidationWarning::new(
             "memory_semantic_search_without_embedder",
@@ -39816,6 +39823,20 @@ search_mode = "hybrid"
 "#;
         let parsed = parse_test_config(toml_str_hybrid);
         assert_eq!(parsed.memory.search_mode, SearchMode::Hybrid);
+
+        // 10-2-2: chain recall as a retrieval strategy behind the flag.
+        let toml_str_chain = r#"
+workspace_dir = "/tmp/workspace"
+config_path = "/tmp/config.toml"
+default_temperature = 0.7
+
+[memory]
+backend = "sqlite"
+auto_save = true
+search_mode = "chain"
+"#;
+        let parsed = parse_test_config(toml_str_chain);
+        assert_eq!(parsed.memory.search_mode, SearchMode::Chain);
     }
 
     #[test]
@@ -39894,6 +39915,42 @@ backend = "sqlite"
     }
 
     #[test]
+    async fn effective_memory_search_mode_resolves_chain_override() {
+        // 10-2-2: `search_mode = "chain"` works as a per-agent override the
+        // same way the built-in modes do (10-2-1 resolver, no special casing).
+        let config = parse_test_config(
+            r#"
+workspace_dir = "/tmp/workspace"
+config_path = "/tmp/config.toml"
+default_temperature = 0.7
+
+[memory]
+backend = "sqlite"
+auto_save = true
+search_mode = "bm25"
+
+[agents.alpha]
+model_provider = "custom.default"
+risk_profile = "default"
+runtime_profile = "default"
+
+[agents.alpha.memory]
+search_mode = "chain"
+"#,
+        );
+        assert_eq!(
+            config.effective_memory_search_mode("alpha"),
+            SearchMode::Chain,
+            "agent chain override wins"
+        );
+        assert_eq!(
+            config.effective_memory_search_mode("beta"),
+            SearchMode::Bm25,
+            "agents without override keep the global value"
+        );
+    }
+
+    #[test]
     async fn search_mode_serde_roundtrip() {
         let json_bm25 = serde_json::to_string(&SearchMode::Bm25).unwrap();
         assert_eq!(json_bm25, "\"bm25\"");
@@ -39909,6 +39966,11 @@ backend = "sqlite"
         assert_eq!(json_hybrid, "\"hybrid\"");
         let parsed: SearchMode = serde_json::from_str(&json_hybrid).unwrap();
         assert_eq!(parsed, SearchMode::Hybrid);
+
+        let json_chain = serde_json::to_string(&SearchMode::Chain).unwrap();
+        assert_eq!(json_chain, "\"chain\"");
+        let parsed: SearchMode = serde_json::from_str(&json_chain).unwrap();
+        assert_eq!(parsed, SearchMode::Chain);
     }
 
     #[test]

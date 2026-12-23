@@ -780,7 +780,10 @@ impl SqliteMemory {
     /// session binding (consolidation keeps a survivor's `session_id` even
     /// on `core` rows) stay session-scoped, as do `conversation` and custom
     /// categories.
-    fn is_durable_global_row(category: &MemoryCategory, session_id: Option<&str>) -> bool {
+    pub(crate) fn is_durable_global_row(
+        category: &MemoryCategory,
+        session_id: Option<&str>,
+    ) -> bool {
         session_id.is_none() && Self::DURABLE_GLOBAL_CATEGORIES.contains(category)
     }
 
@@ -788,11 +791,12 @@ impl SqliteMemory {
         raw.and_then(|kind| serde_json::from_str(&kind).ok())
     }
 
-    /// Живая запись по ключу для chain-expansion recall (9-23). Список
+    /// Живая запись по ключу для chain-expansion recall (9-23; стратегия
+    /// [`crate::strategy::ChainRecallStrategy`], 10-2-2). Список
     /// колонок и маппинг зеркалят батч-SELECT recall_scoped — расширенная
     /// запись неотличима по форме от основной выдачи; `superseded_by IS NULL`
     /// и `principal_id IS NULL` — те же границы, что у батча.
-    fn live_entry_by_key(
+    pub(crate) fn live_entry_by_key(
         conn: &rusqlite::Connection,
         key: &str,
     ) -> anyhow::Result<Option<MemoryEntry>> {
@@ -1468,15 +1472,17 @@ impl SqliteMemory {
             return Ok(filtered);
         }
 
-        // 10-2-1: стадии FTS/vector и merge выбраны за внутренним trait
-        // RetrievalStrategy (факторизация прежнего ветвления по SearchMode,
-        // байт-в-байт). Потребность в эмбеддинге — семантика прежнего match:
+        // 10-2-1/10-2-2: стадии FTS/vector, merge и expansion выбраны за
+        // внутренним trait RetrievalStrategy (факторизация прежних
+        // ветвлений по SearchMode и chain recall, байт-в-байт). Потребность
+        // в эмбеддинге — семантика прежнего match:
         // bm25 не эмбеддит, embedding обязателен (ошибка прерывает recall),
         // hybrid best-effort (ошибка — WARN и keyword-only продолжение).
         let strategy = crate::strategy::select_strategy(
             &self.search_mode,
             self.vector_weight,
             self.keyword_weight,
+            self.chain_recall_enabled,
         );
         let embedding_text =
             super::embeddings::query_embedding_text(self.query_prefix.as_deref(), query);
@@ -1544,10 +1550,10 @@ impl SqliteMemory {
             let mut rejected_agent_scope = 0u64;
             let mut rejected_superseded = 0u64;
             // 9-23: superseded-кандидаты для chain-expansion (только при
-            // включённом флаге; id + score исходного кандидата) и ключи
-            // реально добавленных записей (для post-truncate EMG-счёта).
+            // включённом флаге; id + score исходного кандидата). Сбор —
+            // в батч-цикле fetch ниже; сам expansion — за стратегией
+            // (10-2-2): ядро держит только наблюдаемость (graph_expanded).
             let mut superseded_candidates: Vec<(String, f32)> = Vec::new();
-            let mut expanded_keys: Vec<String> = Vec::new();
 
             // 10-2-1: стадии FTS/vector, merge и path выборки — за стратегией
             // (чистый перенос прежних ветвлений; байт-в-байт). LIKE-fallback
@@ -1701,104 +1707,29 @@ impl SqliteMemory {
                 }
             }
 
-            // 9-23 (recall ступень А): superseded-кандидат ведёт по цепочке
-            // supersession к ЖИВОЙ записи-преемнику; та добавляется в выдачу
-            // со score исходного кандидата. Резолв — общий links-резолвер
-            // (полиморфный superseded_by). Скоуп-фильтры живой записи — те
-            // же, что у основного батча. Побочка: непустая expansion-выдача
-            // подавляет LIKE-fallback ниже — расширенный результат и есть
-            // успешный recall. Bounded: глубина ≤ 8, добавленных ≤ 3.
-            if chain_recall && !superseded_candidates.is_empty() {
-                const CHAIN_HOPS_MAX: usize = 8;
-                const EXPANDED_MAX: usize = 3;
-                let mut seen_keys: std::collections::HashSet<String> =
-                    results.iter().map(|entry| entry.key.clone()).collect();
-                for (cand_id, cand_score) in &superseded_candidates {
-                    if expanded_keys.len() >= EXPANDED_MAX {
-                        break;
-                    }
-                    // Старт — только реально заменённая строка: кандидат мог
-                    // выпасть из батча и по principal-фильтру; QueryReturnedNoRows
-                    // здесь — «не chain-head», прочие ошибки пробрасываются.
-                    let start: Option<String> = match conn.query_row(
-                        "SELECT superseded_by FROM memories WHERE id = ?1                          AND superseded_by IS NOT NULL",
-                        rusqlite::params![cand_id],
-                        |row| row.get(0),
-                    ) {
-                        Ok(sb) => Some(sb),
-                        Err(rusqlite::Error::QueryReturnedNoRows) => None,
-                        Err(e) => return Err(e.into()),
-                    };
-                    let Some(mut cursor) = start.map(Some) else {
-                        continue;
-                    };
-                    let mut hops = 0usize;
-                    let live_key = loop {
-                        let Some(next) = cursor else { break None };
-                        if crate::links::is_archive_sentinel(&next) || hops >= CHAIN_HOPS_MAX {
-                            break None;
-                        }
-                        hops += 1;
-                        let Some(key) = crate::links::resolve_key(&conn, &next)? else {
-                            break None;
-                        };
-                        let next_sb: Option<Option<String>> = match conn.query_row(
-                            "SELECT superseded_by FROM memories WHERE key = ?1",
-                            rusqlite::params![key],
-                            |row| row.get(0),
-                        ) {
-                            Ok(sb) => Some(sb),
-                            Err(rusqlite::Error::QueryReturnedNoRows) => None,
-                            Err(e) => return Err(e.into()),
-                        };
-                        match next_sb {
-                            Some(None) => break Some(key),
-                            Some(Some(sb)) => cursor = Some(sb),
-                            None => break None,
-                        }
-                    };
-                    let Some(live_key) = live_key else { continue };
-                    if !seen_keys.insert(live_key.clone()) {
-                        continue;
-                    }
-                    let Some(mut entry) = Self::live_entry_by_key(&conn, &live_key)? else {
-                        continue;
-                    };
-                    // Agent-scope: те же границы, что у стадий recall
-                    // (пустой allowlist = без фильтра).
-                    if let Some(allowed_ids) = agent_filter
-                        && let Some(aid) = entry.agent_id.as_deref()
-                        && !allowed_ids.iter().any(|allowed| allowed == aid)
-                    {
-                        continue;
-                    }
-                    // Session-фильтр: зеркало основного цикла (durable global
-                    // строки освобождены только при живом vector-стейдже).
-                    if let Some(filter_sid) = session_ref
-                        && entry.session_id.as_deref() != Some(filter_sid)
-                        && !(vector_live
-                            && Self::is_durable_global_row(
-                                &entry.category,
-                                entry.session_id.as_deref(),
-                            ))
-                    {
-                        continue;
-                    }
-                    // Time-window: зеркало основного цикла — расширенная
-                    // запись не выходит за запрошенное окно (инстант-сравнение
-                    // RFC3339, как у основного цикла).
-                    if !crate::timestamp_in_range(&entry.timestamp, since_ref, until_ref) {
-                        continue;
-                    }
-                    entry.score = Some(f64::from(*cand_score));
-                    // Порядок: расширенные записи — второй эшелон выдачи,
-                    // намеренно после прямых попаданий батча (append, без
-                    // пересортировки): прямое свидетельство сильнее
-                    // развёрнутого по цепочке.
-                    expanded_keys.push(entry.key.clone());
-                    results.push(entry);
-                }
-            }
+            // 10-2-2 (recall ступень А, 9-23): chain expansion — за
+            // стратегией (ChainRecallStrategy при search_mode = "chain" или
+            // включённом chain_recall_enabled; без них — no-op default).
+            // Ядро докладывает отброшенных superseded-кандидатов и ключи
+            // выживших прямых попаданий; стратегия возвращает факт expansion
+            // (записи + ключи), ядро — наблюдаемость (graph_expanded ниже).
+            // Побочка: непустая expansion-выдача подавляет LIKE-fallback
+            // ниже — расширенный результат и есть успешный recall.
+            let expansion = strategy.expand_chains(&crate::strategy::ChainExpansionContext {
+                conn: &conn,
+                superseded_candidates: &superseded_candidates,
+                direct_keys: &results
+                    .iter()
+                    .map(|entry| entry.key.clone())
+                    .collect::<std::collections::HashSet<_>>(),
+                session_id: session_ref,
+                agent_filter,
+                vector_live,
+                since: since_ref,
+                until: until_ref,
+            })?;
+            results.extend(expansion.entries);
+            let expanded_keys = expansion.keys;
 
             // If hybrid returned nothing, fall back to LIKE search. Гейт
             // НЕ ограничен debug_decisions и не сужен до `candidates == 0`:
@@ -7293,6 +7224,132 @@ mod tests {
             expanded.score.is_some_and(|score| score > 0.0),
             "expanded entry carries the rejected candidate's positive score: {:?}",
             expanded.score
+        );
+    }
+
+    #[tokio::test]
+    async fn chain_search_mode_with_flag_expands_superseded_hit() {
+        // 10-2-2 CAP: search_mode = "chain" + chain_recall_enabled — тот же
+        // expansion, что у flag-only пути 9-23 (≤8 хопов, ≤3 записи, score
+        // кандидата): режим выбирает ChainRecallStrategy, флаг разрешает
+        // expansion.
+        let (_tmp, mem) = temp_sqlite();
+        let mut mem = mem.with_chain_recall_enabled(true);
+        mem.search_mode = SearchMode::Chain;
+        mem.store(
+            "old_fact",
+            "the office is in Denver",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "new_fact",
+            "the office moved to Austin",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        let old = mem.get("old_fact").await.unwrap().expect("old row");
+        mem.supersede(std::slice::from_ref(&old.id), "new_fact")
+            .await
+            .unwrap();
+
+        let hits = mem.recall("Denver", 10, None, None, None).await.unwrap();
+        let expanded = hits
+            .iter()
+            .find(|e| e.key == "new_fact")
+            .expect("chain mode expands the superseded hit to the live successor");
+        assert!(
+            expanded.score.is_some_and(|score| score > 0.0),
+            "expanded entry carries the rejected candidate's positive score: {:?}",
+            expanded.score
+        );
+        assert!(
+            hits.iter().all(|e| e.key != "old_fact"),
+            "superseded row itself stays hidden: {hits:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chain_search_mode_without_flag_keeps_hybrid_output() {
+        // 10-2-2: search_mode = "chain" с выключенным флагом не разворачивает
+        // цепочки: выдача байт-в-байт равна hybrid без expansion (флаг —
+        // единственный переключатель expansion, режим — только выбор
+        // стратегии). Преемник по словам старой версии не находится.
+        let (_tmp, mut mem) = temp_sqlite();
+        mem.search_mode = SearchMode::Chain;
+        mem.store(
+            "old_fact",
+            "the office is in Denver",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "new_fact",
+            "the office moved to Austin",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        let old = mem.get("old_fact").await.unwrap().expect("old row");
+        mem.supersede(std::slice::from_ref(&old.id), "new_fact")
+            .await
+            .unwrap();
+
+        let hits = mem.recall("Denver", 10, None, None, None).await.unwrap();
+        assert!(
+            hits.iter().all(|e| e.key != "new_fact"),
+            "chain mode without the flag must not expand: {hits:?}"
+        );
+        assert!(
+            hits.iter().all(|e| e.key != "old_fact"),
+            "superseded row itself stays hidden: {hits:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn flag_only_chain_recall_keeps_legacy_semantics_on_builtin_modes() {
+        // 10-2-2 CAP: search_mode != "chain" + включённый флаг — байт-в-байт
+        // прежняя flag-only семантика 9-23 на встроенных режимах (здесь:
+        // bm25). Expansion работает, выдача без expansion-записей прежняя.
+        let (_tmp, mem) = temp_sqlite();
+        let mut mem = mem.with_chain_recall_enabled(true);
+        mem.search_mode = SearchMode::Bm25;
+        mem.store(
+            "old_fact",
+            "the office is in Denver",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "new_fact",
+            "the office moved to Austin",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        let old = mem.get("old_fact").await.unwrap().expect("old row");
+        mem.supersede(std::slice::from_ref(&old.id), "new_fact")
+            .await
+            .unwrap();
+
+        let hits = mem.recall("Denver", 10, None, None, None).await.unwrap();
+        assert!(
+            hits.iter().any(|e| e.key == "new_fact"),
+            "flag-only path still expands on builtin modes: {hits:?}"
+        );
+        assert!(
+            hits.iter().all(|e| e.key != "old_fact"),
+            "superseded row itself stays hidden: {hits:?}"
         );
     }
 

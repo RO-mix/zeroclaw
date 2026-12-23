@@ -7,8 +7,13 @@
 //! stage/merge code: stage gating, scoring, and ordering are byte-identical
 //! to the former inline branching on `SearchMode`. The strategy is selected
 //! per recall from the handle's canonical `search_mode` and blend weights,
-//! so no new state is introduced on the handle. Chain recall (9-23) and the
-//! LIKE fallback live downstream of the strategy and are untouched.
+//! so no new state is introduced on the handle. Chain recall (9-23) is a
+//! decorator strategy ([`ChainRecallStrategy`], 10-2-2); the LIKE fallback
+//! lives downstream of the strategy and is untouched.
+
+mod chain;
+
+pub use chain::{ChainExpansionContext, ChainExpansionOutcome, ChainRecallStrategy};
 
 use rusqlite::Connection;
 use std::sync::Arc;
@@ -82,6 +87,19 @@ pub trait RetrievalStrategy: Send + Sync {
         query_embedding: Option<&[f32]>,
         scope: &RetrievalScope<'_>,
     ) -> anyhow::Result<StrategyOutcome>;
+
+    /// Chain expansion over the rejected superseded candidates (10-2-2,
+    /// recall ступень А, 9-23 semantics). The kernel reports the candidates
+    /// and the surviving direct-hit keys after its batch fetch; the strategy
+    /// returns the expanded entries and their keys (the fact of expansion;
+    /// the kernel keeps the `graph_expanded` observability). Default: no
+    /// expansion, byte-identical to pre-10-2-2 behavior.
+    fn expand_chains(
+        &self,
+        _ctx: &ChainExpansionContext<'_>,
+    ) -> anyhow::Result<ChainExpansionOutcome> {
+        Ok(ChainExpansionOutcome::default())
+    }
 }
 
 /// Keyword stage shared by the FTS and hybrid strategies: the same
@@ -289,21 +307,34 @@ impl RetrievalStrategy for HybridStrategy {
 
 /// Select the built-in strategy for a handle's canonical search mode.
 ///
-/// Pure function of the mode and blend weights: the strategy holds no state
-/// beyond the weights, so the per-recall selection cannot drift from the
-/// handle's `search_mode`.
+/// Pure function of the mode, blend weights, and the chain-recall flag: the
+/// strategy holds no state beyond those inputs, so the per-recall selection
+/// cannot drift from the handle's config. `SearchMode::Chain` composes the
+/// chain decorator over the hybrid base; the legacy
+/// `chain_recall_enabled` flag wraps any base mode in the same decorator, so
+/// flag-only deployments keep their pre-10-2-2 expansion behavior
+/// byte-identical (with the flag off no decorator is added at all).
 pub fn select_strategy(
     search_mode: &SearchMode,
     vector_weight: f32,
     keyword_weight: f32,
+    chain_recall_enabled: bool,
 ) -> Arc<dyn RetrievalStrategy> {
-    match search_mode {
+    let base: Arc<dyn RetrievalStrategy> = match search_mode {
         SearchMode::Bm25 => Arc::new(FtsStrategy),
         SearchMode::Embedding => Arc::new(VectorStrategy),
-        SearchMode::Hybrid => Arc::new(HybridStrategy {
+        SearchMode::Hybrid | SearchMode::Chain => Arc::new(HybridStrategy {
             vector_weight,
             keyword_weight,
         }),
+    };
+    if chain_recall_enabled || matches!(search_mode, SearchMode::Chain) {
+        Arc::new(ChainRecallStrategy {
+            inner: base,
+            chain_recall_enabled,
+        })
+    } else {
+        base
     }
 }
 
@@ -313,29 +344,119 @@ mod tests {
 
     #[test]
     fn select_strategy_maps_search_mode_to_builtin_strategies() {
-        assert_eq!(select_strategy(&SearchMode::Bm25, 0.7, 0.3).name(), "fts");
         assert_eq!(
-            select_strategy(&SearchMode::Embedding, 0.7, 0.3).name(),
+            select_strategy(&SearchMode::Bm25, 0.7, 0.3, false).name(),
+            "fts"
+        );
+        assert_eq!(
+            select_strategy(&SearchMode::Embedding, 0.7, 0.3, false).name(),
             "vector"
         );
         assert_eq!(
-            select_strategy(&SearchMode::Hybrid, 0.7, 0.3).name(),
+            select_strategy(&SearchMode::Hybrid, 0.7, 0.3, false).name(),
             "hybrid"
         );
     }
 
     #[test]
+    fn select_strategy_maps_chain_mode_and_flag_to_chain_decorator() {
+        // 10-2-2: `search_mode = "chain"` selects the chain decorator even
+        // with the flag off (inert: retrieval equals the hybrid base);
+        // the legacy flag wraps any base mode in the same decorator.
+        assert_eq!(
+            select_strategy(&SearchMode::Chain, 0.7, 0.3, false).name(),
+            "chain"
+        );
+        assert_eq!(
+            select_strategy(&SearchMode::Hybrid, 0.7, 0.3, true).name(),
+            "chain"
+        );
+        assert_eq!(
+            select_strategy(&SearchMode::Bm25, 0.7, 0.3, true).name(),
+            "chain"
+        );
+        // Flag off + a built-in mode: no decorator, byte-identical to 10-2-1.
+        assert_eq!(
+            select_strategy(&SearchMode::Bm25, 0.7, 0.3, false).name(),
+            "fts"
+        );
+    }
+
+    #[test]
+    fn chain_decorator_embedding_need_mirrors_inner_base() {
+        // Chain composes over the hybrid base: embedding is best-effort,
+        // exactly like `search_mode = "hybrid"`.
+        assert_eq!(
+            select_strategy(&SearchMode::Chain, 0.7, 0.3, false).embedding_need(),
+            EmbeddingNeed::BestEffort
+        );
+        assert_eq!(
+            select_strategy(&SearchMode::Chain, 0.7, 0.3, true).embedding_need(),
+            EmbeddingNeed::BestEffort
+        );
+    }
+
+    #[test]
+    fn non_chain_strategies_do_not_expand() {
+        // Default (flag off): the built-in strategies never expand chains;
+        // the kernel's observability stays at graph_expanded = 0.
+        for mode in [SearchMode::Bm25, SearchMode::Embedding, SearchMode::Hybrid] {
+            let strategy = select_strategy(&mode, 0.7, 0.3, false);
+            let ctx = ChainExpansionContext {
+                conn: &dummy_conn(),
+                superseded_candidates: &[("id".into(), 1.0)],
+                direct_keys: &Default::default(),
+                session_id: None,
+                agent_filter: None,
+                vector_live: false,
+                since: None,
+                until: None,
+            };
+            let outcome = strategy.expand_chains(&ctx).unwrap();
+            assert!(
+                outcome.entries.is_empty() && outcome.keys.is_empty(),
+                "mode {mode:?} must not expand"
+            );
+        }
+    }
+
+    #[test]
+    fn chain_decorator_inert_without_flag() {
+        // `search_mode = "chain"` with the flag off: no expansion. The
+        // mode only takes effect together with `chain_recall_enabled`.
+        let strategy = select_strategy(&SearchMode::Chain, 0.7, 0.3, false);
+        let ctx = ChainExpansionContext {
+            conn: &dummy_conn(),
+            superseded_candidates: &[("id".into(), 1.0)],
+            direct_keys: &Default::default(),
+            session_id: None,
+            agent_filter: None,
+            vector_live: false,
+            since: None,
+            until: None,
+        };
+        let outcome = strategy.expand_chains(&ctx).unwrap();
+        assert!(outcome.entries.is_empty() && outcome.keys.is_empty());
+    }
+
+    /// In-memory connection for expand_chains gating tests: the disabled
+    /// paths return before touching the database.
+    fn dummy_conn() -> rusqlite::Connection {
+        rusqlite::Connection::open_in_memory().unwrap()
+    }
+
+    #[test]
     fn embedding_need_matches_legacy_search_mode_semantics() {
         assert_eq!(
-            select_strategy(&SearchMode::Bm25, 0.7, 0.3).embedding_need(),
+            select_strategy(&SearchMode::Bm25, 0.7, 0.3, false).embedding_need(),
             EmbeddingNeed::Unused
         );
         assert_eq!(
-            select_strategy(&SearchMode::Embedding, 0.7, 0.3).embedding_need(),
+            select_strategy(&SearchMode::Embedding, 0.7, 0.3, false).embedding_need(),
             EmbeddingNeed::Required
         );
         assert_eq!(
-            select_strategy(&SearchMode::Hybrid, 0.7, 0.3).embedding_need(),
+            select_strategy(&SearchMode::Hybrid, 0.7, 0.3, false).embedding_need(),
             EmbeddingNeed::BestEffort
         );
     }
