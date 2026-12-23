@@ -5632,6 +5632,19 @@ impl Config {
             .is_none_or(|agent| agent.memory.auto_recall)
     }
 
+    /// Retrieval strategy for `agent_alias` (10-2-1): the per-agent
+    /// `[agents.<alias>.memory] search_mode` override when set, otherwise
+    /// the global `[memory] search_mode`. An unknown alias keeps the global
+    /// value. Single source of truth: the override stores no strategy of its
+    /// own, only the deviation from the global default.
+    #[must_use]
+    pub fn effective_memory_search_mode(&self, agent_alias: &str) -> SearchMode {
+        self.agents
+            .get(agent_alias)
+            .and_then(|agent| agent.memory.search_mode.clone())
+            .unwrap_or_else(|| self.memory.search_mode.clone())
+    }
+
     #[must_use]
     pub fn effective_memory_recall_limit(&self, agent_alias: &str) -> usize {
         let raw = self
@@ -39818,6 +39831,66 @@ auto_save = true
 "#;
         let parsed = parse_test_config(toml_str);
         assert_eq!(parsed.memory.search_mode, SearchMode::Hybrid);
+    }
+
+    #[test]
+    async fn effective_memory_search_mode_resolves_override_and_falls_back_to_global() {
+        // 10-2-1: per-agent retrieval strategy selection. The agent override
+        // wins when set; agents without an override and unknown aliases keep
+        // the global `[memory] search_mode`.
+        let mut config = parse_test_config(
+            r#"
+workspace_dir = "/tmp/workspace"
+config_path = "/tmp/config.toml"
+default_temperature = 0.7
+
+[memory]
+backend = "sqlite"
+auto_save = true
+search_mode = "bm25"
+
+[agents.alpha]
+model_provider = "custom.default"
+risk_profile = "default"
+runtime_profile = "default"
+
+[agents.alpha.memory]
+search_mode = "embedding"
+
+[agents.beta]
+model_provider = "custom.default"
+risk_profile = "default"
+runtime_profile = "default"
+
+[agents.beta.memory]
+backend = "sqlite"
+"#,
+        );
+        assert_eq!(
+            config.effective_memory_search_mode("alpha"),
+            SearchMode::Embedding,
+            "agent override wins"
+        );
+        assert_eq!(
+            config.effective_memory_search_mode("beta"),
+            SearchMode::Bm25,
+            "agent without override inherits the global value"
+        );
+        assert_eq!(
+            config.effective_memory_search_mode("unknown"),
+            SearchMode::Bm25,
+            "unknown alias keeps the global value"
+        );
+        config.memory.search_mode = SearchMode::Hybrid;
+        assert_eq!(
+            config.effective_memory_search_mode("alpha"),
+            SearchMode::Embedding,
+            "override is independent of the global value"
+        );
+        assert_eq!(
+            config.effective_memory_search_mode("beta"),
+            SearchMode::Hybrid
+        );
     }
 
     #[test]

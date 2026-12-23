@@ -1014,7 +1014,7 @@ impl SqliteMemory {
     /// FTS5 BM25 search constrained to the rows a live vector-stage recall
     /// may return for a session. Applying this predicate inside FTS keeps
     /// excluded rows out of BM25 ranking, limiting, and normalization.
-    fn fts5_search_for_session(
+    pub(crate) fn fts5_search_for_session(
         conn: &Connection,
         query: &str,
         limit: usize,
@@ -1023,7 +1023,7 @@ impl SqliteMemory {
         Self::fts5_search_scoped(conn, query, limit, session_id, None)
     }
 
-    fn fts5_search_for_session_and_agents(
+    pub(crate) fn fts5_search_for_session_and_agents(
         conn: &Connection,
         query: &str,
         limit: usize,
@@ -1033,7 +1033,7 @@ impl SqliteMemory {
         Self::fts5_search_scoped(conn, query, limit, session_id, Some(allowed_agent_ids))
     }
 
-    fn fts5_search_scoped(
+    pub(crate) fn fts5_search_scoped(
         conn: &Connection,
         query: &str,
         limit: usize,
@@ -1178,7 +1178,7 @@ impl SqliteMemory {
         Self::vector_search_scoped(conn, query_embedding, limit, category, session_id, None)
     }
 
-    fn vector_search_for_agents(
+    pub(crate) fn vector_search_for_agents(
         conn: &Connection,
         query_embedding: &[f32],
         limit: usize,
@@ -1468,30 +1468,43 @@ impl SqliteMemory {
             return Ok(filtered);
         }
 
-        // Compute query embedding only when needed (skip for BM25-only mode).
-        // In hybrid mode a failing embedder costs the vector stage, not the
-        // keyword results: recall carries on as BM25-only, the same path a
-        // deployment without an embedder takes.
+        // 10-2-1: стадии FTS/vector и merge выбраны за внутренним trait
+        // RetrievalStrategy (факторизация прежнего ветвления по SearchMode,
+        // байт-в-байт). Потребность в эмбеддинге — семантика прежнего match:
+        // bm25 не эмбеддит, embedding обязателен (ошибка прерывает recall),
+        // hybrid best-effort (ошибка — WARN и keyword-only продолжение).
+        let strategy = crate::strategy::select_strategy(
+            &self.search_mode,
+            self.vector_weight,
+            self.keyword_weight,
+        );
         let embedding_text =
             super::embeddings::query_embedding_text(self.query_prefix.as_deref(), query);
-        let query_embedding = match self.search_mode {
-            SearchMode::Bm25 => None,
-            SearchMode::Embedding => self.get_or_compute_embedding(&embedding_text).await?,
-            SearchMode::Hybrid => match self.get_or_compute_embedding(&embedding_text).await {
-                Ok(embedding) => embedding,
-                Err(e) => {
-                    ::zeroclaw_log::record!(
-                        WARN,
-                        ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+        let query_embedding = match strategy.embedding_need() {
+            crate::strategy::EmbeddingNeed::Unused => None,
+            crate::strategy::EmbeddingNeed::Required => {
+                self.get_or_compute_embedding(&embedding_text).await?
+            }
+            crate::strategy::EmbeddingNeed::BestEffort => {
+                match self.get_or_compute_embedding(&embedding_text).await {
+                    Ok(embedding) => embedding,
+                    Err(e) => {
+                        ::zeroclaw_log::record!(
+                            WARN,
+                            ::zeroclaw_log::Event::new(
+                                module_path!(),
+                                ::zeroclaw_log::Action::Note
+                            )
                             .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
                             .with_attrs(::serde_json::json!({
                                 "error": format!("{e}"),
                             })),
-                        "memory recall: query embedding failed; using keyword results only"
-                    );
-                    None
+                            "memory recall: query embedding failed; using keyword results only"
+                        );
+                        None
+                    }
                 }
-            },
+            }
         };
 
         let conn = self.conn.clone();
@@ -1499,9 +1512,6 @@ impl SqliteMemory {
         let sid = session_id.map(String::from);
         let since_owned = since.map(String::from);
         let until_owned = until.map(String::from);
-        let vector_weight = self.vector_weight;
-        let keyword_weight = self.keyword_weight;
-        let search_mode = self.search_mode.clone();
         let keyword_global_reach = self.keyword_global_reach;
         let allowed = allowed_agent_ids;
         let debug_decisions = self.debug_decisions;
@@ -1529,53 +1539,6 @@ impl SqliteMemory {
             // Runtime profiles use usize::MAX for unlimited recall.
             let candidate_limit = limit.saturating_mul(2);
 
-            // FTS5 BM25 keyword search (skip for embedding-only mode)
-            let keyword_results = if search_mode == SearchMode::Embedding {
-                Vec::new()
-            } else if let Some(agent_filter) = agent_filter {
-                if global_reach {
-                    Self::fts5_search_for_session_and_agents(
-                        &conn,
-                        &query,
-                        candidate_limit,
-                        session_ref,
-                        agent_filter,
-                    )
-                    .unwrap_or_default()
-                } else {
-                    Self::fts5_search_scoped(&conn, &query, candidate_limit, None, Some(agent_filter))
-                        .unwrap_or_default()
-                }
-            } else if global_reach {
-                Self::fts5_search_for_session(&conn, &query, candidate_limit, session_ref)
-                    .unwrap_or_default()
-            } else {
-                Self::fts5_search(&conn, &query, candidate_limit).unwrap_or_default()
-            };
-
-            // Vector similarity search (skip for BM25-only mode)
-            let vector_results = if search_mode == SearchMode::Bm25 {
-                Vec::new()
-            } else if let Some(ref qe) = query_embedding {
-                if let Some(agent_filter) = agent_filter {
-                    Self::vector_search_for_agents(&conn, qe, candidate_limit, None, session_ref, agent_filter)
-                        .unwrap_or_default()
-                } else {
-                    Self::vector_search(&conn, qe, candidate_limit, None, session_ref).unwrap_or_default()
-                }
-            } else {
-                Vec::new()
-            };
-
-            // Путь выборки для наблюдаемости (9-17): по построению ветвления
-            // выше. LIKE-fallback ниже перезапишет на "like", если сработал.
-            let mut path = if !vector_results.is_empty() && !keyword_results.is_empty() {
-                "hybrid"
-            } else if !vector_results.is_empty() {
-                "vector"
-            } else {
-                "fts"
-            };
             // Счётчики отсеянных в фильтр-циклах ниже (9-17).
             let mut rejected_window = 0u64;
             let mut rejected_agent_scope = 0u64;
@@ -1586,42 +1549,26 @@ impl SqliteMemory {
             let mut superseded_candidates: Vec<(String, f32)> = Vec::new();
             let mut expanded_keys: Vec<String> = Vec::new();
 
-            // Merge results based on search mode
-            let merged = if vector_results.is_empty() {
-                // FTS-only survivors: map raw BM25 onto the [0, 1] axis
-                // (matching hybrid_merge's internal keyword normalization) so
-                // downstream relevance thresholding and the injection rerank
-                // stage see one calibrated scale, whether or not the vector
-                // stage is live. Batch-max normalization; the strict session
-                // filter still applies below.
-                crate::normalize::bm25_to_unit(&keyword_results)
-                    .into_iter()
-                    .map(|(id, score)| vector::ScoredResult {
-                        id,
-                        vector_score: None,
-                        keyword_score: Some(score),
-                        final_score: score,
-                    })
-                    .collect::<Vec<_>>()
-            } else if keyword_results.is_empty() {
-                vector_results
-                    .iter()
-                    .map(|(id, score)| vector::ScoredResult {
-                        id: id.clone(),
-                        vector_score: Some(*score),
-                        keyword_score: None,
-                        final_score: *score,
-                    })
-                    .collect::<Vec<_>>()
-            } else {
-                vector::hybrid_merge(
-                    &vector_results,
-                    &keyword_results,
-                    vector_weight,
-                    keyword_weight,
-                    limit,
-                )
+            // 10-2-1: стадии FTS/vector, merge и path выборки — за стратегией
+            // (чистый перенос прежних ветвлений; байт-в-байт). LIKE-fallback
+            // ниже перезапишет path на "like", если сработал.
+            let scope = crate::strategy::RetrievalScope {
+                session_id: session_ref,
+                agent_filter,
+                global_reach,
             };
+            let outcome = strategy.retrieve(
+                &conn,
+                &query,
+                limit,
+                candidate_limit,
+                query_embedding.as_deref(),
+                &scope,
+            )?;
+            // Путь выборки для наблюдаемости (9-17): от стратегии по тому же
+            // правилу, что прежде (какие стадии дали строки).
+            let mut path = outcome.path;
+            let merged = outcome.merged;
 
             // candidates — merged ДО truncate и фильтров; при path=like
             // остаётся 0 по построению (fallback не пользуется merged).
@@ -1703,16 +1650,10 @@ impl SqliteMemory {
                         tenant,
                     )) = entry_map.remove(&scored.id)
                     {
-                        if let Some(s) = since_ref
-                            && ts.as_str() < s {
-                                rejected_window += 1;
-                                continue;
-                            }
-                        if let Some(u) = until_ref
-                            && ts.as_str() > u {
-                                rejected_window += 1;
-                                continue;
-                            }
+                        if !crate::timestamp_in_range(&ts, since_ref, until_ref) {
+                            rejected_window += 1;
+                            continue;
+                        }
                         let entry = MemoryEntry {
                             principal_id: None,
                             id: scored.id.clone(),
@@ -1844,15 +1785,9 @@ impl SqliteMemory {
                         continue;
                     }
                     // Time-window: зеркало основного цикла — расширенная
-                    // запись не выходит за запрошенное окно.
-                    if let Some(since) = since_ref
-                        && entry.timestamp.as_str() < since
-                    {
-                        continue;
-                    }
-                    if let Some(until) = until_ref
-                        && entry.timestamp.as_str() > until
-                    {
+                    // запись не выходит за запрошенное окно (инстант-сравнение
+                    // RFC3339, как у основного цикла).
+                    if !crate::timestamp_in_range(&entry.timestamp, since_ref, until_ref) {
                         continue;
                     }
                     entry.score = Some(f64::from(*cand_score));
@@ -3472,6 +3407,124 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let mem = SqliteMemory::new("test", tmp.path()).unwrap();
         (tmp, mem)
+    }
+
+    /// Deterministic embedder so the retrieval-strategy equivalence fixture
+    /// is reproducible without a network (same construction as the
+    /// retrieval pipeline tests).
+    struct GoldenEmbedding;
+
+    #[async_trait]
+    impl EmbeddingProvider for GoldenEmbedding {
+        fn name(&self) -> &str {
+            "golden"
+        }
+
+        fn dimensions(&self) -> usize {
+            8
+        }
+
+        async fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+            Ok(texts
+                .iter()
+                .map(|text| {
+                    let seed = text.bytes().fold(0u32, |acc, b| {
+                        acc.wrapping_mul(31).wrapping_add(u32::from(b))
+                    });
+                    (0..8u32)
+                        .map(|i| ((seed.wrapping_add(i.wrapping_mul(7919)) % 1000) as f32) / 1000.0)
+                        .collect()
+                })
+                .collect())
+        }
+    }
+
+    async fn golden_seed(mem: &SqliteMemory) {
+        mem.store(
+            "deploy-target",
+            "alpha cluster serves production deploys",
+            MemoryCategory::Core,
+            Some("sess-a"),
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "deploy-runbook",
+            "the deploy runbook lives in the ops repo",
+            MemoryCategory::Core,
+            Some("sess-b"),
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "db-note",
+            "postgres database has two read replicas",
+            MemoryCategory::Core,
+            None,
+        )
+        .await
+        .unwrap();
+        mem.store(
+            "deploy-freeze",
+            "deploy freeze every friday afternoon",
+            MemoryCategory::Core,
+            Some("sess-a"),
+        )
+        .await
+        .unwrap();
+        mem.store_with_metadata(
+            "ns-fact",
+            "namespaced deploy fact for isolation",
+            MemoryCategory::Core,
+            None,
+            Some("ns1"),
+            Some(0.8),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// 10-2-1: регрессионный тест эквивалентности default-выдачи (до/после).
+    /// Золотые (key, score) захвачены из допортовой реализации прогоном
+    /// `golden_capture_10_2_1` (baseline 10-2-1): RetrievalStrategy — чистый
+    /// перенос кода, выдача и порядок обязаны совпадать байт-в-байт.
+    const GOLDEN_HYBRID_DEPLOY: &str = r#"[["db-note",0.9947083592414856],["deploy-target",0.913730263710022],["deploy-freeze",0.7113546133041382],["ns-fact",0.7111735343933105],["deploy-runbook",0.6603950262069702]]"#;
+    const GOLDEN_BM25_DEPLOY: &str = r#"[["deploy-freeze",1.0],["deploy-runbook",0.8997772932052612],["deploy-target",0.7372262477874756],["ns-fact",0.7372262477874756]]"#;
+    const GOLDEN_EMBEDDING_DEPLOY: &str = r#"[["db-note",0.9947083592414856],["deploy-target",0.9893748760223389],["ns-fact",0.7000080943107605],["deploy-freeze",0.587649405002594],["deploy-runbook",0.5578026175498962]]"#;
+
+    #[tokio::test]
+    async fn retrieval_strategy_recall_matches_pre_port_golden() {
+        let cases: [(SearchMode, &str); 3] = [
+            (SearchMode::Hybrid, GOLDEN_HYBRID_DEPLOY),
+            (SearchMode::Bm25, GOLDEN_BM25_DEPLOY),
+            (SearchMode::Embedding, GOLDEN_EMBEDDING_DEPLOY),
+        ];
+        for (mode, golden_json) in cases {
+            let tmp = TempDir::new().unwrap();
+            let mem = SqliteMemory::with_embedder(
+                "sqlite",
+                tmp.path(),
+                Arc::new(GoldenEmbedding),
+                0.7,
+                0.3,
+                1000,
+                None,
+                mode.clone(),
+            )
+            .unwrap();
+            golden_seed(&mem).await;
+            let entries = mem.recall("deploy", 10, None, None, None).await.unwrap();
+            // Ключи и порядок — точные. Счёта сравниваются с точностью f32:
+            // score в пайплайне — величина f32 (f64 — только транспорт), а
+            // платформенный wobble f64 на 1 ulp (ниже точности f32 в 7 порядков)
+            // не должен ронять регрессионный тест эквивалентности выдачи.
+            let snapshot: Vec<(String, Option<f32>)> = entries
+                .iter()
+                .map(|e| (e.key.clone(), e.score.map(|score| score as f32)))
+                .collect();
+            let expected: Vec<(String, Option<f32>)> = serde_json::from_str(golden_json).unwrap();
+            assert_eq!(snapshot, expected, "mode {mode:?}");
+        }
     }
 
     #[test]
@@ -5805,8 +5858,8 @@ mod tests {
                 max_entries_per_category: category,
                 ..Default::default()
             };
-            let slow = crate::ScannedMemory::new(db, &policy);
-            let fast = crate::ScannedMemory::new(other, &policy);
+            let slow = crate::ScannedMemory::new(db, &policy, false);
+            let fast = crate::ScannedMemory::new(other, &policy, false);
             let agent = slow.ensure_agent_uuid("default").await.unwrap();
             let left = |key| {
                 fast.store_with_metadata(
@@ -5880,7 +5933,7 @@ mod tests {
             max_entries_per_namespace: 1,
             ..Default::default()
         };
-        let mem = crate::ScannedMemory::new(db, &policy);
+        let mem = crate::ScannedMemory::new(db, &policy, false);
         let scope = PrincipalScope::new("test-principal").with_namespace(Some("left".into()));
         mem.store("default-key", "shared", MemoryCategory::Core, None)
             .await

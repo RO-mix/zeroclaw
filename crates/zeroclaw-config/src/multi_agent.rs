@@ -137,6 +137,14 @@ pub struct AgentMemoryConfig {
     /// `memory_store`, ...), autosave and the workspace `MEMORY.md` are not
     /// affected. Default `true`.
     pub auto_recall: bool,
+    /// Per-agent override of the retrieval strategy (`memory.search_mode`
+    /// semantics: `bm25` = keyword-only FTS5, `embedding` = vector-only,
+    /// `hybrid` = weighted blend). `None` inherits the global
+    /// `[memory] search_mode`. SQLite-only: other backends ignore it, as
+    /// they ignore the global `search_mode`. Default `None` — поведение без
+    /// оверрайда байт-в-байт прежнее.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_mode: Option<crate::schema::SearchMode>,
 }
 
 impl Default for AgentMemoryConfig {
@@ -144,6 +152,7 @@ impl Default for AgentMemoryConfig {
         Self {
             backend: MemoryBackendKind::default(),
             auto_recall: true,
+            search_mode: None,
         }
     }
 }
@@ -402,6 +411,23 @@ mod tests {
         let cfg: AgentMemoryConfig = toml::from_str("auto_recall = false").unwrap();
         assert!(!cfg.auto_recall);
         assert_eq!(cfg.backend, MemoryBackendKind::default());
+    }
+
+    #[test]
+    fn agent_memory_search_mode_override_parses_and_defaults_to_inherit() {
+        // 10-2-1: per-agent retrieval strategy override. Set value parses;
+        // omitted key stays `None` (inherit the global `[memory] search_mode`).
+        let cfg: AgentMemoryConfig = toml::from_str("search_mode = \"bm25\"").unwrap();
+        assert_eq!(cfg.search_mode, Some(crate::schema::SearchMode::Bm25));
+        let cfg: AgentMemoryConfig = toml::from_str("search_mode = \"embedding\"").unwrap();
+        assert_eq!(cfg.search_mode, Some(crate::schema::SearchMode::Embedding));
+        let cfg: AgentMemoryConfig = toml::from_str("backend = \"sqlite\"").unwrap();
+        assert_eq!(cfg.search_mode, None);
+        let cfg: AgentMemoryConfig = toml::from_str("").unwrap();
+        assert_eq!(cfg.search_mode, None);
+        // Omitted override must not serialize back (no config drift on save).
+        let json = serde_json::to_string(&AgentMemoryConfig::default()).unwrap();
+        assert!(!json.contains("search_mode"), "{json}");
     }
 
     #[test]

@@ -58,6 +58,7 @@ pub mod scanned;
 pub mod snapshot;
 pub mod sqlite;
 mod sqlite_permissions;
+pub mod strategy;
 pub mod threat;
 pub mod traits;
 pub mod vector;
@@ -585,6 +586,30 @@ pub fn create_memory_with_storage_and_routes(
     api_key: Option<&str>,
     providers: Option<&ModelProviders>,
 ) -> anyhow::Result<Box<dyn Memory>> {
+    create_memory_with_storage_and_routes_inner(
+        config,
+        embedding_routes,
+        active_storage,
+        workspace_dir,
+        api_key,
+        providers,
+        None,
+    )
+}
+
+/// [`create_memory_with_storage_and_routes`] with a per-agent retrieval
+/// strategy override (10-2-1): when set, the built backend's `search_mode`
+/// is the resolved `[agents.<alias>.memory] search_mode` instead of the
+/// global `[memory] search_mode`. `None` keeps the global value.
+fn create_memory_with_storage_and_routes_inner(
+    config: &MemoryConfig,
+    embedding_routes: &[EmbeddingRouteConfig],
+    active_storage: ActiveStorage<'_>,
+    workspace_dir: &Path,
+    api_key: Option<&str>,
+    providers: Option<&ModelProviders>,
+    search_mode_override: Option<zeroclaw_config::schema::SearchMode>,
+) -> anyhow::Result<Box<dyn Memory>> {
     // Before the hygiene and snapshot passes below, which act on the
     // workspace for the backend they think is selected.
     refuse_retired_backend(&config.backend)?;
@@ -657,6 +682,7 @@ pub fn create_memory_with_storage_and_routes(
         active_storage,
         workspace_dir,
         Some(&resolved_embedding),
+        search_mode_override,
     )
 }
 
@@ -669,6 +695,7 @@ fn build_memory_with_storage(
     active_storage: ActiveStorage<'_>,
     workspace_dir: &Path,
     resolved_embedding: Option<&ResolvedEmbeddingConfig>,
+    search_mode_override: Option<zeroclaw_config::schema::SearchMode>,
 ) -> anyhow::Result<Box<dyn Memory>> {
     let backend_name = backend_kind_from_dotted(&config.backend);
     let backend_kind = classify_memory_backend(&backend_name);
@@ -692,6 +719,7 @@ fn build_memory_with_storage(
         sqlite_open_timeout_secs: Option<u64>,
         workspace_dir: &Path,
         resolved_embedding: Option<&ResolvedEmbeddingConfig>,
+        search_mode: zeroclaw_config::schema::SearchMode,
     ) -> anyhow::Result<SqliteMemory> {
         let embedder = create_embedder(resolved_embedding);
         let has_embedder = embedder.dimensions() > 0;
@@ -704,7 +732,7 @@ fn build_memory_with_storage(
             config.keyword_weight as f32,
             config.embedding_cache_size,
             sqlite_open_timeout_secs,
-            config.search_mode.clone(),
+            search_mode,
         )?
         .with_query_prefix(config.embedding_query_prefix.clone())
         .with_debug_decisions(config.debug_decisions)
@@ -793,6 +821,9 @@ fn build_memory_with_storage(
                 sqlite_open_timeout_secs,
                 workspace_dir,
                 resolved_embedding,
+                search_mode_override
+                    .clone()
+                    .unwrap_or_else(|| config.search_mode.clone()),
             )
         },
         "",
@@ -976,6 +1007,7 @@ pub fn create_memory_for_migration(config: &Config) -> anyhow::Result<Box<dyn Me
         config.resolve_active_storage(),
         &config.data_dir,
         qdrant_embedding.as_ref(),
+        None,
     )
 }
 
@@ -1235,7 +1267,21 @@ async fn create_memory_for_agent_inner(
         )?));
     }
 
-    let inner = create_memory_from_config(config, api_key)?;
+    // Per-agent retrieval strategy (10-2-1): resolve the effective
+    // `search_mode` for this agent (`[agents.<alias>.memory] search_mode`
+    // override, else the global `[memory] search_mode`) and hand it to the
+    // install-wide factory as a construction-time override. Non-SQLite
+    // backends ignore it, mirroring how they ignore the global value.
+    let search_mode = config.effective_memory_search_mode(agent_alias);
+    let inner = create_memory_with_storage_and_routes_inner(
+        &config.memory,
+        &config.embedding_routes,
+        config.resolve_active_storage(),
+        &config.data_dir,
+        api_key,
+        Some(&config.providers.models),
+        Some(search_mode),
+    )?;
     let inner_arc: Arc<dyn Memory> = Arc::from(inner);
 
     let bound_id = inner_arc.ensure_agent_uuid(agent_alias).await?;
