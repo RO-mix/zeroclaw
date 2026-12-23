@@ -90,6 +90,12 @@ pub fn recall(store: &V2Store, query: &RecallQuery) -> Vec<RecallHit> {
             let Some(head_id) = store.resolve_head_id(&record.id) else {
                 continue; // архивная: из as_of-чтения исключается (§4)
             };
+            // Данглинг-ребро (импорт фильтрованного envelope несёт проекцию
+            // за пределы фильтра) — запись матчится, но голова вне стора;
+            // отбрасываем матч вместо panic на `expect` ниже.
+            if store.record(&head_id).is_none() {
+                continue;
+            }
             let score = matched as f64 / tokens.len() as f64;
             let expanded = head_id != record.id;
             let entry = best.entry(head_id.clone());

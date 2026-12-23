@@ -13,10 +13,18 @@
 //! собираемый и тестируемый на хосте; WIT-модуль ниже — тонкая прослойка.
 
 pub mod config;
+pub mod envelope;
 pub mod qa;
 pub mod recall;
 pub mod store;
 pub mod timestamp;
+
+/// Имя плагина (manifest.toml `name`, WIT `plugin-info.plugin-name`,
+/// envelope `source.engine`) — единый источник для всех поверхностей.
+pub const PLUGIN_NAME: &str = "memory-v2";
+/// Версия плагина (manifest.toml `version`, WIT `plugin-info.plugin-version`,
+/// envelope `source.engine-version`).
+pub const PLUGIN_VERSION: &str = "0.1.0";
 
 #[cfg(target_family = "wasm")]
 mod component {
@@ -154,17 +162,17 @@ mod component {
 
     impl PluginInfo for MemoryV2 {
         fn plugin_name() -> String {
-            "memory-v2".to_string()
+            crate::PLUGIN_NAME.to_string()
         }
 
         fn plugin_version() -> String {
-            "0.1.0".to_string()
+            crate::PLUGIN_VERSION.to_string()
         }
     }
 
     impl Memory for MemoryV2 {
         fn name() -> String {
-            "memory-v2".to_string()
+            crate::PLUGIN_NAME.to_string()
         }
 
         fn get_memory_capabilities() -> MemoryCapabilities {

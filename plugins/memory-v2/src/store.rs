@@ -268,6 +268,44 @@ impl V2Store {
         }
     }
 
+    /// Импорт записи канона из envelope (§5: INSERT OR IGNORE по `id`):
+    /// существующий id не дублируется. Запись переносится verbatim —
+    /// id и би-темпоральная пара — канонический факт, не метаданные инстанса.
+    /// Возвращает `true`, если запись реально вставлена.
+    pub fn import_record(&mut self, record: MemoryRecord) -> bool {
+        if self.by_id.contains_key(&record.id) {
+            return false;
+        }
+        // Счётчик ID не должен выдать id, уже занятый импортом (юнит-тесты
+        // гоняют фиксированные метки времени): подтягиваем seq за хвостом
+        // импортированного id формата `m<timestamp><seq:08x>`.
+        if let Some(rest) = record.id.strip_prefix('m') {
+            // Формат `m<now_id><seq:08x>`: seq — последние 8 hex-символов,
+            // префикс компоненты времени переменной длины.
+            if let Some(suffix) = rest.get(rest.len().saturating_sub(8)..)
+                && let Ok(parsed) = u64::from_str_radix(suffix, 16)
+            {
+                self.seq = self.seq.max(parsed);
+            }
+        }
+        self.by_id.insert(record.id.clone(), self.memories.len());
+        self.memories.push(record);
+        true
+    }
+
+    /// Восстановление ребра замещения из проекции `superseded_by` (§5:
+    /// единственный источник рёбер в envelope). INSERT OR IGNORE по PRIMARY
+    /// KEY `(from_id, to_id)`; sentinel-значение пересоздаёт sentinel-ребро.
+    /// `now` — момент импорта: envelope не несёт времени рёбер.
+    /// Возвращает `true`, если ребро реально добавлено.
+    pub fn restore_edge(&mut self, from_id: &str, to_id: &str, now: &str) -> bool {
+        self.push_edge(SupersessionEdge {
+            from_id: from_id.to_string(),
+            to_id: to_id.to_string(),
+            created_at: now.to_string(),
+        })
+    }
+
     /// Единый текст отказа WORM для WIT-операций `forget`/`purge-*`:
     /// забвение — supersession-цепочка или sentinel, не DELETE (AD-8).
     pub fn worm_refusal(op: &str) -> String {
