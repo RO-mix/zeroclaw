@@ -1,0 +1,22 @@
+# Package manifest for the memory-v2 guest engine.
+# Installed layout: this directory plus the built component at the wasm_path below.
+name = "memory-v2"
+version = "0.1.0"
+description = "Memory engine v2: WORM v2-store with supersession chains and QA-reflection conventions"
+wasm_path = "memory-v2.wasm"
+capabilities = ["memory"]
+# config_read pairs with config_schema (required together by the host).
+# http_client + [egress] declare the single embedding host (AD-7); the memory
+# world does not link wasi:http yet (host-side work tracked in deferred-work.md),
+# so the guest fails closed to keyword-only retrieval until the host lands it.
+permissions = ["config_read", "http_client"]
+
+[config_schema]
+type = "object"
+description = "Embedding provider for vector retrieval. Absent or incomplete values disable vector retrieval: the engine runs keyword-only and says so in the host log."
+additionalProperties = false
+properties = { embedding_endpoint = { type = "string", description = "OpenAI-compatible embeddings endpoint, e.g. https://inference-hub.local/v1/embeddings" }, embedding_model = { type = "string", description = "Embedding model id; unique per instance (AD-7)" }, embedding_api_key_env = { type = "string", description = "Name of the WASI environment variable holding the API key" } }
+required = []
+
+[egress]
+hosts = ["inference-hub.local"]

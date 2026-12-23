@@ -44,6 +44,7 @@ members = [
   "crates/zeroclaw-plugins/tests/fixtures/tool-socket-fixture",
   "crates/zeroclaw-plugins/tests/fixtures/tool-dispatch-fixture",
   "crates/zeroclaw-plugins/tests/fixtures/tool-websocket-fixture",
+  "plugins/memory-v2",
   "crates/zeroclaw-gateway",
   "crates/zeroclaw-hardware",
   "crates/zeroclaw-tool-call-parser",
