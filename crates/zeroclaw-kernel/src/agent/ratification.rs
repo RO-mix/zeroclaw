@@ -800,6 +800,25 @@ pub(crate) fn journal_agent_file_write(path: &str, turn_id: &str, agent: Option<
     snapshot_character_file(path, agent);
 }
 
+/// Точка расцепления (эпик 10, CAP-1): гейтинг по имени вызова и извлечение
+/// пути живут здесь, в модуле ратификации, а не в апстримном цикле
+/// исполнения инструментов. Узкий журнал фактов file_write (epic 9-4): только
+/// факт вызова (путь, turn-id, агент) — без diff (ADR-016). Регистрация
+/// журнала — только при включённой ратификации; без регистрации это no-op
+/// (поведение прежнее).
+pub(crate) fn journal_agent_file_write_call(
+    call_name: &str,
+    call_arguments: &serde_json::Value,
+    turn_id: &str,
+    agent: Option<&str>,
+) {
+    if call_name == "file_write"
+        && let Some(path) = call_arguments.get("path").and_then(|v| v.as_str())
+    {
+        journal_agent_file_write(path, turn_id, agent);
+    }
+}
+
 // ── Сборка пакета и доставка ─────────────────────────────────────────
 
 /// Отрендерить пакет для оператора (user-facing — через Fluent).
@@ -3466,5 +3485,24 @@ mod tests {
     fn journal_agent_file_write_without_registration_is_noop() {
         // Без регистрации (фича выкл) — no-op, файл не создаётся.
         journal_agent_file_write("some/path.md", "turn-x", Some("a"));
+    }
+
+    #[test]
+    fn journal_agent_file_write_call_gates_on_name_and_path() {
+        // Без регистрации (фича выкл) любая ветка гейтинга — no-op;
+        // не-строковый/отсутствующий path не паникует.
+        journal_agent_file_write_call("file_write", &serde_json::json!({}), "turn-x", Some("a"));
+        journal_agent_file_write_call(
+            "shell",
+            &serde_json::json!({"path": "x.md"}),
+            "turn-x",
+            None,
+        );
+        journal_agent_file_write_call(
+            "file_write",
+            &serde_json::json!({"path": 42}),
+            "turn-x",
+            None,
+        );
     }
 }

@@ -442,6 +442,141 @@ pub(crate) async fn settle_receipt_plans(
     }
 }
 
+/// Итог применения преддиспетчерного гейта к одному раунду вызовов.
+pub(crate) struct GateRoundOutcome<'a> {
+    pub gate: Option<PermissionsGate<'a>>,
+    pub receipt_plans: Vec<ReceiptPlan>,
+}
+
+/// Epic 9-3: преддиспетчерный гейт раунда (category × operation × origin,
+/// OQ-2 variant B — origin never reaches `Tool::execute`, so the matrix is
+/// enforced here, before any tool runs). Built only when
+/// `memory.permissions.enabled`; otherwise the round passes through
+/// untouched (byte-identical pre-feature behavior). Denied calls become
+/// synthetic tool results carrying the reason and the proposal hint;
+/// narrative stores from agent origins carry a receipt plan settled after
+/// successful execution. Точка расцепления (эпик 10, CAP-1): весь блок —
+/// в этом модуле, вызывающий код держит один вызов.
+pub(crate) async fn apply_pre_dispatch_gate<'a>(
+    config: Option<&'a Config>,
+    origin: TurnOrigin,
+    security: Option<&SecurityPolicy>,
+    agent_alias: Option<&str>,
+    memory: Option<&dyn Memory>,
+    ctx: &crate::agent::turn::TurnCtx<'_>,
+    executable_indices: &mut Vec<usize>,
+    executable_calls: &mut Vec<zeroclaw_tool_call_parser::ParsedToolCall>,
+    stream_calls: &mut Vec<Option<crate::agent::turn::call_prep::StreamToolCall>>,
+    ordered_results: &mut [Option<(
+        String,
+        Option<String>,
+        crate::agent::tool_execution::ToolExecutionOutcome,
+    )>],
+) -> GateRoundOutcome<'a> {
+    let gate = PermissionsGate::resolve(config, origin, security, agent_alias);
+    let mut receipt_plans: Vec<ReceiptPlan> = Vec::new();
+    if let Some(ref gate) = gate {
+        let mut retained_indices = Vec::new();
+        let mut retained_calls = Vec::new();
+        let mut retained_stream_calls = Vec::new();
+        for ((call_idx, call), stream_call) in executable_indices
+            .drain(..)
+            .zip(executable_calls.drain(..))
+            .zip(stream_calls.drain(..))
+        {
+            match gate
+                .check_call(&call.name, &call.arguments, memory, security)
+                .await
+            {
+                CallGate::Allow => {
+                    retained_indices.push(call_idx);
+                    retained_calls.push(call);
+                    retained_stream_calls.push(stream_call);
+                }
+                CallGate::Receipt { quote } => {
+                    receipt_plans.push(ReceiptPlan { call_idx, quote });
+                    retained_indices.push(call_idx);
+                    retained_calls.push(call);
+                    retained_stream_calls.push(stream_call);
+                }
+                CallGate::Deny { reason } => {
+                    crate::agent::turn::call_prep::abandon_unexecuted_prepared_contexts(
+                        ctx,
+                        &[call_idx],
+                        std::slice::from_ref(&call),
+                        &[None],
+                        &[],
+                    )
+                    .await;
+                    let outcome = crate::agent::tool_execution::ToolExecutionOutcome {
+                        output: reason.clone(),
+                        output_data: None,
+                        success: false,
+                        error_reason: Some(reason),
+                        duration: std::time::Duration::ZERO,
+                        receipt: None,
+                        attachments: Vec::new(),
+                    };
+                    if let Some(tx) = ctx.event_tx {
+                        crate::agent::turn::events::emit_tool_call_pair(tx, &call, &outcome).await;
+                    }
+                    if let (Some(tx), Some(stream_call)) = (ctx.on_delta, stream_call) {
+                        let _ = tx
+                            .send(crate::agent::turn::events::StreamDelta::ToolComplete {
+                                tool: call.name.clone(),
+                                arguments: stream_call.arguments,
+                                tool_provenance: stream_call.tool_provenance,
+                                secs: 0,
+                                success: false,
+                                error: Some(outcome.output.clone()),
+                            })
+                            .await;
+                    }
+                    ordered_results[call_idx] = Some((call.name, call.tool_call_id, outcome));
+                }
+            }
+        }
+        *executable_indices = retained_indices;
+        *executable_calls = retained_calls;
+        *stream_calls = retained_stream_calls;
+    }
+    GateRoundOutcome {
+        gate,
+        receipt_plans,
+    }
+}
+
+/// Epic 9-3: settle narrative-store receipt plans whose calls actually
+/// executed successfully — quote grounding against IDENTITY.md, receipt row
+/// and drift counter in brain.db, and the verdict appended to the tool
+/// output the model sees. No-op when there are no plans, no gate, or no
+/// config, так что вызывающий код не держит гард (точка расцепления,
+/// эпик 10 CAP-1).
+pub(crate) async fn settle_round_receipts(
+    plans: &[ReceiptPlan],
+    gate: Option<&PermissionsGate<'_>>,
+    config: Option<&Config>,
+    completed_indices: &[usize],
+    completed_outcomes: &mut [crate::agent::tool_execution::CompletedToolExecution],
+    agent_alias: Option<&str>,
+) {
+    if plans.is_empty() {
+        return;
+    }
+    let (Some(gate), Some(config)) = (gate, config) else {
+        return;
+    };
+    settle_receipt_plans(
+        plans,
+        gate,
+        completed_indices,
+        completed_outcomes,
+        config,
+        agent_alias,
+    )
+    .await;
+}
+
 /// Пометка вердикта в output инструмента (агент видит статус правки).
 fn verdict_note(verdict: QuoteVerdict, min_chars: usize) -> String {
     match verdict {
@@ -951,5 +1086,83 @@ mod tests {
                 .await,
             CallGate::Allow,
         );
+    }
+
+    #[tokio::test]
+    async fn apply_pre_dispatch_gate_passes_round_untouched_when_feature_off() {
+        // Точка расцепления (CAP-1): гейт выключен — раунд проходит без
+        // изменений, планов receipt нет, слоты результатов пусты.
+        let observer = crate::observability::NoopObserver;
+        let pacing = zeroclaw_config::schema::PacingConfig::default();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let ctx = crate::agent::turn::TurnCtx {
+            observer: &observer,
+            provider_name: "test",
+            model: "test-model",
+            context_limits: zeroclaw_config::schema::ResolvedContextLimits::legacy_fallback(0),
+            temperature: None,
+            approval: None,
+            session_prompt_approval_required: false,
+            channel_name: "test",
+            channel_reply_target: None,
+            cancellation_token: None,
+            on_delta: Some(&tx),
+            event_tx: None,
+            hooks: None,
+            dedup_exempt_tools: &[],
+            pacing: &pacing,
+            strict_tool_parsing: false,
+            channel: None,
+            draft_reasoning: zeroclaw_config::schema::StreamReasoningMode::Status,
+            turn_id: "test-turn",
+            agent_alias: None,
+            parent_agent_alias: None,
+            serving_provider_name: None,
+            serving_model: None,
+        };
+        let mut indices = vec![0usize, 1];
+        let mut calls = vec![
+            zeroclaw_tool_call_parser::ParsedToolCall {
+                name: "shell".to_string(),
+                arguments: serde_json::json!({}),
+                tool_call_id: Some("call-1".to_string()),
+                arguments_error: None,
+            },
+            zeroclaw_tool_call_parser::ParsedToolCall {
+                name: "file_write".to_string(),
+                arguments: serde_json::json!({"path": "IDENTITY.md"}),
+                tool_call_id: Some("call-2".to_string()),
+                arguments_error: None,
+            },
+        ];
+        let mut stream_calls: Vec<Option<crate::agent::turn::call_prep::StreamToolCall>> =
+            vec![None, None];
+        let mut ordered_results: Vec<
+            Option<(
+                String,
+                Option<String>,
+                crate::agent::tool_execution::ToolExecutionOutcome,
+            )>,
+        > = vec![None, None];
+        let outcome = apply_pre_dispatch_gate(
+            None,
+            TurnOrigin::Channel,
+            None,
+            None,
+            None,
+            &ctx,
+            &mut indices,
+            &mut calls,
+            &mut stream_calls,
+            &mut ordered_results,
+        )
+        .await;
+        assert!(outcome.gate.is_none());
+        assert!(outcome.receipt_plans.is_empty());
+        assert_eq!(indices, vec![0usize, 1]);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].name, "file_write");
+        assert!(stream_calls.iter().all(Option::is_none));
+        assert!(ordered_results.iter().all(Option::is_none));
     }
 }
