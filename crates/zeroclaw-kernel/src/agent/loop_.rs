@@ -2719,6 +2719,7 @@ async fn run_inner(
 
             #[allow(unused_assignments)]
             let mut response = String::new();
+            #[rustfmt::skip]
             zeroclaw_providers::multimodal::scope_ephemeral_images(Box::pin(async {
             loop {
                 if let Some(sys_msg) = history.first_mut()
@@ -2808,17 +2809,14 @@ async fn run_inner(
                                 // Origin is threaded from the entry point;
                                 // source/transport/trust stay phase-1
                                 // placeholders until per-transport stamping.
-                                memory: Some(crate::agent::memory_inject::TurnMemory {
-                                    handle: mem.as_ref(),
-                                    query: effective_msg.clone(),
-                                    sessions: vec![memory_session_id.clone()],
-                                    suppress: suppress_memory_inject
-                                        || !config.effective_memory_auto_recall(agent_alias),
-                                    cfg: crate::agent::memory_inject::MemoryInjectConfig::from_memory_config(
-                                        &config.memory,
-                                        config.effective_memory_recall_limit(agent_alias),
-                                    ),
-                                }),
+                                memory: Some(crate::agent::memory_inject::turn_memory_for(
+                                    mem.as_ref(),
+                                    effective_msg.clone(),
+                                    vec![memory_session_id.clone()],
+                                    suppress_memory_inject,
+                                    &config,
+                                    agent_alias,
+                                )),
                                 ingress: IngressContext::from_parts(
                                     origin,
                                     internal_principal.clone(),
@@ -3435,17 +3433,14 @@ async fn run_inner(
                                     // Origin is threaded from the entry point;
                                     // source/transport/trust stay phase-1
                                     // placeholders until per-transport stamping.
-                                    memory: Some(crate::agent::memory_inject::TurnMemory {
-                                        handle: mem.as_ref(),
-                                        query: effective_input.clone(),
-                                        sessions: vec![memory_session_id.clone()],
-                                        suppress: suppress_memory_inject
-                                        || !config.effective_memory_auto_recall(agent_alias),
-                                        cfg: crate::agent::memory_inject::MemoryInjectConfig::from_memory_config(
-                                            &config.memory,
-                                            config.effective_memory_recall_limit(agent_alias),
-                                        ),
-                                    }),
+                                    memory: Some(crate::agent::memory_inject::turn_memory_for(
+                                        mem.as_ref(),
+                                        effective_input.clone(),
+                                        vec![memory_session_id.clone()],
+                                        suppress_memory_inject,
+                                        &config,
+                                        agent_alias,
+                                    )),
                                     ingress: IngressContext::from_parts(
                                         origin,
                                         internal_principal.clone(),
@@ -4718,16 +4713,14 @@ async fn process_message_inner(
                 // `None` (today's channel-less auto-deny). See above.
                 routed_approval_channel_ref,
                 ingress,
-                Some(crate::agent::memory_inject::TurnMemory {
-                    handle: mem.as_ref(),
-                    query: effective_message.clone(),
-                    sessions: vec![session_id.map(str::to_string)],
-                    suppress: !config.effective_memory_auto_recall(agent_alias),
-                    cfg: crate::agent::memory_inject::MemoryInjectConfig::from_memory_config(
-                        &config.memory,
-                        config.effective_memory_recall_limit(agent_alias),
-                    ),
-                }),
+                Some(crate::agent::memory_inject::turn_memory_for(
+                    mem.as_ref(),
+                    effective_message.clone(),
+                    vec![session_id.map(str::to_string)],
+                    false,
+                    &config,
+                    agent_alias,
+                )),
                 Some(agent_alias),
                 Some(&turn_id),
                 Some(SopStepReassembly {

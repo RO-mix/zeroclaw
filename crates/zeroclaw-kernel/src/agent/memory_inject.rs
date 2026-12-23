@@ -30,6 +30,7 @@ use std::time::Instant;
 
 use sha2::{Digest, Sha256};
 use zeroclaw_api::ingress::TurnOrigin;
+use zeroclaw_config::schema::Config;
 use zeroclaw_memory::{
     self, MEMORY_CONTEXT_CLOSE, MEMORY_CONTEXT_OPEN, Memory, MemoryCategory, MemoryEntry, decay,
     rerank,
@@ -188,6 +189,31 @@ pub struct TurnMemory<'a> {
     pub suppress: bool,
     /// The stable config half (limits, relevance floor, budgets).
     pub cfg: MemoryInjectConfig,
+}
+
+/// Coupling point for the spawn sites: build the per-turn [`TurnMemory`]
+/// from the entry-point pieces plus the canonical memory config. The
+/// auto-recall gate and the inject config resolve here, in one place, so the
+/// call sites stay one-liners (the `sop_reassembly_over` pattern).
+#[must_use]
+pub fn turn_memory_for<'a>(
+    handle: &'a dyn Memory,
+    query: String,
+    sessions: Vec<Option<String>>,
+    suppress_memory_inject: bool,
+    config: &'a Config,
+    agent_alias: &str,
+) -> TurnMemory<'a> {
+    TurnMemory {
+        handle,
+        query,
+        sessions,
+        suppress: suppress_memory_inject || !config.effective_memory_auto_recall(agent_alias),
+        cfg: MemoryInjectConfig::from_memory_config(
+            &config.memory,
+            config.effective_memory_recall_limit(agent_alias),
+        ),
+    }
 }
 
 /// The resolved injection decision for one turn.
