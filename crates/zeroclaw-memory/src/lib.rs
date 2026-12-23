@@ -41,6 +41,7 @@ pub const ARCHIVED_SENTINEL: &str = "__archived__";
 pub mod none;
 pub mod normalize;
 pub mod permissions;
+mod plugin;
 pub mod policy;
 pub mod policy_gate;
 #[cfg(feature = "memory-postgres")]
@@ -73,6 +74,7 @@ pub use backend::{
 };
 pub use markdown::MarkdownMemory;
 pub use none::NoneMemory;
+pub use plugin::PluginMemoryResolver;
 pub use policy::PolicyEnforcer;
 #[cfg(feature = "memory-postgres")]
 pub use postgres::PostgresMemory;
@@ -697,6 +699,19 @@ fn build_memory_with_storage(
     resolved_embedding: Option<&ResolvedEmbeddingConfig>,
     search_mode_override: Option<zeroclaw_config::schema::SearchMode>,
 ) -> anyhow::Result<Box<dyn Memory>> {
+    // A plugin backend opens asynchronously through an injected resolver on
+    // the agent path; every synchronous construction path (daemon boot, RPC,
+    // operator surfaces, migration) fails closed here instead of letting the
+    // unknown-kind fallback hide the operator's memories behind an empty
+    // Markdown store.
+    if let ActiveStorage::Plugin(package) = active_storage {
+        anyhow::bail!(
+            "memory.backend = \"plugin.{package}\" selects a WASM plugin memory backend, which \
+             this synchronous construction path cannot open; agent memory construction resolves \
+             plugin backends (rebuild with plugins-wasm-cranelift and use \
+             create_memory_for_agent_with_plugin_resolver)"
+        );
+    }
     let backend_name = backend_kind_from_dotted(&config.backend);
     let backend_kind = classify_memory_backend(&backend_name);
 
@@ -1101,7 +1116,24 @@ pub async fn create_memory_for_agent(
     agent_alias: &str,
     api_key: Option<&str>,
 ) -> anyhow::Result<Arc<dyn Memory>> {
-    let memory = create_memory_for_agent_inner(config, agent_alias, api_key).await?;
+    create_memory_for_agent_with_plugin_resolver(config, agent_alias, api_key, None).await
+}
+
+/// [`create_memory_for_agent`] with an injected plugin backend resolver
+/// (10-3-2, AD-5): when `memory.backend = "plugin.<package>"` resolves, the
+/// resolver opens the installed package's memory backend and its results pass
+/// through the same agent scoping as a built-in backend. `None` keeps the
+/// built-in-backend behavior; a `plugin.*` backend with no resolver fails
+/// closed with a rebuild hint instead of silently falling back to
+/// sqlite/markdown.
+pub async fn create_memory_for_agent_with_plugin_resolver(
+    config: &zeroclaw_config::schema::Config,
+    agent_alias: &str,
+    api_key: Option<&str>,
+    plugin_resolver: Option<Arc<dyn PluginMemoryResolver>>,
+) -> anyhow::Result<Arc<dyn Memory>> {
+    let memory =
+        create_memory_for_agent_inner(config, agent_alias, api_key, plugin_resolver).await?;
     if config.memory.narrative_enabled {
         let workspace = config.agent_workspace_dir(agent_alias);
         let cap = config.memory.narrative_cap_chars;
@@ -1150,6 +1182,7 @@ async fn create_memory_for_agent_inner(
     config: &zeroclaw_config::schema::Config,
     agent_alias: &str,
     api_key: Option<&str>,
+    plugin_resolver: Option<Arc<dyn PluginMemoryResolver>>,
 ) -> anyhow::Result<Arc<dyn Memory>> {
     use zeroclaw_config::multi_agent::MemoryBackendKind as ConfigBackend;
     let agent_cfg = config
@@ -1273,16 +1306,59 @@ async fn create_memory_for_agent_inner(
     // install-wide factory as a construction-time override. Non-SQLite
     // backends ignore it, mirroring how they ignore the global value.
     let search_mode = config.effective_memory_search_mode(agent_alias);
-    let inner = create_memory_with_storage_and_routes_inner(
-        &config.memory,
-        &config.embedding_routes,
-        config.resolve_active_storage(),
-        &config.data_dir,
-        api_key,
-        Some(&config.providers.models),
-        Some(search_mode),
-    )?;
-    let inner_arc: Arc<dyn Memory> = Arc::from(inner);
+    let active_storage = config.resolve_active_storage();
+    let inner_arc: Arc<dyn Memory> = if let ActiveStorage::Plugin(package) = active_storage {
+        // Plugin backend (10-3-2, CAP-3): zeroclaw-memory has no plugin
+        // dependency (AD-5), so the host injects the resolver. Retrieval and
+        // ranking live entirely in the guest (AD-7); the install-wide startup
+        // maintenance above is sqlite-specific and does not apply.
+        let resolver = plugin_resolver.as_ref().ok_or_else(|| {
+            ::zeroclaw_log::record!(
+                WARN,
+                ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Reject)
+                    .with_outcome(::zeroclaw_log::EventOutcome::Failure)
+                    .with_attrs(::serde_json::json!({
+                        "backend": format!("plugin.{package}"),
+                        "error_key": "memory.plugin_backend_unavailable",
+                    })),
+                "Plugin memory backend selected but no resolver is injected"
+            );
+            anyhow::Error::msg(format!(
+                "memory.backend = \"plugin.{package}\" selects a WASM plugin memory backend, \
+                 but this host has no plugin memory resolver: rebuild zeroclaw with the \
+                 plugins-wasm-cranelift feature"
+            ))
+        })?;
+        match resolver.resolve(package).await {
+            Ok(memory) => memory,
+            Err(error) => {
+                ::zeroclaw_log::record!(
+                    WARN,
+                    ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Reject)
+                        .with_outcome(::zeroclaw_log::EventOutcome::Failure)
+                        .with_attrs(::serde_json::json!({
+                            "backend": format!("plugin.{package}"),
+                            "error": format!("{error:#}"),
+                            "error_key": "memory.plugin_backend_init_failed",
+                        })),
+                    "Plugin memory backend failed to initialize"
+                );
+                return Err(anyhow::Error::msg(format!(
+                    "memory.backend = \"plugin.{package}\" failed to initialize: {error:#}"
+                )));
+            }
+        }
+    } else {
+        Arc::from(create_memory_with_storage_and_routes_inner(
+            &config.memory,
+            &config.embedding_routes,
+            active_storage,
+            &config.data_dir,
+            api_key,
+            Some(&config.providers.models),
+            Some(search_mode),
+        )?)
+    };
 
     let bound_id = inner_arc.ensure_agent_uuid(agent_alias).await?;
     let mut grants = Vec::with_capacity(agent_cfg.workspace.read_memory_from.len());
@@ -1436,6 +1512,124 @@ mod tests {
         };
         let mem = create_memory(&cfg, tmp.path(), None).unwrap();
         assert_eq!(mem.name(), "sqlite");
+    }
+
+    fn plugin_backend_config(tmp: &TempDir) -> Config {
+        let mut config = Config {
+            data_dir: tmp.path().to_path_buf(),
+            ..Default::default()
+        };
+        config.memory.backend = "plugin.demo-engine".into();
+        config.agents.insert("alpha".into(), Default::default());
+        config
+    }
+
+    #[tokio::test]
+    async fn plugin_backend_without_resolver_fails_closed_with_rebuild_hint() {
+        let tmp = TempDir::new().unwrap();
+        let config = plugin_backend_config(&tmp);
+
+        let error = match create_memory_for_agent(&config, "alpha", None).await {
+            Ok(_) => panic!("a plugin backend without an injected resolver must fail closed"),
+            Err(error) => error,
+        };
+
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("plugin.demo-engine"),
+            "error names the configured backend: {message}"
+        );
+        assert!(
+            message.contains("plugins-wasm-cranelift"),
+            "error carries the rebuild hint: {message}"
+        );
+    }
+
+    #[test]
+    fn plugin_backend_sync_construction_fails_closed() {
+        let tmp = TempDir::new().unwrap();
+        let config = plugin_backend_config(&tmp);
+
+        let error = match create_memory_from_config(&config, None) {
+            Ok(_) => panic!("synchronous construction cannot open a plugin backend"),
+            Err(error) => error,
+        };
+
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("synchronous construction path"),
+            "error explains the blocked path: {message}"
+        );
+        assert!(
+            message.contains("plugin.demo-engine"),
+            "error names the configured backend: {message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn plugin_backend_uses_the_injected_resolver() {
+        let tmp = TempDir::new().unwrap();
+        let config = plugin_backend_config(&tmp);
+        let resolver = Arc::new(plugin::tests::RecordingResolver::err("guest exploded"));
+
+        let error = match create_memory_for_agent_with_plugin_resolver(
+            &config,
+            "alpha",
+            None,
+            Some(Arc::clone(&resolver) as Arc<dyn PluginMemoryResolver>),
+        )
+        .await
+        {
+            Ok(_) => panic!("a failing resolver surfaces as initialization failure"),
+            Err(error) => error,
+        };
+
+        assert_eq!(
+            resolver.requested(),
+            vec!["demo-engine".to_string()],
+            "the resolver receives the package name from memory.backend"
+        );
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("failed to initialize") && message.contains("guest exploded"),
+            "resolver failure keeps its context: {message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn plugin_backend_resolver_result_passes_through_agent_scoping() {
+        let tmp = TempDir::new().unwrap();
+        let config = plugin_backend_config(&tmp);
+        let resolver = Arc::new(plugin::tests::RecordingResolver::ok(Arc::new(
+            NoneMemory::new("plugin.demo-engine"),
+        )));
+
+        let memory = create_memory_for_agent_with_plugin_resolver(
+            &config,
+            "alpha",
+            None,
+            Some(Arc::clone(&resolver) as Arc<dyn PluginMemoryResolver>),
+        )
+        .await
+        .expect("a resolving factory yields the agent memory");
+
+        assert_eq!(
+            resolver.requested(),
+            vec!["demo-engine".to_string()],
+            "the resolver receives the package name from memory.backend"
+        );
+        memory
+            .store("key", "content", MemoryCategory::Core, None)
+            .await
+            .expect("the resolved backend serves the agent-scoped handle");
+        assert!(
+            memory
+                .get("key")
+                .await
+                .expect("get resolves through the same handle")
+                .is_none(),
+            "NoneMemory is a no-op store, proving the agent handle talks to the resolved backend"
+        );
     }
 
     #[tokio::test]

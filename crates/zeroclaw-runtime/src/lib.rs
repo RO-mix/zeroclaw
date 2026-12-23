@@ -57,6 +57,8 @@ pub use zeroclaw_kernel::hooks;
 pub use zeroclaw_kernel::peers;
 pub use zeroclaw_kernel::platform;
 pub use zeroclaw_kernel::plugin_runtime;
+#[cfg(feature = "plugins-wasm")]
+pub mod plugin_memory;
 pub use zeroclaw_kernel::ports;
 pub use zeroclaw_providers::integrations;
 pub mod quickstart;

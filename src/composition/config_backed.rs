@@ -169,6 +169,27 @@ impl MemorySource for ConfigMemory {
             .config
             .resolved_model_provider_for_agent(request.agent_alias)
             .and_then(|(_, _, entry)| entry.api_key.as_deref());
+        // Plugin backend (10-3-2): when the active storage is a WASM memory
+        // plugin, open it through the runtime factory instead of the
+        // built-backend constructors. The factory resolves the installed
+        // package through the same plugin host as tool/channel plugins.
+        #[cfg(feature = "plugins-wasm")]
+        if matches!(
+            request.config.resolve_active_storage(),
+            zeroclaw_config::schema::ActiveStorage::Plugin(_)
+        ) {
+            let factory = zeroclaw_runtime::plugin_memory::PluginMemoryBackendFactory::new(
+                Arc::new(request.config.clone()),
+                None,
+            )?;
+            return zeroclaw_memory::create_memory_for_agent_with_plugin_resolver(
+                request.config,
+                request.agent_alias,
+                api_key,
+                Some(Arc::new(factory)),
+            )
+            .await;
+        }
         zeroclaw_memory::create_memory_for_agent(request.config, request.agent_alias, api_key).await
     }
 }
